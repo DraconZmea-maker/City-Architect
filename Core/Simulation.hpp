@@ -1,0 +1,336 @@
+#pragma once
+#include "Traffic.hpp"
+namespace ca::traffic {
+enum Step {Travel,Turning,Entering,Parked,Leaving,Done};
+struct Agent {
+    uint32_t id=0,driverOf=0;int kind=0;
+    bool foot=false,braking=false;
+    Step step=Travel;
+    Port goal;
+    vector<int> route;
+    size_t hop=0;
+    float distance=0,speed=0,travelled=0,pause=0,wait=0,blend=0,cooldown=0;
+    int previous=-1,indicator=0;
+    float deferred=0;
+    size_t crossing=0;bool onRoad=false;
+    Trace connector;
+    V p{},heading{1,0,0};
+    float steering=0;
+    int track()const{return route[hop];}
+    int next()const{return hop+1<route.size()?route[hop+1]:-1;}
+    float length()const{return foot?.5f:body(kind);}
+};
+struct Request {V start,dest;bool foot;uint32_t id;int kind;};
+struct Statistics {
+    int moving=0,walking=0,parked=0,queued=0,drawCars=0,drawPeople=0,drawParked=0;
+    float kmh=0;
+};
+struct Simulation {
+    Network net;
+    Settings settings;
+    Statistics stats;
+    vector<Agent> agents;
+    deque<Request> reroute;
+    vector<vector<int>> nearLane;
+    uint32_t serial=0,rng=8675309;
+    int changes=0,finished=0,arrivals=0,departures=0,walkTrips=0,stops=0;
+    float time=0,spawn=0,accum=0;
+    uint32_t tickNumber=0;
+    uint64_t generation=0;
+    uint32_t randomIndex(size_t n){rng=scramble(rng+1);return n?rng%n:0;}
+    float cycle()const{return fmodf(time,48.f);}
+    bool green(int i)const{
+        auto &l=net.lanes[i];
+        return !net.nodes[l.to].signal||(l.foot?walkAspect(cycle()):roadAspect(cycle(),l.phase)==2);
+    }
+    void rebuild(const Surface &s,const Graph &g,const zone::Grid &grid,const city::District &district){
+        for(auto &a:agents){
+            if(a.step==Done)continue;
+            V goal=net.lanes[a.goal.track].pos(a.goal.d);
+            reroute.push_back({a.p,goal,a.foot,a.id,a.kind});
+        }
+        agents.clear();net.build(s,g);
+        nearLane.clear();nearLane.resize(net.lanes.size());
+        generation=district.generation;net.endpoints(g,grid,district);
+        stats={};
+    }
+    void updatePorts(const Graph &g,const zone::Grid &grid,const city::District &district){
+        if(generation==district.generation)return;
+        generation=district.generation;
+        auto old=std::move(net.spaces);net.spaces.clear();
+        net.entries.clear();net.walks.clear();
+        for(int i=0;i<int(net.lanes.size());i++){
+            auto &l=net.lanes[i];if(l.length()<=10)continue;
+            auto &v=l.foot?net.walks:net.entries;
+            if(net.nodes[l.from].arms.size()==1)v.push_back({i,2});
+            if(net.nodes[l.to].arms.size()==1)v.push_back({i,l.length()-2});
+        }
+        net.endpoints(g,grid,district);
+        for(auto &a:agents)if(a.goal.space>=0){
+            auto &b=old[a.goal.space];
+            a.goal.space=-1;
+            for(auto &sp:net.spaces)if(!sp.owner&&flat(sp.p-b.p)<.1f){
+                sp.owner=a.id;a.goal.space=sp.entry.space;break;
+            }
+            if(a.goal.space<0&&a.step!=Travel&&a.step!=Turning)a.step=Done;
+        }
+    }
+    bool room(int i,float d,float radius,uint32_t ignore=0)const{
+        for(int j:nearLane[i]){
+            auto &a=agents[j];
+            if(a.id==ignore||a.step==Parked||a.step==Done)continue;
+            float where=a.step==Turning?(a.track()==i?net.lanes[i].length():0):a.distance;
+            if(a.step==Leaving||a.step==Entering)where=a.goal.d;
+            if(fabsf(where-d)<radius+.5f*a.length())return false;
+        }
+        return true;
+    }
+    bool launch(Port a,Port b,int kind,uint32_t reuse=0){
+        if(a.track<0||b.track<0)return false;
+        bool walking=net.lanes[a.track].foot;
+        if(!room(a.track,a.d,walking?.55f:body(kind)*.5f+2))return false;
+        if(a.track!=b.track&&net.lanes[a.track].length()-a.d<(walking?.7f:body(kind)*.5f+.38f))return false;
+        if(b.space>=0&&(net.spaces[b.space].owner||body(kind)>4.95f))return false;
+        auto path=net.route(a,b);if(path.empty())return false;
+        Agent v;v.id=reuse?reuse:++serial;v.kind=kind;v.foot=walking;v.route=std::move(path);v.goal=b;
+        v.distance=a.d;v.p=net.lanes[a.track].pos(a.d);v.heading=net.lanes[a.track].axis(a.d);
+        if(b.space>=0)net.spaces[b.space].owner=v.id;
+        nearLane[a.track].push_back(int(agents.size()));agents.push_back(std::move(v));return true;
+    }
+    Port locate(V q,bool foot)const{
+        Port hit;float best=24;
+        for(int i=0;i<int(net.lanes.size());i++){
+            auto &l=net.lanes[i];if(l.foot!=foot||l.length()<4)continue;
+            float t=clamp(l.project(q),1.f,l.length()-1.f),d=road::len(q-l.pos(t));
+            if(d<best){best=d;hit={i,t};}
+        }
+        return hit;
+    }
+    void demand(){
+        if(!reroute.empty()){
+            auto r=reroute.front();reroute.pop_front();
+            launch(locate(r.start,r.foot),locate(r.dest,r.foot),r.kind,r.id);return;
+        }
+        bool ped=(randomIndex(10)<4||net.entries.size()<2)&&net.walks.size()>1;
+        auto &ports=ped?net.walks:net.entries;
+        if(ports.size()<2||agents.size()>=min<size_t>(1200,18+net.lanes.size()*4))return;
+        auto a=ports[randomIndex(ports.size())],b=ports[randomIndex(ports.size())];
+        int kind=int(randomIndex(10));
+        if(!ped&&body(kind)<4.96f&&!net.spaces.empty()&&randomIndex(3)==0){
+            V target=net.lanes[b.track].pos(b.d);
+            float best=180;
+            for(auto &sp:net.spaces)if(!sp.owner){
+                float cost=flat(sp.p-target);
+                if(cost<best){best=cost;b=sp.entry;}
+            }
+        }
+        if(a.site&&a.site==b.site&&b.space<0)return;
+        if(flat(net.lanes[a.track].pos(a.d)-net.lanes[b.track].pos(b.d))<8)return;
+        launch(a,b,kind);
+    }
+    void index(){
+        for(auto &v:nearLane)v.clear();
+        for(auto &n:net.nodes){n.waiting=0;n.walkers=0;n.holder=0;n.delay=0;}
+        for(int k=0;k<int(agents.size());k++){
+            auto &a=agents[k];if(a.step==Done||a.step==Parked)continue;
+            auto &lane=net.lanes[a.track()];auto &node=net.nodes[lane.to];
+            nearLane[a.track()].push_back(k);
+            if(a.step==Turning){
+                if(a.foot){if(a.onRoad)node.walkers++;}
+                else node.holder=a.id;
+                nearLane[a.next()].push_back(k);
+            }
+            if(a.previous>=0)nearLane[a.previous].push_back(k);
+            if(a.step==Travel&&a.next()>=0&&lane.length()-a.distance<14){
+                node.waiting+=a.speed<.7f;
+                if(lane.rule==Rule::Priority&&!a.foot)node.delay=max(node.delay,1.f);
+            }
+        }
+    }
+    float clearance(const Agent &a,int lane,float at)const{
+        float gap=1e5f;
+        for(int k:nearLane[lane]){
+            auto &b=agents[k];if(b.id==a.id||b.step==Parked||b.step==Done)continue;
+            float v=b.distance;
+            if(b.step==Turning)v=b.track()==lane?net.lanes[lane].length()+b.distance:0;
+            if(b.step==Entering||b.step==Leaving)v=b.goal.d;
+            if(v>=at)gap=min(gap,v-at-.5f*(a.length()+b.length()));
+        }
+        return gap;
+    }
+    bool change(int k,int target){
+        Agent &a=agents[k];auto &old=net.lanes[a.track()];auto &lane=net.lanes[target];
+        if(a.previous>=0||a.step!=Travel||a.foot||a.cooldown>0||old.edge!=lane.edge||old.from!=lane.from)return false;
+        if(find(old.adjacent.begin(),old.adjacent.end(),target)==old.adjacent.end())return false;
+        if(a.next()>=0&&find(lane.next.begin(),lane.next.end(),a.next())==lane.next.end())return false;
+        float d=lane.project(a.p);
+        if(d<10||lane.length()-d<25||!room(target,d,max(9.f,a.speed*1.25f),a.id))return false;
+        if(a.next()<0&&(a.goal.space>=0||a.goal.d-a.distance<32))return false;
+        a.previous=a.track();a.route[a.hop]=target;a.distance=d;a.blend=0;a.cooldown=6;
+        if(a.next()<0){a.goal.track=target;a.goal.d=lane.project(old.pos(a.goal.d));}
+        a.indicator=dot(lane.pos(d)-a.p,side(a.heading))>0?1:-1;
+        nearLane[target].push_back(k);changes++;return true;
+    }
+    void parkingPath(Agent &a,bool entering){
+        auto &sp=net.spaces[a.goal.space];auto &l=net.lanes[a.track()];
+        a.connector={};a.distance=0;
+        V p=l.pos(a.goal.d),u=l.axis(a.goal.d);
+        for(int i=0;i<=16;i++){
+            float t=(entering?i:16-i)/16.f;
+            a.connector.add(p+(sp.p-p)*smooth(0,1,t)+u*(2*t*(1-t)));
+        }
+        a.step=entering?Entering:Leaving;
+    }
+    void move(int k,float dt,const Surface &s,V eye){
+        auto &a=agents[k];if(a.step==Done)return;
+        auto &l=net.lanes[a.track()];auto &node=net.nodes[l.to];
+        if(a.step==Parked){
+            a.pause-=dt;if(a.pause>0||a.goal.space<0)return;
+            if(!room(a.track(),a.goal.d,9,a.id))return;
+            nearLane[a.track()].push_back(k);parkingPath(a,false);return;
+        }
+        a.cooldown=max(0.f,a.cooldown-dt);
+        if(a.step==Travel){
+            float gap=clearance(a,a.track(),a.distance);
+            if(a.previous>=0)gap=min(gap,clearance(a,a.previous,a.distance));
+            bool far=flat(a.p-eye)>420;
+            if(gap<23&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0)){
+                for(int target:l.adjacent)if(clearance(a,target,a.distance)>gap+7&&change(k,target))return;
+            }
+            float end=a.next()<0?a.goal.d:l.length(),remain=max(0.f,end-a.distance);
+            float cap=a.foot?1.06f+.09f*(a.id%9):l.limit;
+            if(!a.foot&&settings.mode>=2){
+                float bend=fabsf(road::det(l.axis(a.distance),l.axis(min(end,a.distance+10))));
+                cap=min(cap,sqrtf(36.f/max(.014f,bend)));
+            }
+            float buffer=a.foot?.24f:1.45f,brake=a.foot?2.8f:4.6f;
+            float allowed=gap-buffer;
+            bool permit=true;
+            if(a.next()>=0){
+                auto &exit=net.lanes[a.next()];
+                bool open=a.foot||(green(a.track())&&!node.holder&&!node.walkers);
+                if(!a.foot&&node.signal&&remain<a.length()*.5f+.28f&&!node.holder&&!node.walkers)
+                    open=true; // already past the stop bar on an earlier green
+                permit=open&&room(a.next(),0,a.length()+buffer,a.id);
+                if(!a.foot&&l.rule==Rule::Yield&&node.delay>0&&a.wait<8)permit=false;
+                if(!permit)allowed=min(allowed,remain-a.length()*.5f-.36f);
+                if(remain<18&&!a.foot){
+                    float turn=road::det(l.axis(l.length()),exit.axis(0));
+                    if(fabsf(turn)>.25f){a.indicator=turn>0?1:-1;cap=min(cap,6.1f);}
+                }
+            }else if(a.goal.space>=0)allowed=min(allowed,remain+.25f);
+            float want=min(cap,sqrtf(2*brake*max(0.f,allowed)));
+            if(gap<1e4)want=min(want,max(0.f,(gap-buffer)/(a.foot?.48f:1.14f)));
+            float old=a.speed;
+            a.speed=clamp(want,max(0.f,a.speed-brake*dt),a.speed+(a.foot?2.f:2.75f)*dt);
+            float advance=min({remain,a.speed*dt,max(0.f,allowed)});
+            a.speed=min(a.speed,advance/dt);a.braking=a.speed<old-.01f||a.speed<.1f;
+            if(a.speed<.1f){if(a.wait==0)stops++;a.wait+=dt;}else a.wait=0;
+            a.distance+=advance;a.travelled+=advance;
+            a.p=l.pos(a.distance);V heading=l.axis(a.distance);
+            if(a.previous>=0){
+                auto &prev=net.lanes[a.previous];a.blend+=advance/15.f;
+                V start=prev.pos(prev.project(a.p));
+                a.p=start+(a.p-start)*smooth(0,1,a.blend);
+                heading=unit(heading+side(heading)*(.29f*a.indicator*sinf(pi*min(a.blend,1.f))));
+                if(a.blend>=1){a.previous=-1;a.indicator=0;}
+            }
+            a.steering=road::det(a.heading,heading);a.heading=heading;
+            if(end-a.distance>.003f||!permit)return;
+            if(a.next()<0){
+                if(a.goal.space>=0)parkingPath(a,true);else{a.step=Done;finished++;}
+                return;
+            }
+            a.connector=net.turn(a.track(),a.next(),s);
+            a.step=Turning;a.distance=0;
+            if(!a.foot)node.holder=a.id;
+            a.crossing=0;a.onRoad=false;
+            nearLane[a.next()].push_back(k);return;
+        }
+        float pace=a.step==Turning?(a.foot?1.45f:min(6.8f,l.limit)):1.65f;
+        a.speed=min(pace,a.speed+dt*2.9f);a.braking=false;
+        float delta=a.speed*dt;
+        if(a.foot&&a.step==Turning&&a.crossing<a.connector.crossings.size()){
+            auto [begin,end]=a.connector.crossings[a.crossing];
+            if(!a.onRoad&&a.distance+delta>=begin){
+                if(node.holder||(node.signal&&!walkAspect(cycle()))){
+                    a.distance=begin;a.p=a.connector.pos(begin);a.speed=0;a.wait+=dt;return;
+                }
+                a.onRoad=true;node.walkers++;
+            }
+            if(a.onRoad&&a.distance+delta>=end){
+                a.onRoad=false;node.walkers--;a.crossing++;
+            }
+        }
+        a.distance+=delta;a.travelled+=delta;
+        a.p=a.connector.pos(a.distance);V dir=a.connector.axis(a.distance);
+        if(a.step!=Turning){
+            auto &b=net.spaces[a.goal.space];
+            float ratio=a.distance/max(.1f,a.connector.length());
+            if(a.step==Leaving)ratio=1-ratio;
+            dir=unit(l.axis(a.goal.d)*(1-ratio)+b.axis*ratio);
+        }
+        a.steering=road::det(a.heading,dir);a.heading=dir;
+        if(a.distance<a.connector.length())return;
+        if(a.step==Turning){
+            a.hop++;a.step=Travel;a.distance=0;a.indicator=0;
+            a.heading=net.lanes[a.track()].axis(0);
+        }else if(a.step==Entering){
+            auto &b=net.spaces[a.goal.space];a.p=b.p;a.heading=b.axis;a.speed=0;a.step=Parked;
+            a.pause=14+randomIndex(22);arrivals++;
+            auto &foot=net.lanes[b.sidewalk];float d=foot.project(b.p);
+            if(foot.length()-d>4){
+                Port start{b.sidewalk,d},end{b.sidewalk,foot.length()-.4f};
+                uint32_t car=a.id;
+                for(auto &gate:net.walks)if(gate.site&&gate.track==b.sidewalk&&gate.d>d+3&&gate.d<end.d)end=gate;
+                if(launch(start,end,0)){agents.back().driverOf=car;walkTrips++;}
+            }
+        }else{
+            net.spaces[a.goal.space].owner=0;departures++;
+            a.distance=a.goal.d;a.goal={a.track(),l.length()};a.step=Travel;a.indicator=0;
+        }
+    }
+    void measure(){
+        int dc=stats.drawCars,dp=stats.drawPeople,dk=stats.drawParked;
+        stats={};stats.drawCars=dc;stats.drawPeople=dp;stats.drawParked=dk;
+        fill(net.load.begin(),net.load.end(),0);fill(net.heat.begin(),net.heat.end(),0);
+        for(auto &a:agents){
+            if(a.foot){stats.walking++;continue;}
+            if(a.step==Parked){stats.parked++;continue;}
+            stats.moving++;stats.kmh+=a.speed*3.6f;stats.queued+=a.wait>.5f;
+            auto &l=net.lanes[a.track()];net.load[a.track()]+=(a.length()+2.4f)/max(4.f,l.length());
+        }
+        if(stats.moving)stats.kmh/=stats.moving;
+        for(size_t i=0;i<net.lanes.size();i++){
+            auto j=net.lanes[i].edge;
+            net.heat[j]=max(net.heat[j],min(1.f,net.load[i]));
+        }
+    }
+    void step(const Surface &s,float dt,V eye,bool generate=true){
+        time+=dt;index();
+        if(generate){
+            spawn+=dt;
+            if(!reroute.empty()||spawn>=.125f){spawn=0;demand();}
+        }
+        size_t n=agents.size();
+        ++tickNumber;
+        for(size_t k=0;k<n;k++){
+            auto &a=agents[k];
+            if(settings.mode<2&&a.step==Travel&&a.previous<0&&
+               flat(a.p-eye)>(settings.mode==0?280:550)&&net.lanes[a.track()].length()-a.distance>25&&
+               nearLane[a.track()].size()==1&&(tickNumber+a.id)%2&&a.deferred==0){
+                a.deferred=dt;continue;
+            }
+            float elapsed=dt+a.deferred;a.deferred=0;
+            move(int(k),elapsed,s,eye);
+        }
+        agents.erase(remove_if(agents.begin(),agents.end(),[](auto &a){return a.step==Done;}),agents.end());
+        measure();
+    }
+    void advance(const Surface &s,float dt,V eye){
+        constexpr float hz[]={8,14,22,30};
+        float tick=1/hz[settings.mode];accum+=dt;
+        for(int n=0;n<4&&accum>=tick;n++){step(s,tick,eye);accum-=tick;}
+    }
+};
+}

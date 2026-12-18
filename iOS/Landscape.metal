@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 #include "../Core/CityLighting.h"
+#include "../Core/Signal.h"
 using namespace metal;
 
 struct Frame {
@@ -140,7 +141,8 @@ float paint(float dist,float width,float aa){
     return 1-smoothstep(width-aa,width+aa,abs(dist));
 }
 fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
-                          depth2d<float> sm [[texture(0)]]){
+                          depth2d<float> sm [[texture(0)]],device const float4 *lights [[buffer(2)]],
+                          constant float2 &traffic [[buffer(3)]]){
     float x=in.tag.x,y=in.tag.y,a=abs(x);
     int mat=int(in.tag.z+.5),type=int(in.tag.w+.5);
     float w=in.section.x,m=in.section.y,lane=in.section.z;
@@ -197,31 +199,36 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     else if(mat==14)base=float3(1,.74,.085);
     if(mat==12&&f.eye.w<0)discard_fragment();
     float3 n=normalize(in.n);
-    float3 groundNormal=normalize(cross(dfdy(in.p),dfdx(in.p))+float3(0,.0000001,0));
-    if(n.y>.9&&mat!=5&&mat!=6)n=groundNormal.y<0?-groundNormal:groundNormal;
     float lit=saturate(dot(n,f.light.xyz))*visibility(in.p,n,f,sm);
     float3 ambient=mix(float3(.16,.226,.34),float3(.615,.664,.722),f.sun.w);
     float3 beam=mix(float3(.12,.16,.215),float3(.71,.633,.49),f.sun.w);
     float3 color=(base+g)*(ambient+beam*lit);
     if(mat==0&&type<7){
-        float wear=grain(float2(x*2,y*.17))*.065;
-        float patch=1-smoothstep(.0,.032,abs(fract(y*.048+grain(worldUV*.33)*.02)-.5));
+        float wear=grain(worldUV*1.18)*.055;
+        float patch=1-smoothstep(.0,.032,abs(fract(dot(worldUV,float2(.032,.038))+grain(worldUV*.33)*.02)-.5));
         color+=(wear-patch*.048)*(.22+.78*f.sun.w);
     }
     if(mat>=15&&mat<=20){
         int signal=(mat-15)%3;
-        float phase=fmod(f.params.x+float((mat-15)/3)*12.0,24.0);
-        int phaseIndex=phase<9.0?2:(phase<11.0?1:0);
+        int phaseIndex=roadAspect(traffic.x,(mat-15)/3);
         float3 lamp=signal==0?float3(1,.07,.02):(signal==1?float3(1,.65,.03):float3(.01,1,.43));
         color=lamp*(signal==phaseIndex?1.35:.12);
     }
-    if((type<4||type==8)&&mat<=4){
-        float slot=floor(y/32);
-        float lateral=type==8?.34:w-.88;
-        float dx=type==1||type==2?a-lateral:x-lateral*(fract(slot*.5)>.1?-1:1);
-        float dy=y-slot*32-16;
-        float glow=exp(-(dx*dx+dy*dy)*(type==8?.046:.017));
-        color+=(base+.14)*float3(1,.737,.402)*(1-f.sun.w)*glow*1.54;
+    if((mat<=4||mat==7||mat==10)&&f.sun.w<.999){
+        int2 bin=clamp(int2((in.p.xz+2048.)/32.),int2(0),int2(127));
+        float4 range=lights[bin.y*128+bin.x];
+        float power=0;
+        for(int j=0;j<int(range.y);j++){
+            float4 source=lights[int(range.x)+j];
+            float3 delta=in.p-source.xyz;delta.y*=2.5;
+            power+=lampFalloff(dot(delta,delta),source.w);
+        }
+        color+=(base+.15)*float3(1,.775,.477)*(1-f.sun.w)*1.42*(1-exp(-power*1.6));
+    }
+    if(traffic.y>=0&&(mat==0||mat==7)){
+        float h=traffic.y;
+        float3 loadColor=h<.24?float3(.15,.87,.38):h<.49?float3(.98,.82,.16):h<.74?float3(1,.43,.07):float3(1,.12,.105);
+        color=mix(color,loadColor,.69);
     }
     if(mat==10)color+=.14*(1-f.sun.w);
     if(mat==6)color=mix(float3(1.35,1.18,.72),color,f.sun.w);
@@ -258,7 +265,7 @@ vertex ParcelRaster parcelVS(uint vid [[vertex_id]],uint iid [[instance_id]],
 fragment float4 parcelFS(ParcelRaster in [[stage_in]]){
     float2 extent=min(in.uv,1.0-in.uv);
     float aa=clamp(max(fwidth(in.uv.x),fwidth(in.uv.y)),.004,.25);
-    float rim=1-smoothstep(.014,.032+aa,min(extent.x,extent.y));
+    float rim=1-smoothstep(.018,.043+aa,min(extent.x,extent.y));
     float4 c=in.tint;
     if(in.flags.z==11.0)c.rgb=mix(float3(.14,.52,.98),float3(.22,.88,.45),smoothstep(.46,.54,in.uv.y));
     if(in.flags.x>.5){
@@ -310,6 +317,7 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
     int m=int(in.tint.w+.5);float style=in.detail.y,seed=in.detail.z;
     float night=1-f.sun.w;
     float3 base=in.tint.rgb,glow=float3(0);
+    if(m==17||m==18)glow=base*(m==18?1.55:.26+1.65*night);
     float grain=cityNoise(floor(uv*25)+seed)-.5;
     float2 grid=uv/max(in.span,float2(.001));
     bool vertical=abs(n.y)<.45;
@@ -317,16 +325,22 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
         float2 brick=uv*float2(2.6,6.4);
         brick.x+=.5*fmod(floor(brick.y),2.);
         float mortar=step(min(fract(brick.x),fract(brick.y)),.083);
-        base+=nearFade*(.13*mortar+.085*(cityNoise(floor(brick))-.5));
+        base*=1+.21*nearFade*(cityNoise(floor(brick))-.5);
+        base=mix(base,float3(.67,.61,.52),nearFade*mortar*.62);
     }else if(m==3){
         base*=float3(.96,.83,.68);
         base+=nearFade*(.09*sin(uv.y*36+sin(uv.x*3)*.64)-.105*step(fract(uv.y*4.4),.075));
     }else if(m==5){
-        base*=1-.16*nearFade*step(fract(uv.y*4),.12);
+        float2 tile=uv*float2(3.6,4.4);tile.x+=.5*fmod(floor(tile.y),2.);
+        base*=1+nearFade*(.11*cos(tile.x*6.283)-.19*step(fract(tile.y),.11)+.08*cityNoise(floor(tile)));
     }else if(m==8||m==2||m==15){
-        base+=nearFade*(.078*grain-.064*step(min(fract(uv.x/2),fract(uv.y/1.6)),.013));
+        base+=nearFade*(.105*grain+.036*(cityNoise(floor(uv*2))-.5)-.064*step(min(fract(uv.x/2),fract(uv.y/1.6)),.013));
     }else if(m==9||m==13){
         base*=1+.12*sin(uv.x*28)*nearFade;
+        base+=.15*powr(saturate(dot(n,normalize(view+f.light.xyz))),12.);
+    }else if(m==16||m==10){
+        base+=nearFade*(.133*grain+.065*cityNoise(floor(uv*7)));
+        if(m==16)base*=.91+.09*sin(uv.x*3.);
     }else if(m==14&&n.y>.5){
         float stripe=min(fract(uv.x/2.48)*2.48,abs(uv.y-.29));
         base=mix(base,float3(.96,.93,.78),1-smoothstep(.069,.069+aa,stripe));
@@ -343,20 +357,30 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
         float dist=max(gap.x,gap.y);
         glass=1-smoothstep(-aa*.45,aa*.55,dist);
         float rim=1-smoothstep(.04,.105+aa,abs(dist));
-        base=mix(base,float3(.16,.19,.205),rim*.72*nearFade);
+        base=mix(base,float3(.74,.71,.64),rim*.84*nearFade);
+        float frame=1-smoothstep(.025,.048+aa,offset.x*in.span.x/bays);
+        glass*=1-.92*frame*nearFade;
+        base=mix(base,float3(.63,.663,.67),frame*nearFade);
         if(m==12)base*=.6;
     }
-    if(m==6||m==11)glass=vertical?1.:0.;
+    if(m==6)glass=vertical?1.:0.;
+    if(m==11&&vertical){
+        float2 edge=abs(grid-.5);
+        glass=step(edge.x,.395)*step(edge.y,.39)*step(.035,edge.x);
+        if(length((grid-float2(.64,.44))*in.span)<.057)base=float3(.95,.74,.29);
+    }
     if(glass>.001){
         float3 r=reflect(-view,n);
         float fresnel=powr(saturate(1.-abs(dot(n,view))),3.);
         float3 reflected=mix(float3(.088,.16,.18),skyColor(r,f),smoothstep(-.22,.24,r.y));
         float light=cityNoise(pane+float2(seed,style*43));
-        float3 paneTint=mix(float3(.072,.149,.181),reflected,.31+.38*fresnel+.14*light);
+        float3 paneTint=mix(float3(.22,.39,.485),reflected,.29+.37*fresnel+.14*light);
+        paneTint+=float3(.031,.051,.065)*light;
+        glow+=paneTint*(.18+.14*night)*glass;
         base=mix(base,paneTint,glass);
         float power=windowEmission(m,light,f.sun.w);
         float3 lamp=mix(float3(1.0,.593,.239),float3(.59,.82,1.),m==4?.74:light*.31);
-        glow=lamp*glass*power;
+        glow+=lamp*glass*power;
     }
     if(m==7){
         float band=step(.2,grid.y)*step(grid.y,.8)*step(.28,fract(grid.x*15));
@@ -368,4 +392,14 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
     float3 sun=mix(float3(.1,.15,.25),float3(.82,.71,.57),f.sun.w);
     float3 c=base*(sky*(.84+.16*n.y)+direct*sun)+glow;
     return float4(haze(c,in.world,f),1);
+}
+
+struct MotionPart {float4 origin,x,y,z,color;};
+vertex CityRaster motionVS(uint i [[vertex_id]],uint j [[instance_id]],
+    device const CityVertex *mesh [[buffer(0)]],constant Frame &f [[buffer(1)]],
+    device const MotionPart *parts [[buffer(3)]]){
+    MotionPart a=parts[j];float3 v=float3(mesh[i].p),normal=float3(mesh[i].n);
+    float3 p=a.origin.xyz+a.x.xyz*v.x+a.y.xyz*v.y+a.z.xyz*v.z;
+    float3 n=normalize(normal.x*normalize(a.x.xyz)+normal.y*normalize(a.y.xyz)+normal.z*normalize(a.z.xyz));
+    return {f.vp*float4(p,1),p,n,v.xy+float2(.5,0),float2(1),a.color,float4(0)};
 }

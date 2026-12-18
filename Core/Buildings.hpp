@@ -27,7 +27,12 @@ inline constexpr Design types[]={
 static_assert(sizeof(types)/sizeof(*types)==Count);
 inline constexpr const char *series[]={"Берег","Север","Маяк","Сады"};
 struct Production {zone::Specialization specialization=zone::Specialization::General; int recipe=-1;};
+inline int plotSize(Kind kind){
+    if(kind==Bungalow||kind==Store||kind==Cafe||kind==Rowhouse||kind==Workshop)return 1;
+    return kind==Plant||kind==Works||kind==Campus||kind==GlassTower||kind==Mall||kind==Condo||kind==Factory?3:2;
+}
 struct Site {
+    zone::Blueprint design;
     uint64_t key=0,roadUID=0,frontageKey=0;
     V threshold{},streetGate{};
     vector<uint64_t> land;
@@ -63,6 +68,10 @@ struct Site {
         int baseUnits=max(1,int(space/(residential?28.f:(industrial()?46.f:16.f))));
         return baseUnits+(level-1);
     }
+    V entrance()const{
+        V d=back;for(int i=0;i<design.rotation;i++)d=road::side(d)*(-1);
+        return center+d*setback();
+    }
     float seconds()const{return 5.f+min(15.f,.36f*floors()+.3f*land.size());}
     float frameHeight()const{
         return phase==Phase::SiteWork?.35f:phase==Phase::Base?.8f:phase==Phase::Frame?height()*.58f:height();
@@ -92,6 +101,7 @@ struct District {
     unordered_map<int,unordered_set<uint64_t>> tiles;
     unordered_set<int> dirty;
     uint64_t seen=0;
+    uint64_t generation=0;
     deque<uint64_t> pending;
     vector<uint64_t> active;
     float demand=0;
@@ -115,7 +125,7 @@ struct District {
             auto f=z.byKey.find(a.land[i]);
             if(f==z.byKey.end()||!z.available(f->second))return false;
             auto &p=z.plots[f->second];
-            if(p.use!=a.use||p.roadUID!=z.plots[z.byKey.at(a.key)].roadUID)return false;
+            if(!(z.plan(p.key)==a.design)||p.use!=a.use||p.roadUID!=z.plots[z.byKey.at(a.key)].roadUID)return false;
             int cols=int(a.width/8);
             V expected=a.center;
             V axis=p.axis;
@@ -124,9 +134,11 @@ struct District {
         }
         return true;
     }
-    Site allocate(const Surface &s,Grid &z,int first,const unordered_set<uint64_t> &taken)const{
+    Site allocate(const Surface &s,Grid &z,int first,const unordered_set<uint64_t> &taken,const zone::Blueprint *manual=nullptr)const{
         const Plot &p=z.plots[first];
         Site a;a.key=p.key;a.roadUID=p.roadUID;a.use=p.use;
+        a.design=manual?*manual:z.plan(a.key);
+        if(a.design.model>=0)a.use=types[a.design.model/4].use;
         uint32_t seed=scramble(uint32_t(p.key>>24)*467u+uint32_t(p.key));
         a.back=road::side(p.axis)*(p.bank?1.f:-1.f);
         a.across={a.back.z,0,-a.back.x};
@@ -134,6 +146,7 @@ struct District {
         bool small=p.use==Use::House||p.use==Use::Shop||p.use==Use::Row;
         int wantW=small?2+int(seed%2):3+int(seed%2);
         int wantD=small?2+int((seed>>2)%2):3+int((seed>>2)%3);
+        if(a.design.model>=0)wantW=wantD=plotSize(Kind(a.design.model/4));
         auto cell=[&](int x,int y){return p.key+uint64_t(x*16+y);};
         float lo=1.e6f,hi=-1.e6f;
         for(int y=0;y<wantD&&y+p.depth<=6;y++){
@@ -142,7 +155,8 @@ struct District {
                 uint64_t k=cell(x,y);auto found=z.byKey.find(k);
                 if(found==z.byKey.end()||taken.count(k)||!z.available(found->second))break;
                 const auto &b=z.plots[found->second];
-                if(b.use!=p.use||b.roadUID!=p.roadUID||dot(p.axis,b.axis)<.99999f||
+                if(manual?(b.use!=Use::Vacant||b.state!=State::Unbuilt):(b.use!=p.use||!(z.plan(b.key)==a.design)))break;
+                if(b.roadUID!=p.roadUID||dot(p.axis,b.axis)<.99999f||
                    road::flat(b.center-(p.center+p.axis*(8.f*x)+a.back*(8.f*y)))>.04f)break;
                 float l=bottom,h=top;
                 for(int u=-1;u<=1;u++)for(int v=-1;v<=1;v++){
@@ -156,14 +170,16 @@ struct District {
             hi=top;lo=bottom;cols=x;rows++;
             for(int n=0;n<cols;n++)a.land.push_back(cell(n,y));
         }
+        if(a.design.model>=0&&(cols!=wantW||rows!=wantD)){a.land.clear();return a;}
         a.width=cols*8;a.depth=rows*8;
         a.low=lo;a.base=hi+.18f;
         a.center=p.center+p.axis*(a.width*.5f-4)+a.back*(a.depth*.5f-4);
         a.center.y=a.base;
         a.kind=pickKind(a.use,cols,rows,seed>>5);
         a.style=int((seed>>11)%4);
+        if(a.design.model>=0){a.kind=Kind(a.design.model/4);a.style=a.design.model%4;}
         a.frontageKey=p.key-uint64_t(p.depth-1);
-        a.threshold=a.point(0,0,a.setback());
+        a.threshold=a.entrance();
         const Plot &firstRow=z.plots[z.byKey.at(a.frontageKey)];
         a.streetGate=road::onGround(s,firstRow.center-a.back*4.22f);
         return a;
@@ -171,6 +187,7 @@ struct District {
     void reconcile(const Surface &s,Grid &z){
         if(seen==z.revision)return;
         seen=z.revision;
+        ++generation;
         unordered_set<uint64_t> taken;
         for(auto &p:z.plots)p.state=State::Unbuilt;
         for(auto it=lots.begin();it!=lots.end();){
@@ -191,13 +208,13 @@ struct District {
             if(p.use==Use::Vacant||taken.count(p.key)||!z.available(int(i)))continue;
             Site a=allocate(s,z,int(i),taken);if(a.land.empty())continue;
             // Break runs of the same facade along a block.
-            for(int d=1;d<=min(4,p.column);d++){
+            for(int d=1;a.design.model<0&&d<=min(4,p.column);d++){
                 auto other=lots.find(p.key-d*16);
                 if(other==lots.end())continue;
                 if(other->second.kind==a.kind&&a.style==other->second.style)a.style=(a.style+1)%4;
                 break;
             }
-            a.threshold=a.point(0,0,a.setback());
+            a.threshold=a.entrance();
             for(auto key:a.land){taken.insert(key);z.plots[z.byKey.at(key)].state=State::Planned;}
             pending.push_back(a.key);tiles[a.tile()].insert(a.key);lots.emplace(p.key,std::move(a));
         }
@@ -215,7 +232,7 @@ struct District {
             Phase next=a.progress<.13f?Phase::SiteWork:a.progress<.28f?Phase::Base:
                 a.progress<.72f?Phase::Frame:a.progress<1?Phase::Finish:Phase::Ready;
             if(a.phase!=next){a.phase=next;mark(z,a);}
-            if(next==Phase::Ready){active[i]=active.back();active.pop_back();}
+            if(next==Phase::Ready){++generation;active[i]=active.back();active.pop_back();}
             else ++i;
         }
     }
@@ -223,16 +240,16 @@ struct District {
         auto it=lots.find(key);if(it==lots.end()||it->second.phase==Phase::Waiting)return false;
         auto &a=it->second;
         active.erase(remove(active.begin(),active.end(),key),active.end());
-        a.phase=Phase::Waiting;a.progress=0;a.level=1;a.condition=80;
-        a.style=(a.style+1+int(rebuilds++%3))%4;
-        a.threshold=a.point(0,0,a.setback());
+        ++generation;a.phase=Phase::Waiting;a.progress=0;a.level=1;a.condition=80;
+        if(a.design.model<0)a.style=(a.style+1+int(rebuilds++%3))%4;
+        a.threshold=a.entrance();
         pending.push_front(key);demand=-4;mark(z,a);return true;
     }
     bool upgrade(Grid &z,uint64_t key){
         auto it=lots.find(key);if(it==lots.end()||active.size()>=limit)return false;
         auto &a=it->second;
         if(a.level>=5||a.phase!=Phase::Ready)return false;
-        ++a.level;a.condition+=5;a.phase=Phase::Frame;a.progress=.34f;active.push_back(key);mark(z,a);return true;
+        ++generation;++a.level;a.condition+=5;a.phase=Phase::Frame;a.progress=.34f;active.push_back(key);mark(z,a);return true;
     }
     uint64_t pick(const CameraFrame &f,float x,float y,const Surface &s)const{
         V ray=unit(f.forward+f.right*((2*x-1)*f.tx)+f.up*((1-2*y)*f.ty));
@@ -249,7 +266,9 @@ struct District {
             };
             bool ready=a.phase==Phase::Ready;
             float half=ready?a.span()*.5f:a.width*.5f;
-            if(slab(a.across,-half,half)&&slab(a.back,ready?a.setback():-a.depth*.5f,ready?a.setback()+a.length():a.depth*.5f)
+            V facing=a.back;
+            for(int i=0;i<a.design.rotation;i++)facing=road::side(facing)*(-1);
+            if(slab(road::side(facing),-half,half)&&slab(facing,ready?a.setback():-a.depth*.5f,ready?a.setback()+a.length():a.depth*.5f)
                &&slab({0,1,0},a.low-a.base,a.frameHeight()+(a.home()?1.7f:.7f))){
                 best=start;result=a.key;
             }
@@ -257,4 +276,46 @@ struct District {
         return result;
     }
 };
+struct Placement {
+    zone::Blueprint choice{0,0,0,0};
+    Site preview;
+    bool active=false,valid=false,pointed=false;
+    V last{};
+    const char *reason="Коснитесь земли у улицы";
+    Site sample()const{
+        Site a;a.kind=Kind(choice.model/4);a.style=choice.model%4;a.use=types[a.kind].use;
+        a.design=choice;a.width=a.depth=plotSize(a.kind)*8;
+        a.phase=Phase::Ready;a.across={1,0,0};a.back={0,0,1};a.low=-.1f;
+        return a;
+    }
+    void aim(V q,const Surface &s,Grid &z,const District &district,const road::Graph &graph){
+        last=q;pointed=true;valid=false;preview=sample();preview.center=road::onGround(s,q);
+        preview.center.y+=.2f;preview.base=preview.center.y;preview.low=preview.base-.25f;
+        int i=z.pick(q);
+        if(i<0){reason=z.reason(s,graph,q);return;}
+        auto &p=z.plots[i];
+        if(p.use!=Use::Vacant||p.state!=State::Unbuilt){reason="Участок занят. Сначала сотрите зону";return;}
+        int n=plotSize(preview.kind);
+        for(int dy=0;dy<n&&dy<p.depth;dy++)for(int dx=0;dx<n&&dx<=p.column;dx++){
+            auto it=z.byKey.find(p.key-dy-dx*16);if(it==z.byKey.end())continue;
+            choice.anchor=it->first;
+            auto candidate=district.allocate(s,z,it->second,{},&choice);
+            if(candidate.land.empty()||find(candidate.land.begin(),candidate.land.end(),p.key)==candidate.land.end())continue;
+            preview=std::move(candidate);preview.phase=Phase::Ready;
+            valid=true;reason="Можно строить · подтвердите";return;
+        }
+        reason=n==3?"Нужны 3 × 3 свободные клетки на ровной земле":n==2?"Нужны 2 × 2 свободные клетки на ровной земле":"Недоступный участок";
+    }
+    bool commit(Grid &z){
+        if(!valid)return false;
+        z.selectTool(zone::Single);z.setUse(preview.use);z.selected=choice;
+        for(auto key:preview.land){
+            auto i=z.byKey.find(key);
+            if(i==z.byKey.end()||!z.available(i->second)||z.plots[i->second].use!=Use::Vacant){z.clear();z.selected={};return false;}
+            z.choose(i->second);
+        }
+        bool result=z.apply();z.selected={};valid=false;pointed=false;return result;
+    }
+};
+
 }

@@ -50,6 +50,14 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UIButton *upgradeButton,*removeButton;
     uint64_t inspected;
     int shownPhase;
+    UIButton *buildEntry,*flowEntry,*placeConfirm;
+    UIScrollView *modelList;
+    UIView *modelDetail,*placePanel,*flowPanel,*flowSettings;
+    UISegmentedControl *toneControl;
+    UILabel *modelTitle,*modelInfo,*galleryHint,*placeHint,*flowStats,*flowHint;
+    NSMutableArray<UILabel *> *flowValues;
+    NSMutableArray<UIButton *> *modelItems;
+    UITapGestureRecognizer *extraTap;
     double lastTrace;
     UIView *roadPanel,*catalog,*snaps;
     UIButton *roadEntry,*roadSelect,*plainButton;
@@ -111,7 +119,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     for(UIGestureRecognizer *g in @[pan,tilt,pinch,rotate,tap]){
         g.delegate=self;[canvas addGestureRecognizer:g];
     }
-    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];[self buildZones];[self buildPropertyPanel];
+    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];[self buildZones];[self buildPropertyPanel];[self buildLibrary];
+    [extraTap requireGestureRecognizerToFail:pan];
+    [extraTap requireGestureRecognizerToFail:tap];
     [inspectTap requireGestureRecognizerToFail:tap];
     [inspectTap requireGestureRecognizerToFail:pan];
     [zoneTap requireGestureRecognizerToFail:tap];
@@ -133,7 +143,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.05",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.06",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,162,258,46);
@@ -214,7 +224,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     settings.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-144,430,288);
     timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
     fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
-    [self layoutRoadControls:s];[self layoutZones:s];
+    [self layoutRoadControls:s];[self layoutZones:s];[self layoutExtras:s];
     propertyPanel.frame=CGRectMake(r-278,y+42,278,244);
     guide.frame=CGRectMake(CGRectGetMidX(s)-169,CGRectGetMidY(s)-83,338,166);
 }
@@ -229,6 +239,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [self updateZoneUI];
     [self closePopups];
     guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
+    [self syncExtra];
     canvas.preferredFramesPerSecond=hide?30:60;
     measureStart=0;frames=0;
 }
@@ -237,7 +248,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{settings.hidden=YES;[self syncPanels];}
 -(void)reset{engine->target=ca::Orbit{};}
--(void)help{guide.hidden=!guide.hidden;}
+-(void)help{[self dismissProperty];guide.hidden=!guide.hidden;}
 -(void)pause{
     engine->clock.running=!engine->clock.running;
     UIButtonConfiguration *c=pauseButton.configuration;
@@ -256,7 +267,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)touchSpeed:(UISlider*)s{sensitivity=s.value;[NSUserDefaults.standardUserDefaults setFloat:s.value forKey:@"touch"];}
 -(void)fps:(UISwitch*)s{displayFPS=s.on;[NSUserDefaults.standardUserDefaults setBool:s.on forKey:@"fps"];}
 -(BOOL)gestureRecognizer:(UIGestureRecognizer*)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)b{
-    if(a==inspectTap||b==inspectTap)return NO;
+    if(a==extraTap||b==extraTap||a==inspectTap||b==inspectTap)return NO;
     if(a==zoneTap||b==zoneTap||a==zoneStroke||b==zoneStroke)return NO;
     if(a==controlDrag||b==controlDrag)return NO;
     if(a==roadTap||b==roadTap||a==trace||b==trace)return NO;
@@ -264,17 +275,23 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 }
 -(void)move:(UIPanGestureRecognizer*)g{
     CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    if(engine->gallery){engine->galleryYaw-=p.x*.013f;return;}
     if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity,p.y*sensitivity,canvas.bounds.size.height);
 }
 -(void)tilt:(UIPanGestureRecognizer*)g{
+    if(engine->gallery)return;
     CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity;engine->target.limit();}
 }
 -(void)zoom:(UIPinchGestureRecognizer*)g{
+    if(engine->gallery){engine->galleryScale=std::clamp(engine->galleryScale/float(g.scale),.42f,2.5f);g.scale=1;return;}
     engine->target.distance/=powf(fmaxf(.1f,g.scale),sensitivity);engine->target.limit();g.scale=1;
 }
--(void)turn:(UIRotationGestureRecognizer*)g{engine->target.yaw+=g.rotation*sensitivity;g.rotation=0;}
+-(void)turn:(UIRotationGestureRecognizer*)g{
+    if(engine->gallery){engine->galleryYaw+=g.rotation;g.rotation=0;return;}
+    engine->target.yaw+=g.rotation*sensitivity;g.rotation=0;}
 -(void)doubleTap:(UITapGestureRecognizer*)g{
+    if(engine->gallery){engine->galleryScale=1;return;}
     CGPoint p=[g locationInView:canvas];CGSize b=canvas.bounds.size;
     engine->target.pan(b.width/2-p.x,b.height/2-p.y,b.height);
     engine->target.distance*=.62f;engine->target.limit();
@@ -283,13 +300,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)drawInMTKView:(MTKView*)view {
     double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
     bool running=engine->clock.running;
-    if(inMenu||!settings.hidden||hourSlider.tracking)engine->clock.running=false;
+    if(inMenu||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];
     if(!measureStart)measureStart=now;
     else frames++;
     if(now-measureStart>=.5){
+        engine->trafficSim.settings.measure(float(frames/(now-measureStart)));
+        if(engine->trafficMap)[self updateFlow];
         fpsText.text=[NSString stringWithFormat:@"%.0f FPS",frames/(now-measureStart)];
         measureStart=now;frames=0;
     }
@@ -310,6 +329,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 #include "RoadControls.inc"
 #include "ZoningControls.inc"
 #include "Property.inc"
+#include "Flow.inc"
+#include "Catalogue.inc"
 @end
 
 @interface App : UIResponder<UIApplicationDelegate>

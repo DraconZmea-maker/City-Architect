@@ -3,7 +3,7 @@
 namespace ca::city {
 // All buildings share five unit meshes. Local Y starts at the foot of a part.
 enum Shape {Block,Gable,Tube,Crown,Hip,ShapeCount};
-enum Finish {Solid,Brick,Render,Timber,Curtain,Roof,Window,Sign,Concrete,Sheet,Leaf,Door,Shopfront,Fence,Parking,Panel};
+enum Finish {Solid,Brick,Render,Timber,Curtain,Roof,Window,Sign,Concrete,Sheet,Leaf,Door,Shopfront,Fence,Parking,Panel,Lawn};
 struct Part { F4 base,scale,tint,detail; };
 static_assert(sizeof(Part)==64);
 struct UnitVertex {V p,n;};
@@ -41,6 +41,13 @@ struct Kit {
     array<vector<Part>,ShapeCount> parts;
     size_t count()const{size_t n=0;for(auto &v:parts)n+=v.size();return n;}
     void build(const Site &a,int lod){
+        if(a.design.rotation){
+            Site rotated=a;
+            for(int i=0;i<a.design.rotation;i++){
+                V old=rotated.back;rotated.back=rotated.across;rotated.across=old*(-1);
+            }
+            rotated.design.rotation=0;build(rotated,lod);return;
+        }
         if(a.phase==Phase::Waiting)return;
         float width=a.width,depth=a.depth,w=a.span(),l=a.length();
         float front=a.setback(),z=front+l*.5f,h=a.height(),floor=a.story();
@@ -57,10 +64,11 @@ struct Kit {
         const V trims[]={{.17f,.52f,.57f},{.88f,.36f,.19f},{.92f,.68f,.16f},{.31f,.43f,.69f}};
         V tint=paint[variant]*(.87f+.03f*a.level+.12f*seed/997);
         V accent=trims[(int(a.kind)+variant)%4],edge=a.level>2?white:coal;
-        float base=a.base-a.low+.26f;
+        if(a.design.tone>0)tint=paint[(a.design.tone-1)%4];
+        float base=a.base-a.low+.42f;
         bool site=a.phase!=Phase::Ready;
         // Retaining slab down to the lowest sampled ground, with a finished cap.
-        add(0,-base,0,width-.42f,base,depth-.42f,site?V{.48f,.355f,.215f}:a.home()?V{.285f,.49f,.206f}:gray,Concrete);
+        add(0,-base,0,width-.42f,base,depth-.42f,site?V{.48f,.355f,.215f}:a.home()?V{.285f,.49f,.206f}:gray,!site&&a.home()?Lawn:Concrete);
         if(site){
             float hh=a.frameHeight();
             if(lod==0){
@@ -116,7 +124,7 @@ struct Kit {
         Finish wall=a.office()?Curtain:variant==0?Brick:variant==1?Render:variant==2?Timber:Panel;
         if(a.industrial())wall=variant==1?Brick:Sheet;
         if(a.level>=4&&!a.industrial())wall=a.home()?Render:Curtain;
-        if(wall==Curtain)tint=glass+V{.034f,.034f,.024f}*variant;
+        if(wall==Curtain)tint=glass*.72f+tint*.28f;
         if(a.kind==Economy)tint=tint*.73f;
         bool terrace=a.kind==Rowhouse,commercial=a.shop();
         int levels=a.floors();
@@ -187,6 +195,7 @@ struct Kit {
             add(mid,h,z,top,.31f,stepped?l*.84f:l+.18f,edge,Roof);
             if(lod<2){
                 add(mid,h+.31f,z,top*.38f,1.09f,l*.38f,gray,Sheet);
+                if(!lod)add(mid,h+1.41f,z,min(1.3f,top*.3f),.082f,min(1.3f,l*.31f),iron,Solid,Tube);
                 if(a.office()&&levels>=12)add(mid,h+1.38f,z,.13f,4.7f,.13f,white);
                 if(a.kind==Campus||a.kind==GlassTower){
                     for(float sign:{-1.f,1.f})add(mid+top*.42f*sign,h+.31f,z,.17f,1.55f,l*.66f,accent);
@@ -203,6 +212,27 @@ struct Kit {
                 }
             }
         }
+        if(lod==0){
+            // Attach the gutters to the uninterrupted lower facade.
+            float lower=(levels-int(commercial)>=5&&(variant==1||variant==3||a.kind==Campus))?
+                floor*(int(commercial)+max(2,(levels-int(commercial))/3)):h;
+            if(!a.industrial())for(float sign:{-1.f,1.f}){
+                add(sign*(w*.5f-.13f),.12f,front-.089f,.117f,lower-.12f,.117f,iron,Solid,Tube);
+                add(sign*(w*.5f-.13f),lower-.21f,front-.091f,.164f,.15f,.18f,edge);
+            }
+            if(!a.home()&&!a.industrial()&&levels>=2){
+                add(w*.5f+.23f,floor+.28f,z,.52f,.62f,1.02f,gray,Sheet);
+                add(w*.5f+.496f,floor+.36f,z,.041f,.46f,.72f,iron,Fence);
+            }
+            if(!terrace){
+                add(-.742f,0,front-.136f,.116f,2.42f,.27f,edge);
+                add(.742f,0,front-.136f,.116f,2.42f,.27f,edge);
+                add(0,.021f,front-.49f,1.81f,.082f,.75f,gray,Concrete);
+            }
+            if(a.home()&&depth>8){
+                for(int n=-1;n<=1;n++)add(-.25f*w+n*.69f,0,depth*.5f-1.5f,.77f,.74f,.76f,{.15f,.36f,.14f},Leaf,Tube);
+            }
+        }
         if(lod<2&&!terrace){
             add(0,.03f,front-.087f,1.31f,2.36f,.19f,coal,Door);
             add(0,2.43f,front-.46f,2.24f,.17f,.86f,a.level>=3?accent:edge);
@@ -210,8 +240,8 @@ struct Kit {
         }
         if(a.level>1&&lod<2){
             add(w*.47f,0,front-.15f,.17f,min(h,3.f),.25f,accent);
-            if(a.level>=3)add(0,.03f,front-.47f,2.55f,.15f,.88f,gray,Concrete);
-            if(a.level==5){
+            if(a.level>=3)add(0,.11f,front-.47f,2.55f,.105f,.88f,gray,Concrete);
+            if(a.level==5&&!a.home()&&!a.industrial()){
                 float top=h+(a.home()?3.02f:a.industrial()?2.22f:1.45f);
                 for(float dx:{-.19f,.19f})add(dx*w,h,z,.11f,top-h,.11f,iron);
                 add(0,top,z,w*.47f,.18f,l*.32f,glass,Window);

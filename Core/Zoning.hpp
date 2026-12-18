@@ -75,12 +75,26 @@ inline bool buildable(const Surface &s,const Plot &p){
     }
     return true;
 }
+struct Blueprint {
+    int model=-1,tone=0,rotation=0;
+    uint64_t anchor=0;
+    bool operator==(Blueprint b)const{return model==b.model&&tone==b.tone&&rotation==b.rotation&&anchor==b.anchor;}
+};
 struct Edit {
+    vector<pair<uint64_t,Blueprint>> plans;
     vector<pair<uint64_t,Use>> previous;
     vector<pair<uint64_t,unsigned>> banks;
 };
 struct Grid {
     vector<Plot> plots;
+    Blueprint selected;
+    unordered_map<uint64_t,Blueprint> plans;
+    Blueprint plan(uint64_t key)const{
+        auto it=plans.find(key);return it==plans.end()?Blueprint{}:it->second;
+    }
+    void blueprint(uint64_t key,Blueprint next){
+        if(next.model<0)plans.erase(key);else plans[key]=next;
+    }
     unordered_map<int,vector<int>> bins,chunks;
     unordered_map<uint64_t,Use> paint;
     unordered_map<uint64_t,unsigned> policies;
@@ -117,7 +131,7 @@ struct Grid {
         if(i>=0&&available(i)&&chosen.insert(i).second)mark(i);
     }
     void selectTool(Tool next){clear();tool=next;}
-    void setUse(Use u){issue=nullptr;current=u;erase=false;for(int i:chosen)mark(i);}
+    void setUse(Use u){selected={};issue=nullptr;current=u;erase=false;for(int i:chosen)mark(i);}
     void toggleErase(){issue=nullptr;erase=!erase;for(int i:chosen)mark(i);}
     void toggleGrid(){show=!show;fullUpload=true;}
     template<class Fn> void nearby(V p,float radius,Fn action)const{
@@ -130,7 +144,7 @@ struct Grid {
     int pick(V p)const{
         int found=-1;float best=1e6f;
         nearby(p,7,[&](int i){
-            if(!available(i)||!plots[i].contains(p,.48f))return;
+            if(!available(i)||!plots[i].contains(p,.22f))return;
             float d=flat(p-plots[i].center);
             if(d<best){best=d;found=i;}
         });
@@ -175,7 +189,10 @@ struct Grid {
             if(n.edges.size()==2&&dot(g.direction(index,n.edges[0]),g.direction(index,n.edges[1]))<-.998f
                &&g.edges[n.edges[0]].type==g.edges[n.edges[1]].type)continue;
             float w=0;for(int j:n.edges)w=max(w,g.edges[j].frontage());
-            obstacle({n.p,{1,0,0},w+1,w+1});
+            if(n.p.y<s.ground(n.p.x,n.p.z)-5)continue;
+            int major=n.edges.front();
+            for(int id:n.edges)if(g.edges[id].frontage()>g.edges[major].frontage())major=id;
+            obstacle({n.p,g.direction(index,major),w+.36f,w+.36f});
         }
         // Process front rows first. If any row loses road access, the
         // remaining plots behind it cannot jump over the obstruction.
@@ -186,7 +203,12 @@ struct Grid {
             return false;
         };
         if(g.edges.size()>1&&!paint.empty())stable_partition(columns.begin(),columns.end(),preferred);
-        for(int depth=1;depth<=6;depth++)for(auto &col:columns){
+        size_t keep=0;
+        if(!paint.empty())while(keep<columns.size()&&preferred(columns[keep]))keep++;
+        // Reserve the full depth of surviving painted frontages first.
+        for(int pass=0;pass<2;pass++)for(int depth=1;depth<=6;depth++)
+        for(size_t idx=pass?keep:0;idx<(pass?columns.size():keep);idx++){
+            auto &col=columns[idx];
             if(col.blocked)continue;
             col.blocked=true;
             auto &e=*col.e;
@@ -196,13 +218,26 @@ struct Grid {
             plot.column=col.col;plot.bank=col.bank;plot.depth=depth;plot.roadUID=e.uid;
             plot.key=keyFor(e.origin,col.col)|uint64_t(col.bank*8+depth);
             plot.access=(mask(plot.key)&(1u<<plot.bank))!=0;
-            if(!buildable(s,plot))continue;
+            auto fits=[&](){
+            if(!buildable(s,plot))return false;
             bool hit=false;auto rect=box(plot);
-            auto found=obstacles.find(bucket(c));
+            auto found=obstacles.find(bucket(plot.center));
             if(found!=obstacles.end())for(auto &o:found->second)if(overlap(rect,o)){hit=true;break;}
-            if(hit)continue;
-            nearby(c,11.4f,[&](int i){if(!hit&&overlap(rect,box(plots[i])))hit=true;});
-            if(hit)continue;
+            if(hit)return false;
+            nearby(plot.center,11.4f,[&](int i){if(!hit&&overlap(rect,box(plots[i])))hit=true;});
+            return !hit;
+            };
+            if(!fits()){
+                if(depth!=1)continue;
+                // A tight inside bend can touch the lane envelope at one
+                // corner even when the tangent is clear. Test the whole box.
+                bool placed=false;
+                for(float shift:{.35f,.75f,1.35f}){
+                    plot.center=road::onGround(s,c+dir*shift);
+                    if(fits()){col.foot=col.foot+dir*shift;c=plot.center;placed=true;break;}
+                }
+                if(!placed)continue;
+            }
             col.blocked=false;
             int id=int(plots.size());auto z=paint.find(plot.key);
             if(z!=paint.end())plot.assign(z->second);
@@ -324,7 +359,9 @@ struct Grid {
                 if(mask(key)!=sides){change.banks.push_back({key,mask(key)});applyBank(key,sides);}
             }else if(available(i)){
                 Use desired=erase?Use::Vacant:current;
-                if(desired==p.use)continue;
+                Blueprint next=erase?Blueprint{}:selected;
+                if(desired==p.use&&plan(p.key)==next)continue;
+                change.plans.push_back({p.key,plan(p.key)});blueprint(p.key,next);
                 change.previous.push_back({p.key,p.use});write(p.key,desired);
             }
         }
@@ -335,6 +372,9 @@ struct Grid {
     bool transfer(deque<Edit> &from,deque<Edit> &to){
         if(from.empty())return false;
         clear();Edit change=std::move(from.back());from.pop_back();
+        for(auto &v:change.plans){
+            auto before=plan(v.first);blueprint(v.first,v.second);v.second=before;
+        }
         for(auto &v:change.previous){
             auto it=paint.find(v.first);Use before=it==paint.end()?Use::Vacant:it->second;
             write(v.first,v.second);v.second=before;

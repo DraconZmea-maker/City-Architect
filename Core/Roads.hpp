@@ -1,5 +1,7 @@
 #pragma once
 #include <functional>
+#include <unordered_map>
+#include "Signal.h"
 #include "World.hpp"
 #include <array>
 #include <deque>
@@ -88,6 +90,21 @@ struct Edge {
 };
 struct Hit {int index=-1;float t=0,distance=1e9f;V p{};};
 struct Graph {
+    unordered_map<uint64_t,bool> signals;
+    uint64_t junctionKey(int j)const{
+        auto p=nodes[j].p;
+        return (uint64_t(lroundf((p.x+2048)*32))<<40)|(uint64_t(lroundf((p.z+2048)*32))<<20)|uint64_t(lroundf((p.y+128)*32));
+    }
+    bool eligible(int j)const{
+        if(j<0||j>=int(nodes.size())||nodes[j].edges.size()<3)return false;
+        for(int k:nodes[j].edges)if(edges[k].ring||types[edges[k].type].express)return false;
+        return true;
+    }
+    bool toggleSignal(int j){
+        if(!eligible(j))return false;
+        bool enable=rule(j,nodes[j].edges.front())!=Rule::Signal;
+        signals[junctionKey(j)]=enable;return true;
+    }
     vector<Node> nodes;
     vector<Edge> edges;
     int node(V p){
@@ -131,11 +148,12 @@ struct Graph {
             widest=max(widest,edges[k].frontage());
         }
         if(round)return edges[id].ring?Rule::Priority:Rule::Yield;
-        if(!express&&(n.edges.size()>=4||widest>=10))return Rule::Signal;
+        auto it=signals.find(junctionKey(j));
+        if(!express&&(it!=signals.end()?it->second:n.edges.size()>=4||widest>=10))return Rule::Signal;
         return edges[id].frontage()>=widest?Rule::Priority:Rule::Yield;
     }
     int phase(int j,int id)const{
-        V d=direction(j,id);return fabsf(d.x)>fabsf(d.z)?0:1;
+        return fabsf(dot(direction(j,id),direction(j,nodes[j].edges.front())))>.72f?0:1;
     }
     vector<Turn> turns(int j)const{
         vector<Turn> out;
@@ -275,7 +293,7 @@ struct Graph {
         };
         for(size_t j=0;j<edges.size();j++)split(j,edges[j].type,edges[j].path);
         split(edges.size(),type,line);
-        next.reindex();*this=std::move(next);return true;
+        next.signals=signals;next.reindex();*this=std::move(next);return true;
     }
 };
 inline Path route(const Surface &s,const Path &points,Mode mode,float tension=1){

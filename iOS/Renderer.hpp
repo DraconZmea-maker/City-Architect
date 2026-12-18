@@ -4,6 +4,8 @@
 #include "../Core/RoadMesh.hpp"
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
+#include "Dynamic.hpp"
+#include "../Core/Lighting.hpp"
 
 namespace ca {
 struct FrameData {
@@ -29,8 +31,11 @@ struct Group {V center; NSUInteger start,count;};
 struct RoadBuffer {
     id<MTLBuffer> vertices=nil,indices=nil;
     vector<road::Batch> batches;
+    vector<F4> lamps;
+    uint64_t ident=0;
+    bool junction=false;
     void upload(id<MTLDevice> dev,road::Geometry &mesh){
-        batches=std::move(mesh.batches);
+        lamps=std::move(mesh.emitters);batches=std::move(mesh.batches);
         vertices=nil;indices=nil;
         if(mesh.indices.empty())return;
         vertices=[dev newBufferWithBytes:mesh.vertices.data() length:mesh.vertices.size()*sizeof(road::PaveVertex) options:MTLResourceStorageModeShared];
@@ -69,6 +74,16 @@ class Renderer {
     city::CityRenderer blocks;
     id<MTLRenderPipelineState> cityPS,depthCity;
     float shadowExtent=0;
+    Dynamic mobile,portrait;
+    traffic::Actors actors;
+    id<MTLRenderPipelineState> motionPS,depthMotion;
+    id<MTLBuffer> lightMap;
+    void illumination(){
+        road::Illumination field;
+        for(auto &pair:streets)for(auto lamp:pair.second.lamps)field.add(lamp);
+        auto data=field.pack();
+        lightMap=[dev newBufferWithBytes:data.data() length:data.size()*sizeof(F4) options:MTLResourceStorageModeShared];
+    }
     unordered_map<uint64_t,RoadBuffer> streets;
     id<MTLTexture> portalMask;
     bool editing=false;
@@ -149,7 +164,7 @@ class Renderer {
         if(!xray)land.draw(e);
         [e setRenderPipelineState:(depthOnly?depthTrees:treesPS)];
         [e setVertexBuffer:treeBuffer offset:0 atIndex:2];
-        if(!xray&&(!zoning||depthOnly||mirrored))for(auto g:groups){
+        if(!trafficMap&&!xray&&!placement.active&&(!zoning||depthOnly||mirrored))for(auto g:groups){
             if(!depthOnly){
                 V delta=g.center-camera.eye;
                 float z=dot(delta,camera.forward);
@@ -160,13 +175,30 @@ class Renderer {
             [e setVertexBufferOffset:g.start*sizeof(Tree) atIndex:2];
             pine.draw(e,g.count);
         }
-        if(!zoning&&!xray){
+        if(!zoning){
             [e setRenderPipelineState:(depthOnly?depthCity:cityPS)];
-            blocks.draw(e,camera,depthOnly,shadowExtent,this->camera.focus(surface));
+            if(!trafficMap&&!xray)blocks.draw(e,camera,depthOnly,shadowExtent,this->camera.focus(surface));
+            if(placement.active&&!depthOnly&&!mirrored)portrait.draw(e,blocks);
+            if(!mirrored){
+                [e setRenderPipelineState:(depthOnly?depthMotion:motionPS)];mobile.draw(e,blocks);
+            }
         }
         [e setRenderPipelineState:(depthOnly?depthRoad:roadPS)];
+        float status[2]={trafficSim.cycle(),-1.f};
+        if(!depthOnly){
+            [e setFragmentBuffer:lightMap offset:0 atIndex:2];
+            [e setFragmentBytes:status length:sizeof(status) atIndex:3];
+        }
         for(auto &item:streets){
             if(!depthOnly&&!mirrored&&superseded.count(item.first))continue;
+            if(trafficMap&&!depthOnly){
+                auto &net=trafficSim.net;
+                auto &b=item.second;
+                status[1]=0;
+                if(b.junction&&net.junctionMap.count(b.ident))status[1]=min(1.f,net.nodes[net.junctionMap.at(b.ident)].waiting/6.f);
+                if(!b.junction&&net.lookup.count(b.ident))status[1]=net.heat[net.lookup.at(b.ident)];
+                [e setFragmentBytes:status length:sizeof(status) atIndex:3];
+            }
             item.second.draw(e,camera,depthOnly);
         }
         if(!depthOnly&&!mirrored){
@@ -174,7 +206,7 @@ class Renderer {
             [e setRenderPipelineState:waterPS];
             [e setFragmentTexture:reflection atIndex:1];
             water.draw(e);
-            if(zoning){
+            if(zoning||placement.active){
                 [e setRenderPipelineState:parcelPS];
                 parcels.draw(e,camera);
             }
@@ -190,6 +222,38 @@ public:
     road::Editor editor;
     zone::Grid zones;
     city::District district;
+    traffic::Simulation trafficSim;
+    city::Placement placement;
+    bool gallery=false,trafficMap=false;
+    float galleryYaw=2.62f,galleryScale=1;
+    void refreshPreview(){
+        city::Kit kit;
+        if(gallery)kit.build(placement.sample(),0);
+        else if(placement.active&&placement.pointed){
+            kit.build(placement.preview,0);
+            V shade=placement.valid?V{.09f,.99f,.34f}:V{1,.12f,.065f};
+            for(auto &group:kit.parts)for(auto &part:group){
+                V c{part.tint.x,part.tint.y,part.tint.z};part.tint=vec(c*.26f+shade*.74f,part.tint.w);
+                part.base.y+=.11f;
+            }
+        }
+        portrait.upload(kit.parts,dev);
+    }
+    void showroom(id<MTLCommandBuffer> cmd,MTLRenderPassDescriptor *desc,float aspect,FrameData u){
+        auto a=placement.sample();V focus{0,a.height()*.46f,0};
+        float radius=max(a.height()+5,a.width*1.18f)*1.65f*galleryScale;
+        V back=unit({sinf(galleryYaw),.44f,cosf(galleryYaw)});
+        V right=unit(cross(back*(-1),{0,1,0}));
+        CameraFrame f{focus+back*radius,right,cross(right,back*(-1)),back*(-1),aspect*.414214f,.414214f};
+        u.vp=f.projection();u.eye=vec(f.eye,1);u.params.z=0;
+        u.sun={.42f,.76f,.29f,1};u.light=vec(unit(V{.5f,1,-.68f}),0);
+        desc.colorAttachments[0].loadAction=MTLLoadActionClear;
+        desc.colorAttachments[0].clearColor=MTLClearColorMake(.072,.15,.196,1);
+        auto e=[cmd renderCommandEncoderWithDescriptor:desc];
+        [e setVertexBytes:&u length:sizeof(u) atIndex:1];[e setFragmentBytes:&u length:sizeof(u) atIndex:1];
+        [e setFragmentTexture:shadowMap atIndex:0];[e setDepthStencilState:test];[e setRenderPipelineState:cityPS];
+        portrait.draw(e,blocks);[e endEncoding];
+    }
     bool zoning=false;
     template<typename Callback> void enumerateMeshes(const road::Graph &g,Callback cache){
         vector<uint64_t> nodeKey;
@@ -197,8 +261,9 @@ public:
         for(size_t i=0;i<g.nodes.size();i++){
             uint64_t key=1469598103934665603ULL;
             for(int id:g.nodes[i].edges)key=combine(key,g.edges[id].uid*2+(g.edges[id].from==int(i)));
+            if(!g.nodes[i].edges.empty())key=combine(key,int(g.rule(int(i),g.nodes[i].edges.front())));
             nodeKey.push_back(key);
-            if(g.nodes[i].edges.size()>1)cache(key,[&](auto &m){m.junction(g,int(i));});
+            if(g.nodes[i].edges.size()>1)cache(key,g.junctionKey(int(i)),true,[&](auto &m){m.junction(g,int(i));});
         }
         for(size_t i=0;i<g.edges.size();i++){
             auto &e=g.edges[i];
@@ -215,20 +280,29 @@ public:
                 }
                 if(nearSpan)key=combine(key,other.uid);
             }
-            cache(key,[&](auto &m){m.segment(g,int(i));});
+            cache(key,e.uid,false,[&](auto &m){m.segment(g,int(i));});
         }
     }
-    void rebuildStreets(){
+    void rebuildStreets(bool lightsOnly=false){
         superseded.clear();
         unordered_map<uint64_t,RoadBuffer> next;
-        enumerateMeshes(editor.graph,[&](uint64_t key,auto build){
+        enumerateMeshes(editor.graph,[&](uint64_t key,uint64_t uid,bool hub,auto build){
             auto it=streets.find(key);
             if(it!=streets.end()){next.emplace(key,std::move(it->second));return;}
-            road::Geometry mesh(surface);build(mesh);next[key].upload(dev,mesh);
+            road::Geometry mesh(surface);build(mesh);next[key].ident=uid;next[key].junction=hub;next[key].upload(dev,mesh);
         });
+        streets.swap(next);next.clear();illumination();
+        if(lightsOnly){
+            auto &g=editor.graph;
+            for(auto &l:trafficSim.net.lanes){
+                l.rule=g.rule(l.to,l.edge);
+                trafficSim.net.nodes[l.to].signal=l.rule==road::Rule::Signal;
+            }
+            return;
+        }
         zones.rebuild(surface,editor.graph);
         district.reconcile(surface,zones);
-        streets.swap(next);next.clear();
+        trafficSim.rebuild(surface,editor.graph,zones,district);
         updatePortals();reloadForest();
     }
     void updatePortals(){
@@ -263,7 +337,7 @@ public:
                 if(editor.integrate(planned,surface)){
                     for(auto &entry:streets)superseded.insert(entry.first);
                     mesh.ghost=1;
-                    enumerateMeshes(planned,[&](uint64_t key,auto build){
+                    enumerateMeshes(planned,[&](uint64_t key,uint64_t,bool,auto build){
                         if(superseded.erase(key))return;
                         build(mesh);
                     });
@@ -286,6 +360,7 @@ public:
         landPS=make(@"terrainVS",@"terrainFS");treesPS=make(@"forestVS",@"terrainFS");
         depthLand=make(@"terrainVS",nil);depthTrees=make(@"forestVS",nil);
         cityPS=make(@"cityVS",@"cityFS");depthCity=make(@"cityVS",nil);
+        motionPS=make(@"motionVS",@"cityFS");depthMotion=make(@"motionVS",nil);illumination();
         parcelPS=make(@"parcelVS",@"parcelFS");
         roadPS=make(@"streetVS",@"streetFS");depthRoad=make(@"streetVS",nil);
         skyPS=make(@"skyVS",@"skyFS");waterPS=make(@"terrainVS",@"waterFS");
@@ -294,7 +369,7 @@ public:
         test=[dev newDepthStencilStateWithDescriptor:ds];
         land.upload(dev,surface.land);pine.upload(dev,surface.pine);water.upload(dev,surface.water);
         updatePortals();reloadForest();
-        return cityPS&&depthCity&&blocks.start(dev)&&parcelPS&&portalMask&&queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
+        return motionPS&&depthMotion&&lightMap&&cityPS&&depthCity&&blocks.start(dev)&&parcelPS&&portalMask&&queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
             &&land.vertices&&land.indices&&pine.vertices&&pine.indices&&water.vertices&&water.indices;
     }
     void reloadForest(){
@@ -330,13 +405,18 @@ public:
             district.reconcile(surface,zones);
             reloadForest();
         }
-        if(zoning)parcels.sync(zones,surface,dev);
+        if(zoning||placement.active)parcels.sync(zones,surface,dev);
         if(!shadowMap||!reflection||!reflectionDepth)return false;
-        if(clock.running)district.advance(zones,float(dt));
+        if(clock.running&&!gallery)district.advance(zones,float(dt));
+        trafficSim.updatePorts(editor.graph,zones,district);
         clock.advance(dt);camera.approach(target,float(dt));
         V sun=clock.sun(),light=sun.y>=0?sun:sun*(-1);
         light.y=max(.12f,light.y);light=unit(light);
         auto f=camera.frame(surface,float(w)/h);
+        if(clock.running&&!gallery)trafficSim.advance(surface,float(dt),f.eye);
+        if(!gallery&&!zoning){
+            actors.collect(trafficSim,f);mobile.upload(actors.shapes,dev);
+        }
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);
         shadowExtent=extent;
         if(!zoning)blocks.sync(district,f,dev);
@@ -346,6 +426,10 @@ public:
         u.sun=vec(sun,smooth(-.135f,.16f,sun.y));
         u.params={float(clock.elapsed),1,float(shadows),float(mirrors)};
         id<MTLCommandBuffer> cmd=[queue commandBuffer];
+        if(gallery){
+            showroom(cmd,desc,float(w)/h,u);
+            [cmd presentDrawable:drawable];[cmd commit];return true;
+        }
         if(shadows)scene(cmd,pass(shadowMap,nil),u,f,true,false);
         if(mirrors)scene(cmd,pass(reflectionDepth,reflection),u,f.mirror(),false,true);
         scene(cmd,desc,u,f,false,false);

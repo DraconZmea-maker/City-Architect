@@ -56,8 +56,17 @@ inline void buildingTests(const ca::Surface &s){
             assert(a.base>a.low&&a.span()<a.width&&a.length()<a.depth);
             for(auto k:a.land)assert(land.insert(k).second&&z.paint.at(k)==a.use);
             auto &front=z.plots.at(z.byKey.at(a.key));
-            auto near=g.closest(front.center,60,true);assert(near.index>=0);
-            assert(dot(near.p-front.center,a.back)<0);
+            // A perpendicular street may be closer to a deep retained lot.
+            // Verify the actual gate against its graph edge, including distance.
+            auto source=find_if(g.edges.begin(),g.edges.end(),[&](auto &e){return e.uid==a.roadUID;});
+            assert(source!=g.edges.end());float closest=1e6f;
+            for(size_t k=1;k<source->path.size();k++){
+                V u=source->path[k-1],v=source->path[k];
+                V q=u+(v-u)*rd::fraction(a.streetGate,u,v);
+                closest=min(closest,rd::flat(a.streetGate-q));
+            }
+            assert(fabsf(closest-source->frontage())<2.f);
+            assert(dot(a.streetGate-front.center,a.back)<0);
             assert(dot(a.streetGate-a.threshold,a.back)<0);
             const auto &row=z.plots.at(z.byKey.at(a.frontageKey));
             assert(row.depth==1&&row.roadUID==a.roadUID&&row.access);

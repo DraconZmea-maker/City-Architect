@@ -9,6 +9,7 @@ static_assert(sizeof(PaveVertex)==56);
 enum Material {Pavement,Kerb,Slab,Verge,Divider,Steel,Bulb,Hub,Pin,Guide,Paint,Concrete,Roof,RedSign,GoldSign,Red0,Amber0,Green0,Red1,Amber1,Green1};
 struct Batch {size_t first,count;V center;float radius;};
 struct Geometry {
+    vector<F4> emitters;
     vector<PaveVertex> vertices;
     vector<uint32_t> indices;
     vector<Batch> batches;
@@ -33,6 +34,11 @@ struct Geometry {
         batches.push_back({first,indices.size()-first,(lo+hi)*.5f,len(hi-lo)*.5f});
     }
     void vert(V p,V n,float x,float d,Material mat){
+        if(n.y>.99f&&(mat==Pavement||mat==Hub||mat==Slab||mat==Verge||mat==Divider||mat==Paint||mat==Kerb)){
+            float ground=s.ground(p.x,p.z);
+            if(fabsf(p.y-ground)<.75f)
+                n=unit({s.ground(p.x-1,p.z)-s.ground(p.x+1,p.z),2,s.ground(p.x,p.z-1)-s.ground(p.x,p.z+1)});
+        }
         vertices.push_back({p,n,{x,d,float(mat),float(kind)},profile});
     }
     void quad(uint32_t a,uint32_t b,uint32_t c,uint32_t d){
@@ -58,6 +64,7 @@ struct Geometry {
         box(base+up*(height*.5f),outward,.15f,height,.15f,Steel);
         box(base+up*.36f,outward,.32f,.72f,.32f,Steel);
         V top=base+up*height;
+        emitters.push_back(vec(base-outward*1.5f,kind==walk?.041f:.009f));
         box(top-outward*.73f,outward,1.6f,.16f,.18f,Steel);
         box(top-outward*1.5f-up*.12f,outward,.97f,.20f,.51f,Bulb);
     }
@@ -120,6 +127,7 @@ struct Geometry {
             axes.push_back(n*(1/max(.6f,dot(n,side(i? a:b)))));
             if(i)dist[i]=dist[i-1]+len(samples[i]-samples[i-1]);
         }
+        float trimOffset=g?trim(*g,id,g->edges[id].from):0;
         for(size_t block=0;block+1<samples.size();block+=64){
             size_t first=indices.size(),last=min(block+64,samples.size()-1);
             for(auto strip: strips){
@@ -129,7 +137,7 @@ struct Geometry {
                                     smooth(endCut-.01f,endCut+1.6f,dist.back()-d));
                     if(startCut==0&&d<1.6f)taper=1;
                     if(endCut==0&&dist.back()-d<1.6f)taper=1;
-                    if(g&&strip.mat==Divider){
+                    if(g&&(strip.mat==Divider||(strip.mat==Kerb&&max(fabsf(strip.left),fabsf(strip.right))<=m))){
                         const Edge &edge=g->edges[id];
                         if(g->nodes[edge.from].edges.size()>1)taper=min(taper,smooth(0,1.2f,d));
                         if(g->nodes[edge.to].edges.size()>1)taper=min(taper,smooth(0,1.2f,dist.back()-d));
@@ -139,7 +147,8 @@ struct Geometry {
                         float x=mix(strip.left,strip.right,t),h=mix(strip.h0,strip.h1,t);
                         V p=roadPoint(samples[i],axes[i]*x,h>0?h*taper:h);
                         V n=strip.left==strip.right?unit(axes[i])*(x>0?1.f:-1.f):V{0,1,0};
-                        vert(p,n,x,d,strip.mat);
+                        float station=g?g->edges[id].startStation+trimOffset+d:d;
+                        vert(p,n,x,station,strip.mat);
                         if(i>block&&j){
                             uint32_t v=uint32_t(vertices.size()-1),stride=strip.steps+1;
                             quad(v-stride-1,v-1,v-stride,v);
@@ -149,11 +158,14 @@ struct Geometry {
             }
             if(k.lights&&!guide){
                 for(size_t i=block+1;i<=last;i++){
-                    int index=int(floorf((dist[i-1]+16)/32));
-                    float d=16+32*index;
-                    if(d>dist[i]||d<=dist[i-1]||d<startCut+1||dist.back()-d<endCut+1)continue;
+                    float total=dist.back();
+                    int slots=max(1,int(ceilf(total/32.f)));
+                    float step=total/slots;
+                    int index=int(floorf(dist[i]/step+.5f))-1;
+                    float d=(.5f+index)*step;
+                    if(total<6||index<0||d>dist[i]||d<=dist[i-1]||d<startCut+2||total-d<endCut+2)continue;
                     V n=unit(axes[i]),p=samples[i-1]+(samples[i]-samples[i-1])*((d-dist[i-1])/(dist[i]-dist[i-1]));
-                    float lateral=kind==walk?1.84f:w+.62f;
+                    float lateral=kind==walk?1.84f:half-.43f;
                     float sign=index%2?-1.f:1.f;
                     if(p.y<onGround(s,p).y-.2f)continue;
                     light(p,n*sign,lateral);

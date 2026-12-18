@@ -48,7 +48,7 @@ public:
                 }
                 auto &h=heights;
                 data.push_back({{p.center.x,p.center.z,p.axis.x,p.axis.z},
-                    vec(color,selected?.88f:(shown==Use::Vacant?.16f:.69f)),
+                    vec(color,selected?.88f:(shown==Use::Vacant?.215f:.69f)),
                     {h[0],h[1],h[2],h[3]},{h[4],h[5],h[6],h[7]},
                     {h[8],selected?1.f:0.f,grid.show?1.f:0.f,removing?-1.f:float(int(shown))}});
             }

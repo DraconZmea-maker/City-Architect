@@ -161,6 +161,11 @@
         zoneDetail.text=@"Стороны дороги";
         if(z.selectedEdge>=0)zoneHint.text=@"Красный — отключить";
     }
+    if(z.selected.model>=0&&!z.erase&&!banks){
+        auto kind=ca::city::Kind(z.selected.model/4);
+        int sideCount=ca::city::plotSize(kind);
+        zoneDetail.text=[NSString stringWithFormat:@"%@ · %d × %d кл.",[NSString stringWithUTF8String:ca::city::types[kind].title],sideCount,sideCount];
+    }
     if(z.issue)zoneHint.text=[NSString stringWithUTF8String:z.issue];
     [self layoutZoneText];
     for(int i=0;i<12;i++){

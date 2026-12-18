@@ -7,13 +7,13 @@
         int other=e.from==node?e.to:e.from;
         float cap=length*(g.nodes[other].edges.size()>1?.48f:.88f);
         V d=g.direction(node,id);
-        float result=n.edges.size()==2?1.5f:3.f;
+        float result=n.edges.size()==2?1.5f:4.f;
         for(int adj:n.edges)if(adj!=id){
             V v=g.direction(node,adj);
             float c=clamp(dot(d,v),-1.f,1.f);
             float sn=max(.045f,fabsf(det(d,v)));
             float meeting=(g.edges[adj].frontage()+e.frontage()*c)/sn;
-            if(c<-.985f)meeting=0;
+            if(c<-.985f)meeting=1.25f*fabsf(e.frontage()-g.edges[adj].frontage());
             result=max(result,meeting+(n.edges.size()>2?3.4f:1.2f));
         }
         // Check the actual cross section on curves, where the tangent at
@@ -58,7 +58,9 @@
     }
     void tile(V a,V b,V c,V d,Material m){
         uint32_t j=uint32_t(vertices.size());
-        for(auto p:{a,b,c,d})vert(p,{0,1,0},p.x,p.z,m);
+        V n=unit(cross(b-a,c-a));if(n.y<0)n=n*(-1);
+        if(fabsf(n.y)>.45f||dot(n,n)<.9f)n={0,1,0};
+        for(auto p:{a,b,c,d})vert(p,n,p.x,p.z,m);
         quad(j,j+1,j+2,j+3);
     }
     void junction(const Graph &g,int j){
@@ -136,11 +138,19 @@
             bool outside=gap>pi+.001f;
             auto curveTo=[&](V end,V border,float bend){
                 V begin=l,edge=o;
-                int count=max(1,int(ceilf(max(flat(end-begin),flat(border-edge))/1.3f)));
+                int count=max(4,int(ceilf(max(flat(end-begin),flat(border-edge))/.72f)));
                 for(int i=1;i<count;i++){
                     float t=float(i)/count;
-                    V inset=(a.d+b.d)*(bend*t*(1-t)*2);
-                    V r=begin+(end-begin)*t-inset,outer=edge+(border-edge)*t-inset;
+                    auto corner=[&](V u,V v){
+                        if(outside)return u+(v-u)*t;
+                        float reach=min(.37f*flat(v-u),min(flat(a.p-node.p),flat(b.p-node.p))*.55f);
+                        float r=1-t;
+                        V arc=u*(r*r*r)+(u-a.d*reach)*(3*r*r*t)+(v-b.d*reach)*(3*r*t*t)+v*(t*t*t);
+                        // Blend toward the chord on a short, very acute corner.
+                        V chord=u+(v-u)*t;
+                        return chord+(arc-chord)*min(1.f,.72f+bend);
+                    };
+                    V r=corner(begin,end),outer=corner(edge,border);
                     if(fabsf(node.p.y-onGround(s,node.p).y)<.35f){
                         r.y=s.ground(r.x,r.z)+.145f+previewLift();
                         outer.y=s.ground(outer.x,outer.z)+.145f+previewLift();
@@ -165,26 +175,42 @@
             curveTo(y,outerB,bend);
             if(arms.size()<3||e.ring||e.type==walk)continue;
             Rule rule=g.rule(j,a.id);
-            if(a.foot>0&&flat(a.p-node.p)>4.2f){
-                for(float x=-lane+.4f;x<lane-.42f;x+=1.1f){
-                    V m=roadPoint(a.p,a.n*x-a.d*1.64f,.048f);
-                    box(m,a.n,.5f,.045f,1.92f,Paint);
+            // Lay each paint strip on the same sloping fan as the road.
+            auto marking=[&](float lo,float hi,float begin,float end){
+                auto at=[&](float x,float depth){
+                    float t=depth/max(1.f,dot(a.p-node.p,a.d));
+                    V p=roadPoint(a.p,a.n*(x/(1-t)),0);
+                    V q=p+(center-p)*t;
+                    if(center.y>=s.ground(center.x,center.z)-1)q.y=max(q.y,s.ground(q.x,q.z)+.145f);
+                    return q+up*.046f;
+                };
+                int count=max(1,int(ceilf((end-begin)/.55f)));
+                for(int k=0;k<count;k++){
+                    float t=mix(begin,end,float(k)/count),v=mix(begin,end,float(k+1)/count);
+                    tile(at(lo,t),at(hi,t),at(lo,v),at(hi,v),Paint);
+                }
+            };
+            float run=dot(a.p-node.p,a.d);
+            if(a.foot>0&&run>4.2f){
+                int stripes=max(2,int(2*lane/1.08f));
+                for(int i=0;i<stripes;i++){
+                    float x=(i-.5f*(stripes-1))*(2*lane-.85f)/stripes;
+                    marking(x-.24f,x+.24f,.78f,2.46f);
                 }
             }
             bool incoming=false;
             for(auto &ln:e.lanes)if(!ln.foot&&ln.to==j)incoming=true;
             if(!incoming)continue;
-            if(flat(a.p-node.p)>4.2f){
+            if(run>4.2f){
                 float start=-lane;
                 float stop=types[e.type].oneWay?lane:-types[e.type].median*.5f;
                 int bars=max(1,int(ceilf(stop-start)));
                 for(int q=0;q<bars;q++){
                     float width=(stop-start)/bars;
-                    V paintAt=roadPoint(a.p,a.n*(start+(q+.5f)*width)-a.d*.32f,.044f);
-                    box(paintAt,a.n,width*.995f,.024f,.24f,Paint);
+                    marking(start+q*width,start+(q+1)*width,.21f,.45f);
                 }
             }
-            V pole=roadPoint(a.p,a.n*(-lane-.55f),.15f);
+            V pole=roadPoint(a.p,a.n*(-lane-(a.foot?.48f:.7f))+a.d*.48f,.15f);
             box(pole+up*1.65f,a.n,.125f,3.3f,.125f,Steel);
             if(rule==Rule::Signal){
                 box(pole+up*3.38f,a.n,.56f,1.48f,.38f,Steel);
@@ -245,7 +271,7 @@
                     V l=roadPoint(a,prev*(half*sign),0),r=roadPoint(b,n*(half*sign),0);
                     tile(l,r,l+up*5.3f,r+up*5.3f,Concrete);
                     tile(l+up*.83f,r+up*.83f,l+up*1.06f,r+up*1.06f,GoldSign);
-                    if(ds[i]-lastLight>=12)box(r+up*4.6f-n*(sign*.3f),n,.6f,.24f,2.8f,Bulb);
+                    if(ds[i]-lastLight>=12){emitters.push_back(vec(r,.028f));box(r+up*4.6f-n*(sign*.3f),n,.6f,.24f,2.8f,Bulb);}
                 }
                 if(ds[i]-lastLight>=12)lastLight=ds[i];
                 if(db< -5.1f&&da< -5.1f)

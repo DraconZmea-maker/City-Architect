@@ -1,0 +1,164 @@
+// A single rotatable Metal model, with 108 lightweight catalogue rows.
+-(void)buildLibrary{
+    buildEntry=[self button:@"Здания" symbol:@"building.2.fill" action:@selector(openLibrary) primary:YES];
+    flowEntry=[self button:@"Трафик" symbol:@"car.fill" action:@selector(openFlow) primary:YES];
+    swapEditor.titleLabel.numberOfLines=1;swapEditor.titleLabel.adjustsFontSizeToFitWidth=YES;
+    for(UIButton *b in @[roadEntry,zoneEntry,buildEntry,flowEntry]){
+        UIButtonConfiguration *cfg=b.configuration;
+        cfg.attributedTitle=[[NSAttributedString alloc] initWithString:cfg.title attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightBold]}];
+        cfg.imagePlacement=NSDirectionalRectEdgeTop;cfg.imagePadding=2;
+        cfg.preferredSymbolConfigurationForImage=[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium];
+        b.configuration=cfg;b.titleLabel.numberOfLines=1;b.titleLabel.adjustsFontSizeToFitWidth=YES;
+        [self.view addSubview:b];
+    }
+    modelList=[UIScrollView new];modelList.backgroundColor=ink();modelList.layer.cornerRadius=16;
+    modelList.showsVerticalScrollIndicator=YES;modelList.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    [self.view addSubview:modelList];
+    NSArray *sections=@[@"Частные дома",@"Коттеджи",@"Таунхаусы",@"Многоквартирные",@"Высотное жильё",@"Небоскрёбы",@"Магазины и кафе",@"Торговые центры",@"Промышленность",@"Склады",@"Офисы",@"Смешанные"];
+    const int group[]={0,0,1,2,3,3,4,5,3,6,6,6,6,7,7,8,8,8,9,9,8,10,10,10,10,5,11};
+    static_assert(sizeof(group)/sizeof(*group)==ca::city::Count);
+    CGFloat y=7;modelItems=[NSMutableArray array];
+    for(int c=0;c<12;c++){
+        place(modelList,label(sections[c],15,UIFontWeightBold,mint()),12,y,185,29);y+=32;
+        for(int kind=0;kind<ca::city::Count;kind++)if(group[kind]==c){
+            for(int style=0;style<4;style++){
+                UIButton *b=[self button:nil symbol:@"cube" action:@selector(loadModel:) primary:NO];
+                b.tag=kind*4+style;
+                NSString *name=[NSString stringWithFormat:@"%@ · %@",[NSString stringWithUTF8String:ca::city::types[kind].title],[NSString stringWithUTF8String:ca::city::series[style]]];
+                UIButtonConfiguration *cfg=b.configuration;cfg.imagePadding=6;
+                cfg.attributedTitle=[[NSAttributedString alloc] initWithString:name attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]}];
+                b.configuration=cfg;b.titleLabel.numberOfLines=2;b.titleLabel.adjustsFontSizeToFitWidth=YES;
+                b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
+                place(modelList,b,7,y,194,43);[modelItems addObject:b];y+=46;
+            }
+        }
+    }
+    modelList.contentSize=CGSizeMake(208,y+6);
+    modelDetail=plate();[self.view addSubview:modelDetail];
+    modelTitle=label(nil,17,UIFontWeightBold,mint());modelTitle.numberOfLines=2;
+    place(modelDetail,modelTitle,11,4,155,48);
+    place(modelDetail,[self button:nil symbol:@"xmark" action:@selector(closeExtra) primary:NO],166,5,42,42);
+    modelInfo=label(nil,14,UIFontWeightMedium,cloud());modelInfo.numberOfLines=6;place(modelDetail,modelInfo,11,50,196,106);
+    toneControl=[[UISegmentedControl alloc] initWithItems:@[@"База",@"Кирп.",@"Свет.",@"Син.",@"Сер."]];
+    toneControl.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;toneControl.selectedSegmentIndex=0;
+    [toneControl addTarget:self action:@selector(setTone:) forControlEvents:UIControlEventValueChanged];place(modelDetail,toneControl,7,159,202,34);
+    place(modelDetail,[self button:@"Автовыбор" symbol:@"shuffle" action:@selector(autoLots) primary:NO],7,199,202,40);
+    place(modelDetail,[self button:@"По зоне" symbol:@"square.grid.3x3.fill" action:@selector(paintModel) primary:NO],7,244,202,40);
+    place(modelDetail,[self button:@"Вручную" symbol:@"hand.tap.fill" action:@selector(placeModel) primary:YES],7,289,202,43);
+    galleryHint=label(@"Поворот пальцем · Масштаб двумя",13,UIFontWeightMedium,cloud());
+    galleryHint.textAlignment=NSTextAlignmentCenter;[self.view addSubview:galleryHint];
+    placePanel=plate();[self.view addSubview:placePanel];
+    placeHint=label(nil,15,UIFontWeightSemibold,cloud());placeHint.numberOfLines=2;place(placePanel,placeHint,13,4,270,54);
+    NSArray *icons=@[@"books.vertical",@"rotate.right",@"paintpalette",@"xmark",@"checkmark"];
+    NSArray *names=@[@"Каталог",@"Повернуть",@"Цвет",@"Отмена",@"Построить"];
+    for(int i=0;i<5;i++){
+        UIButton *b=[self button:nil symbol:icons[i] action:@selector(siteAction:) primary:i==4];b.tag=i;b.accessibilityLabel=names[i];
+        place(placePanel,b,289+50*i,8,46,46);if(i==4)placeConfirm=b;
+    }
+    extraTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(extraPoint:)];
+    extraTap.delegate=self;[canvas addGestureRecognizer:extraTap];extraTap.enabled=NO;
+    [self buildFlow];
+}
+-(void)layoutExtras:(CGRect)s{
+    CGFloat cx=CGRectGetMidX(s),bot=CGRectGetMaxY(s)-6;
+    CGFloat step=MIN(93.,(s.size.width-355)/4);
+    NSArray<UIButton*> *items=@[roadEntry,zoneEntry,buildEntry,flowEntry];
+    for(int i=0;i<4;i++)items[i].frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
+    distanceText.frame=CGRectMake(s.origin.x+6,bot-47,129,40);
+    modelList.frame=CGRectMake(s.origin.x+5,s.origin.y+5,208,s.size.height-10);
+    modelDetail.frame=CGRectMake(CGRectGetMaxX(s)-221,CGRectGetMidY(s)-170,216,340);
+    galleryHint.frame=CGRectMake(cx-145,bot-29,290,24);placePanel.frame=CGRectMake(cx-272,bot-62,544,62);
+    flowPanel.frame=CGRectMake(cx-304,bot-99,608,99);
+    flowSettings.frame=CGRectMake(cx-278,CGRectGetMidY(s)-162,556,324);
+}
+-(void)syncExtra{
+    BOOL off=inMenu||!settings.hidden;
+    BOOL show=engine->gallery,placeMode=engine->placement.active,flow=engine->trafficMap;
+    BOOL extra=show||placeMode||flow;
+    buildEntry.hidden=flowEntry.hidden=roadEntry.hidden||extra;
+    modelList.hidden=modelDetail.hidden=galleryHint.hidden=off||!show;
+    placePanel.hidden=off||!placeMode;flowPanel.hidden=off||!flow||!flowSettings.hidden;
+    if(extra){
+        roadEntry.hidden=zoneEntry.hidden=distanceText.hidden=tools.hidden=YES;
+        inspectTap.enabled=NO;
+        if(show||!flowSettings.hidden)hud.hidden=timePanel.hidden=YES;
+    }
+    extraTap.enabled=!off&&(placeMode||flow)&&flowSettings.hidden;
+    canvas.userInteractionEnabled=!off&&flowSettings.hidden;
+}
+-(void)closeExtra{
+    engine->gallery=engine->placement.active=engine->trafficMap=false;
+    flowSettings.hidden=YES;[self syncPanels];
+}
+-(void)openLibrary{
+    engine->placement.active=false;engine->gallery=true;[self syncPanels];[self describeModel];
+}
+-(void)loadModel:(UIButton*)sender{
+    engine->placement.choice.model=int(sender.tag);engine->galleryScale=1;[self describeModel];
+}
+-(void)setTone:(UISegmentedControl*)sender{
+    engine->placement.choice.tone=int(sender.selectedSegmentIndex);[self describeModel];
+}
+-(void)describeModel{
+    auto a=engine->placement.sample();engine->refreshPreview();
+    auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
+    modelTitle.text=[NSString stringWithFormat:@"%@ «%@»",str(ca::city::types[a.kind].title),str(ca::city::series[a.style])];
+    NSString *capacity=a.units(true)?[NSString stringWithFormat:@"Жильё до %d чел.",a.units(true)]:@"";
+    if(a.units(false))capacity=[capacity stringByAppendingFormat:@"%@До %d рабочих мест",capacity.length?@"\n":@"",a.units(false)];
+    modelInfo.text=[NSString stringWithFormat:@"%@\n%d × %d м  ·  %d этаж.\nУровень 1 / 5\n%@",str(ca::zone::catalog[int(a.use)].name),int(a.width),int(a.depth),a.floors(),capacity];
+    for(UIButton *b in modelItems)b.backgroundColor=b.tag==a.design.model?[mint() colorWithAlphaComponent:.24]:UIColor.clearColor;
+    toneControl.selectedSegmentIndex=a.design.tone;
+}
+-(void)autoLots{
+    engine->zones.selected={};[self closeExtra];[self toggleZones];
+}
+-(void)paintModel{
+    auto &z=engine->zones;z.selectTool(ca::zone::Single);
+    z.setUse(engine->placement.sample().use);z.selected=engine->placement.choice;
+    z.selected.rotation=0;z.selected.anchor=0;
+    [self closeExtra];[self toggleZones];
+}
+-(void)placeModel{
+    auto &a=engine->placement;a.active=true;a.pointed=a.valid=false;a.choice.rotation=0;
+    a.reason="Коснитесь участка. Для переноса коснитесь другого места";
+    if(!engine->zones.show)engine->zones.toggleGrid();
+    engine->gallery=false;[self syncPanels];[self updatePlacement];
+}
+-(void)updatePlacement{
+    auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
+    placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
+    placeConfirm.enabled=a.valid;engine->refreshPreview();
+}
+-(void)siteAction:(UIButton*)b{
+    auto &a=engine->placement;
+    if(b.tag==0){[self openLibrary];return;}
+    if(b.tag==3){[self closeExtra];return;}
+    if(b.tag==4){
+        if(a.commit(engine->zones)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
+        return;
+    }
+    if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;
+    if(b.tag==2)a.choice.tone=(a.choice.tone+1)%5;
+    if(a.pointed)a.aim(a.last,engine->surface,engine->zones,engine->district,engine->editor.graph);
+    [self updatePlacement];
+}
+-(void)extraPoint:(UITapGestureRecognizer*)gesture{
+    CGSize size=canvas.bounds.size;CGPoint p=[gesture locationInView:canvas];
+    auto f=engine->camera.frame(engine->surface,size.width/size.height);
+    auto q=ca::road::pick(engine->surface,f,p.x/size.width,p.y/size.height,.29f);
+    if(!q)return;
+    if(engine->placement.active){
+        engine->placement.aim(*q,engine->surface,engine->zones,engine->district,engine->editor.graph);
+        [self updatePlacement];
+    }else if(engine->trafficMap){
+        auto &g=engine->editor.graph;int index=-1;float best=std::clamp(engine->camera.distance*.032f,8.f,32.f);
+        for(int i=0;i<int(g.nodes.size());i++){
+            float d=ca::road::flat(*q-g.nodes[i].p);
+            if(g.eligible(i)&&d<best){index=i;best=d;}
+        }
+        if(g.toggleSignal(index)){
+            engine->rebuildStreets(true);
+            flowHint.text=engine->trafficSim.net.nodes[index].signal?@"Светофоры включены":@"Светофоры отключены · приоритет по знакам";
+        }else flowHint.text=@"Выберите перекрёсток улиц с тремя или более лучами";
+    }
+}
