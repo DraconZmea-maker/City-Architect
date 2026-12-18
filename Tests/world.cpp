@@ -1,3 +1,4 @@
+#include "roads.hpp"
 #include "../Core/World.hpp"
 #include <cassert>
 #include <cstdio>
@@ -8,6 +9,7 @@ float clip(Mat m,V p,int k){
 }
 int main(){
     Surface s;
+    roadTests(s);
     float lo=0,hi=0;
     for(auto mesh:{&s.land,&s.water,&s.pine}){
         assert(!mesh->indices.empty()&&mesh->indices.size()%3==0);

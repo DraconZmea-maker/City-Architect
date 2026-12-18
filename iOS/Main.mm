@@ -19,6 +19,7 @@ static UIView *plate(){
 static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGFloat h){
     child.frame=CGRectMake(x,y,w,h);[parent addSubview:child];
 }
+#include "RoadIcons.hpp"
 @interface Atlas : UIViewController<MTKViewDelegate,UIGestureRecognizerDelegate>
 @end
 @implementation Atlas {
@@ -33,6 +34,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     BOOL inMenu,displayFPS;
     double last,measureStart;
     int frames;
+    BOOL editingRoads;
+    double lastTrace;
+    UIView *roadPanel,*catalog,*snaps;
+    UIButton *roadEntry,*roadSelect,*plainButton;
+    NSMutableArray<UIButton *> *roadActions,*catalogItems;
+    NSMutableArray<UIImage *> *catalogIcons;
+    UILabel *roadHint,*roadStats,*roadQuote;
+    UITapGestureRecognizer *roadTap;
+    UILongPressGestureRecognizer *trace;
 }
 -(UIInterfaceOrientationMask)supportedInterfaceOrientations{return UIInterfaceOrientationMaskLandscape;}
 -(BOOL)prefersStatusBarHidden{return YES;}
@@ -76,7 +86,12 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     for(UIGestureRecognizer *g in @[pan,tilt,pinch,rotate,tap]){
         g.delegate=self;[canvas addGestureRecognizer:g];
     }
-    [self buildMenu];[self buildHUD];[self buildSettings];[self showMenu];
+    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];
+    [roadTap requireGestureRecognizerToFail:tap];
+    [roadTap requireGestureRecognizerToFail:pan];
+    [roadTap requireGestureRecognizerToFail:trace];
+    [pan requireGestureRecognizerToFail:trace];
+    [self showMenu];
     canvas.delegate=self;
 }
 -(void)buildMenu {
@@ -85,7 +100,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.01",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.02",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,162,258,46);
@@ -166,11 +181,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     settings.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-144,430,288);
     timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
     fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
+    [self layoutRoadControls:s];
     guide.frame=CGRectMake(CGRectGetMidX(s)-169,CGRectGetMidY(s)-83,338,166);
 }
 -(void)syncPanels {
     BOOL hide=inMenu||!settings.hidden;
     hud.hidden=hide;tools.hidden=hide;timePanel.hidden=hide;menu.hidden=!inMenu||!settings.hidden;
+    roadEntry.hidden=tools.hidden=distanceText.hidden=hide||editingRoads;
+    roadPanel.hidden=plainButton.hidden=hide||!editingRoads;
+    snaps.hidden=catalog.hidden=YES;
     guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
     canvas.preferredFramesPerSecond=hide?30:60;
     measureStart=0;frames=0;
@@ -199,6 +218,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)touchSpeed:(UISlider*)s{sensitivity=s.value;[NSUserDefaults.standardUserDefaults setFloat:s.value forKey:@"touch"];}
 -(void)fps:(UISwitch*)s{displayFPS=s.on;[NSUserDefaults.standardUserDefaults setBool:s.on forKey:@"fps"];}
 -(BOOL)gestureRecognizer:(UIGestureRecognizer*)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)b{
+    if(a==roadTap||b==roadTap||a==trace||b==trace)return NO;
     return a.view==canvas&&b.view==canvas;
 }
 -(void)move:(UIPanGestureRecognizer*)g{
@@ -244,6 +264,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
     }
 }
+#include "RoadControls.inc"
 @end
 
 @interface App : UIResponder<UIApplicationDelegate>

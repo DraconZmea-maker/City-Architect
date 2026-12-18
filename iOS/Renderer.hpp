@@ -1,6 +1,6 @@
 #pragma once
 #import <MetalKit/MetalKit.h>
-#include "../Core/World.hpp"
+#include "../Core/RoadMesh.hpp"
 
 namespace ca {
 struct FrameData {
@@ -23,11 +23,43 @@ struct BufferMesh {
     }
 };
 struct Group {V center; NSUInteger start,count;};
+struct RoadBuffer {
+    id<MTLBuffer> vertices=nil,indices=nil;
+    vector<road::Batch> batches;
+    void upload(id<MTLDevice> dev,road::Geometry &mesh){
+        batches=std::move(mesh.batches);
+        vertices=nil;indices=nil;
+        if(mesh.indices.empty())return;
+        vertices=[dev newBufferWithBytes:mesh.vertices.data() length:mesh.vertices.size()*sizeof(road::PaveVertex) options:MTLResourceStorageModeShared];
+        indices=[dev newBufferWithBytes:mesh.indices.data() length:mesh.indices.size()*sizeof(uint32_t) options:MTLResourceStorageModeShared];
+    }
+    void draw(id<MTLRenderCommandEncoder> e,CameraFrame c,bool depthOnly){
+        if(!vertices||!indices)return;
+        [e setVertexBuffer:vertices offset:0 atIndex:0];
+        size_t first=0,count=0;
+        auto flush=[&](){
+            if(count)[e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count indexType:MTLIndexTypeUInt32
+                        indexBuffer:indices indexBufferOffset:first*sizeof(uint32_t)];
+            count=0;
+        };
+        for(const auto &batch:batches){
+            V d=batch.center-c.eye;
+            float z=dot(d,c.forward),r=batch.radius;
+            if(!depthOnly&&(z < -r||fabsf(dot(d,c.right))>z*c.tx+r*(1+c.tx)
+                ||fabsf(dot(d,c.up))>z*c.ty+r*(1+c.ty)))continue;
+            if(first+count!=batch.first)flush();
+            if(!count)first=batch.first;
+            count+=batch.count;
+        }
+        flush();
+    }
+};
 class Renderer {
     id<MTLDevice> dev;
     id<MTLLibrary> library;
     id<MTLCommandQueue> queue;
-    id<MTLRenderPipelineState> landPS,treesPS,depthLand,depthTrees,waterPS,skyPS;
+    id<MTLRenderPipelineState> landPS,treesPS,depthLand,depthTrees,waterPS,skyPS,roadPS,depthRoad;
+    RoadBuffer streets,proposal;
     id<MTLDepthStencilState> test;
     id<MTLTexture> shadowMap,reflection,reflectionDepth;
     id<MTLBuffer> treeBuffer;
@@ -80,7 +112,7 @@ class Renderer {
         auto e=[cmd renderCommandEncoderWithDescriptor:desc];
         u.vp=depthOnly?u.lightVP:camera.projection();
         u.eye=vec(camera.eye,1);u.right=vec(camera.right*camera.tx,0);
-        u.up=vec(camera.up*camera.ty,0);u.forward=vec(camera.forward,0);
+        u.up=vec(camera.up*camera.ty,0);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
         u.params.y=mirrored?-1:1;
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];
         if(!depthOnly){
@@ -107,7 +139,10 @@ class Renderer {
             [e setVertexBufferOffset:g.start*sizeof(Tree) atIndex:2];
             pine.draw(e,g.count);
         }
+        [e setRenderPipelineState:(depthOnly?depthRoad:roadPS)];
+        streets.draw(e,camera,depthOnly);
         if(!depthOnly&&!mirrored){
+            proposal.draw(e,camera,false);
             [e setRenderPipelineState:waterPS];
             [e setFragmentTexture:reflection atIndex:1];
             water.draw(e);
@@ -116,8 +151,20 @@ class Renderer {
     }
 public:
     Surface surface;
+    road::Editor editor;
+    void rebuildStreets(){
+        road::Geometry mesh(surface);mesh.streets(editor.graph);
+        streets.upload(dev,mesh);
+        reloadForest();
+    }
+    void rebuildProposal(bool visible){
+        road::Geometry mesh(surface);
+        if(visible)mesh.preview(editor,clamp(camera.distance*.014f,1.2f,11.f));
+        proposal.upload(dev,mesh);
+    }
     Orbit camera,target;
     Clock clock;
+    bool showGrid=false;
     int shadows=2,mirrors=1;
     bool start(id<MTLDevice> device){
         dev=device;queue=[dev newCommandQueue];
@@ -125,13 +172,22 @@ public:
         if(!library)return false;
         landPS=make(@"terrainVS",@"terrainFS");treesPS=make(@"forestVS",@"terrainFS");
         depthLand=make(@"terrainVS",nil);depthTrees=make(@"forestVS",nil);
+        roadPS=make(@"streetVS",@"streetFS");depthRoad=make(@"streetVS",nil);
         skyPS=make(@"skyVS",@"skyFS");waterPS=make(@"terrainVS",@"waterFS");
         MTLDepthStencilDescriptor *ds=[MTLDepthStencilDescriptor new];
         ds.depthWriteEnabled=YES;ds.depthCompareFunction=MTLCompareFunctionLess;
         test=[dev newDepthStencilStateWithDescriptor:ds];
         land.upload(dev,surface.land);pine.upload(dev,surface.pine);water.upload(dev,surface.water);
+        reloadForest();
+        return queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
+            &&land.vertices&&land.indices&&pine.vertices&&pine.indices&&water.vertices&&water.indices;
+    }
+    void reloadForest(){
+        groups.clear();
+        road::Clearance clearance(editor.graph);
         vector<Tree> bins[256],ordered;
         for(auto t:surface.trees){
+            if(clearance.covered(t.placement.x,t.placement.z))continue;
             int x=int((t.placement.x+2048)/256),z=int((t.placement.z+2048)/256);
             bins[z*16+x].push_back(t);
         }
@@ -139,9 +195,8 @@ public:
             groups.push_back({{float(i%16*256-1920),145,float(i/16*256-1920)},ordered.size(),bins[i].size()});
             ordered.insert(ordered.end(),bins[i].begin(),bins[i].end());
         }
+        if(ordered.empty())return;
         treeBuffer=[dev newBufferWithBytes:ordered.data() length:ordered.size()*sizeof(Tree) options:MTLResourceStorageModeShared];
-        return queue&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
-            &&land.vertices&&land.indices&&pine.vertices&&pine.indices&&water.vertices&&water.indices;
     }
     bool render(MTKView *view,double dt){
         auto desc=view.currentRenderPassDescriptor;

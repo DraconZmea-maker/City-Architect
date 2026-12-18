@@ -10,12 +10,13 @@ struct Tree {float4 base,variation;};
 struct Raster {
     float4 position [[position]];
     float3 world,normal,tint;
+    float land;
 };
 vertex Raster terrainVS(uint i [[vertex_id]],device const Vertex* vertices [[buffer(0)]],
                        constant Frame& f [[buffer(1)]]) {
     Vertex v=vertices[i];
     float3 p=float3(v.point);
-    return {f.vp*float4(p,1),p,float3(v.normal),float3(v.tint)};
+    return {f.vp*float4(p,1),p,float3(v.normal),float3(v.tint),1.0};
 }
 vertex Raster forestVS(uint i [[vertex_id]],uint j [[instance_id]],device const Vertex* vertices [[buffer(0)]],
                       constant Frame& f [[buffer(1)]],device const Tree* trees [[buffer(2)]]) {
@@ -28,7 +29,7 @@ vertex Raster forestVS(uint i [[vertex_id]],uint j [[instance_id]],device const 
     float3 p=t.base.xyz+localPos*t.base.w;
     float3 normal=float3(v.normal);
     normal.xz=rot*normal.xz/t.variation.w;
-    return {f.vp*float4(p,1),p,normalize(normal),float3(v.tint)*t.variation.z};
+    return {f.vp*float4(p,1),p,normalize(normal),float3(v.tint)*t.variation.z,0.0};
 }
 struct Sky {float4 position [[position]];float2 uv;};
 vertex Sky skyVS(uint i [[vertex_id]]){
@@ -75,6 +76,13 @@ fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]]
     float3 direct=mix(float3(.125,.188,.26),mix(float3(1,.52,.27),float3(.72,.655,.52),
                        smoothstep(.06,.62,f.sun.y)),f.sun.w);
     float3 c=in.tint*(ambient*(.84+.16*n.y)+direct*lit);
+    if(f.forward.w>0&&in.land>.5){
+        float2 gridDist=abs(fract(in.world.xz/8+.5)-.5)*8;
+        float2 footprint=max(fwidth(in.world.xz),float2(.03));
+        float2 lines=1-smoothstep(float2(0),footprint*1.25,gridDist);
+        float strength=max(lines.x,lines.y)*(1-smoothstep(.65,2.4,max(footprint.x,footprint.y)));
+        c=mix(c,float3(.61,.98,.84),strength*.39);
+    }
     return float4(haze(c,in.world,f),1);
 }
 fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
@@ -100,4 +108,107 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
     c=mix(c,reflected,.235+.68*pow(saturate(1-dot(v,n)),3.0));
     c+=float3(1,.902,.684)*shine*(.25+.72*f.sun.w);
     return float4(haze(c,in.world,f),1);
+}
+
+// Mirrors ca::road::PaveVertex, 56 bytes with no SIMD padding.
+struct PaveVertex {packed_float3 p,n; packed_float4 tag,section;};
+struct Street {
+    float4 pos [[position]];
+    float3 p,n;
+    float4 tag,section;
+};
+vertex Street streetVS(uint i [[vertex_id]],device const PaveVertex *v [[buffer(0)]],
+                       constant Frame &f [[buffer(1)]]){
+    float3 p=float3(v[i].p);
+    return {f.vp*float4(p,1),p,float3(v[i].n),float4(v[i].tag),float4(v[i].section)};
+}
+float grit(float2 x){
+    float3 a=fract(float3(x.xyx)*float3(.1031,.11369,.13787));
+    a+=dot(a,a.yzx+19.19);
+    return fract((a.x+a.y)*a.z);
+}
+float grain(float2 uv){
+    float2 q=floor(uv),s=fract(uv);
+    s=s*s*(3-2*s);
+    return mix(mix(grit(q),grit(q+float2(1,0)),s.x),
+               mix(grit(q+float2(0,1)),grit(q+1),s.x),s.y)-.5;
+}
+float paint(float dist,float width,float aa){
+    return 1-smoothstep(width-aa,width+aa,abs(dist));
+}
+fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
+                          depth2d<float> sm [[texture(0)]]){
+    float x=in.tag.x,y=in.tag.y,a=abs(x);
+    int mat=int(in.tag.z+.5),type=int(in.tag.w+.5);
+    float w=in.section.x,m=in.section.y,lane=in.section.z;
+    float2 uv=in.tag.xy;
+    float aa=clamp(fwidth(x)*.56,.018,.43);
+    float pixel=max(fwidth(x),fwidth(y));
+    float2 worldUV=in.p.xz;
+    float g=grain(worldUV*.7)*.055+grain(worldUV*4)*.07*(1-smoothstep(.1,.5,pixel))
+           +grit(floor(worldUV*23))*.093*(1-smoothstep(.025,.16,pixel));
+    float3 asphalt=type>=4?float3(.165,.19,.217):float3(.21,.229,.245);
+    float3 base=asphalt;
+    float3 chalk=float3(.95,.942,.86);
+    float period=(a-m)/lane;
+    float seam=abs(fract(period+.5)-.5)*lane;
+    float wheel=abs(fract(period)-.5);
+    if(mat==0||mat==7){
+        if(type==7){
+            base=float3(.635,.454,.287)+g*1.4;
+            if(mat==0)base-=.11*exp(-60*powr(abs(wheel-.265),2.0));
+        }else if(type==8){
+            base=float3(.765,.658,.514);
+            if(mat==0){
+                float2 tile=abs(fract(uv*float2(2,1.4)+.5)-.5);
+                base-=.14*paint(min(tile.x,tile.y),.033,aa);
+            }
+        }else if(mat==0){
+            base-=.027*exp(-75*powr(abs(wheel-.24),2.0));
+            float dash=1-smoothstep(2.0,2.0+aa,abs(fract((y+2)/10)-.5)*10);
+            float marks=paint(seam,.088,aa)*dash*step(.45,a-m)*step(.4,w-a);
+            marks=max(marks,paint(w-a-.18,.095,aa));
+            if(type==3){
+                float ay=fract((y+10)/22)*22-11;
+                float ax=abs(a-lane*.5);
+                float head=step(-.05,ay)*step(ay,1.65)*step(ax,(1.65-ay)*.45);
+                float stem=step(-1.9,ay)*step(ay,.12)*paint(ax,.13,aa);
+                marks=max(marks,max(head,stem));
+            }
+            base=mix(base,chalk,marks);
+            if(type!=3){
+                float centerLine=m>0?m+.14:(type==0?0:.16);
+                base=mix(base,float3(1,.774,.30),paint(a-centerLine,.084,aa));
+            }
+        }
+    }else if(mat==1)base=float3(.70,.70,.668)-.13*paint(fract(y*.7)-.5,.027,aa);
+    else if(mat==2){
+        float2 tile=abs(fract(uv*float2(1.35,.82)+.5)-.5);
+        base=float3(.599,.584,.544)-.13*paint(min(tile.x,tile.y),.024,aa);
+    }else if(mat==3)base=type==7?float3(.47,.33,.20):(type==8?float3(.415,.36,.32):float3(.302,.31,.314));
+    else if(mat==4)base=m>.8?float3(.268,.457,.204):float3(.52,.51,.47);
+    else if(mat==5)base=float3(.225,.248,.262);
+    else if(mat==6)base=chalk;
+    float3 n=normalize(in.n);
+    float3 groundNormal=normalize(cross(dfdy(in.p),dfdx(in.p))+float3(0,.0000001,0));
+    if(n.y>.9&&mat!=5&&mat!=6)n=groundNormal.y<0?-groundNormal:groundNormal;
+    float lit=saturate(dot(n,f.light.xyz))*visibility(in.p,n,f,sm);
+    float3 ambient=mix(float3(.16,.226,.34),float3(.615,.664,.722),f.sun.w);
+    float3 beam=mix(float3(.12,.16,.215),float3(.71,.633,.49),f.sun.w);
+    float3 color=(base+g)*(ambient+beam*lit);
+    if((type<4||type==8)&&mat<=4){
+        float slot=floor(y/32);
+        float lateral=type==8?.34:w-.88;
+        float dx=type==1||type==2?a-lateral:x-lateral*(fract(slot*.5)>.1?-1:1);
+        float dy=y-slot*32-16;
+        float glow=exp(-(dx*dx+dy*dy)*(type==8?.046:.017));
+        color+=(base+.14)*float3(1,.737,.402)*(1-f.sun.w)*glow*1.54;
+    }
+    if(mat==6)color=mix(float3(1.35,1.18,.72),color,f.sun.w);
+    if(in.section.w!=0){
+        float3 accent=in.section.w<0?float3(1,.212,.14):float3(.08,1,.756);
+        color=mix(color,accent,(mat==8||mat==9||a>=w-.22)?.87:.37);
+        if(mat==8&&length(uv)<.60)color=float3(.06,.115,.174);
+    }
+    return float4(haze(color,in.p,f),1);
 }
