@@ -5,6 +5,7 @@ namespace ca::traffic {
 struct Instance {F4 origin,x,y,z,color;};
 struct Actors {
     array<vector<Instance>,city::ShapeCount> shapes;
+    vector<pair<V,uint32_t>> visiblePeople;
     V pivot{},right{},front{},up{0,1,0};
     void face(V p,V d){pivot=p;front=d;right=side(d);}
     void part(V c,V size,V color,int material=0,city::Shape shape=city::Block,float yaw=0,float pitch=0,bool axle=false){
@@ -100,14 +101,13 @@ struct Actors {
             V d=p-f.eye;float z=dot(d,f.forward);
             return z>0&&fabsf(dot(d,f.right))<z*f.tx+6&&fabsf(dot(d,f.up))<z*f.ty+6;
         };
-        for(auto &sp:sim.net.spaces)if(sp.curb&&visible(sp.p)&&flat(sp.p-f.eye)<550){
-            face(sp.p,sp.axis);
-            part({0,.017f,0},{2.63f,.12f,6.5f},{.28f,.29f,.3f},8);
-            for(float t:{-3.f,3.f})part({0,.09f,t},{2.34f,.03f,.1f},{.84f,.84f,.8f});
-        }
+        // Curb reservations have no geometry. Only a parked vehicle is drawn.
+        visiblePeople.clear();
         for(auto &a:sim.agents){
+            if(a.step==Done)continue;
             float dist=road::len(a.p-f.eye);bool parked=a.step==Parked;
             if(!visible(a.p)||!sim.settings.shown(a.id,a.foot,parked,dist))continue;
+            if(a.person&&!parked)visiblePeople.push_back({a.p+V{0,.88f,0},a.person});
             int level=a.foot?sim.settings.humans:sim.settings.vehicles;
             int lod=max(2-level,dist>310?2:dist>132?1:0);
             if(a.foot){stat.drawPeople++;person(a,lod,sim.settings.animate,sim.time);}

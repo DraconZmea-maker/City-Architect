@@ -1,0 +1,632 @@
+#pragma once
+#include "Simulation.hpp"
+#include <string>
+
+namespace ca::life {
+using Id=uint32_t;
+using Key=uint64_t;
+using traffic::Simulation;
+using traffic::Port;
+using traffic::Network;
+using road::flat;
+using city::Site;
+using city::District;
+// Days since Monday, 5 January 2026. A separate light offset never changes this clock.
+struct Date {int year,month,day;};
+inline bool leap(int y){return y%4==0&&(y%100!=0||y%400==0);}
+inline int days(int y){return 365+leap(y);}
+inline Date calendar(int offset){
+    int y=2026,d=4+offset,m=0;
+    while(d<0)d+=days(--y);
+    while(d>=days(y))d-=days(y++);
+    int lengths[]={31,28+int(leap(y)),31,30,31,30,31,31,30,31,30,31};
+    while(d>=lengths[m])d-=lengths[m++];
+    return {y,m+1,d+1};
+}
+inline int ageAt(int birth,int day){
+    Date today=calendar(day),b=calendar(birth);
+    return today.year-b.year-(today.month*100+today.day<b.month*100+b.day);
+}
+inline int range(int age){return age<3?0:age<13?1:age<18?2:age<30?3:age<65?4:5;}
+enum Activity:uint8_t {Home,Sleep,Job,Groceries,Dining,Stroll,Visit,Rest,Relocate,Arrive,Depart};
+inline constexpr const char *activity[]={"Дома","Сон","Работа","За покупками","В кафе","Прогулка","В гостях","Отдых","Переезд","Заселение","Выезд"};
+enum Status:uint8_t {Solo,Married,Child,Sharing,Widowed};
+inline constexpr const char *status[]={"Без пары","В браке","В семье родителей","С соседями","Вдовство"};
+inline constexpr const char *school[]={"Начальное","Среднее","Профессиональное","Высшее"};
+enum Need {Housing,Employment,Food,Leisure,Safety,Health,Learning,Access,Comfort,NeedCount};
+enum Mode:uint8_t {Walking,Car,Cab,Transit};
+struct Citizen {
+    Key home=0,work=0,where=0,target=0;
+    Id id=0,family=0,relative=0,surname=0;
+    int birth=0,started=0,until=0,lastDay=-1,lastOut=-1,lastSearch=-1,income=0;
+    uint16_t travel=0;
+    uint8_t age=0,education=0,health=100,happy=75;
+    bool female=false,moving=false,hasCar=false,delayed=false;
+    Status relation=Solo;
+    Mode preferred=Walking,mode=Walking;
+    Activity doing=Home,goal=Home;
+    array<uint8_t,NeedCount> needs{};
+    bool eligible()const{return age>=18&&age<65;}
+    string name()const{
+        static const char *men[]={"Антон","Марк","Иван","Павел","Денис","Лев","Артур","Роман","Юрий","Максим","Эмиль","Илья","Тимур","Алексей","Михаил","Никита"};
+        static const char *women[]={"Анна","Дарья","Мария","Кира","Полина","Вера","Ольга","Елена","София","Лидия","Лилия","Яна","Виктория","Нина","Ирина","Алиса"};
+        static const char *last[]={"Крылов","Титов","Орлов","Петров","Лебедев","Карпов","Жуков","Белов","Макаров","Сергеев","Громов","Зайцев","Иванов","Андреев","Быков","Мельников","Волков","Павлов","Котов","Соколов","Борисов","Поляков","Смирнов","Васильев"};
+        auto index=scramble(id)%16;
+        return string(female?women[index]:men[index])+" "+last[scramble(surname)%24]+(female?"а":"");
+    }
+};
+struct Family {
+    Key home=0;
+    Id id=0;
+    array<Id,6> members{};
+    int count=0,cars=0,away=0,income=0,expenses=0,rooms=1,welfare=75;
+    int settled=0,lastBirth=-2000;
+    bool couple=false;
+};
+struct Address {
+    V p{};
+    int edge=-1,capacity=0,apartments=0,jobs=0,occupied=0,sector=0,qualification=0;
+    bool cafe=false;
+    vector<Id> families,workers;
+    vector<Port> doors;
+    Port gate,landing;
+    int freeBeds()const{return int(families.size())<apartments?capacity-occupied:0;}
+};
+struct Snapshot {
+    int count=0,families=0,average=0,happy=0,workers=0,jobless=0,vacancies=0,homes=0,beds=0;
+    int in=0,out=0,born=0,died=0,delta=0;
+    array<int,6> ages{};
+    int unemployment()const{return 100*jobless/max(1,workers+jobless);}
+};
+struct Journey {
+    Port from,to;
+    vector<int> path;
+    float seconds=1e9f;
+    explicit operator bool()const{return !path.empty();}
+};
+struct RouteIndex {
+    unordered_map<uint64_t,vector<int>> cache;
+    vector<int> source;
+    int epoch=-1;
+    void rebuild(const Network &net){
+        cache.clear();source.assign(net.lanes.size(),-1);
+        deque<int> q;
+        for(int i=0;i<int(source.size());i++){
+            auto &l=net.lanes[i];
+            if(l.length()>10&&net.nodes[l.from].arms.size()==1){
+                q.push_back(i);source[i]=i;
+            }
+        }
+        while(!q.empty()){
+            int i=q.front();q.pop_front();
+            for(int k:net.lanes[i].next)if(source[k]<0){source[k]=source[i];q.push_back(k);}
+        }
+    }
+    Journey plan(const Network &net,Port a,Port b){
+        if(a.track<0||b.track<0||(a.track==b.track&&b.d<=a.d+3))return {};
+        uint64_t key=uint64_t(a.track)<<32|uint32_t(b.track);
+        auto it=cache.find(key);
+        if(it==cache.end()){
+            if(cache.size()>=4096)cache.clear();
+            it=cache.emplace(key,net.route(a,b)).first;
+        }
+        auto &route=it->second;if(route.empty())return {};
+        float seconds=0;
+        for(int i:route){
+            auto &l=net.lanes[i];
+            float length=(i==b.track?b.d:l.length())-(i==a.track?a.d:0);
+            seconds+=length*(1+net.load[i]*4)/l.limit;
+            if(i!=b.track)seconds+=l.rule==road::Rule::Signal?9:3;
+        }
+        return {a,b,route,seconds};
+    }
+    Journey best(const Network &net,const Address &a,const Address &b,bool foot){
+        Journey result;
+        for(auto x:a.doors)if(net.lanes[x.track].foot==foot)
+            for(auto y:b.doors)if(net.lanes[y.track].foot==foot){
+                auto test=plan(net,x,y);
+                if(test.seconds<result.seconds)result=std::move(test);
+            }
+        return result;
+    }
+};
+struct Distant {
+    Id person;
+    Journey route;
+    int end;
+    bool foot;
+};
+struct Population {
+    vector<Citizen> people{Citizen{}};
+    vector<Family> families{Family{}};
+    unordered_map<Key,Address> places;
+    vector<Key> homes,shops,employers,streets;
+    unordered_map<int,vector<Key>> opportunities;
+    vector<vector<int>> parking;
+    vector<Distant> distant;
+    int distantCars=0,distantWalks=0;
+    RouteIndex routes;
+    Snapshot stats;
+    deque<Snapshot> history;
+    array<int,11> completed{};
+    array<vector<Id>,12> schedule;
+    uint64_t generation=~uint64_t(0),topology=~uint64_t(0);
+    int minute=510,speed=1,baseline=0,lastArrival=480,arrived=0,departed=0,births=0,deaths=0;
+    int activeCount=0,admission=0,lastCensus=-1;
+    double carry=0;
+    Id single=0;
+    // Only the lead member needs a vehicle for the household's arrival.
+    Id travellingAs(Id id)const{
+        auto &p=people[id];auto &h=families[p.family];
+        return p.moving&&p.goal==Arrive&&h.count?h.members[0]:id;
+    }
+    double elapsed(double dt,bool running)const{return running?dt*speed:0;}
+    int day()const{return minute/1440;}
+    int hour()const{return minute%1440;}
+    bool alive(Id id)const{return id&&id<people.size()&&people[id].id;}
+    static int tile(V p){return zone::bucket(p,256);}
+    static void remove(vector<Id> &v,Id id){v.erase(std::remove(v.begin(),v.end(),id),v.end());}
+    static int pct(int n){return clamp(n,0,100);}
+    void settle(Family &h,Key home){
+        auto &a=places.at(home);
+        h.home=home;h.settled=day();a.families.push_back(h.id);a.occupied+=h.count;
+        for(int i=0;i<h.count;i++)people[h.members[i]].home=home;
+    }
+    void release(Family &h){
+        if(!places.count(h.home))return;
+        auto &a=places.at(h.home);remove(a.families,h.id);a.occupied-=h.count;
+    }
+    void quit(Citizen &p){
+        if(p.work&&places.count(p.work))remove(places.at(p.work).workers,p.id);
+        p.work=0;p.income=0;
+    }
+    void stop(Citizen &p,Simulation &sim){
+        sim.cancel(p.id);
+        if(p.hasCar){--families[p.family].away;p.hasCar=false;}
+        p.moving=false;p.target=0;p.where=p.home;p.doing=p.goal=Home;
+    }
+    void leave(Family &h,Simulation &sim){
+        release(h);
+        for(int i=0;i<h.count;i++){
+            auto &p=people[h.members[i]];stop(p,sim);quit(p);p.id=0;
+            ++departed;--activeCount;
+        }
+        h.count=0;
+    }
+    Key vacancy(int n,Key skip=0){
+        if(homes.empty())return 0;
+        Key choice=0;int score=-1000;
+        for(int j=0;j<min(24,int(homes.size()));j++){
+            Key k=homes[admission++%homes.size()];auto &a=places.at(k);
+            if(k==skip||a.freeBeds()<n||a.gate.track<0)continue;
+            int rank=-min(20,a.freeBeds()-n);
+            if(!a.families.empty())rank+=families[a.families.back()].welfare-75;
+            if(rank>score){score=rank;choice=k;}
+        }
+        return choice;
+    }
+    void sync(Simulation &sim,const District &district){
+        if(generation==district.generation&&topology==sim.topology)return;
+        auto &net=sim.net;
+        bool changed=topology!=sim.topology;
+        if(changed){
+            routes.rebuild(net);
+            for(auto &r:distant)if(alive(r.person))stop(people[r.person],sim);
+            distant.clear();distantCars=distantWalks=0;
+        }
+        generation=district.generation;topology=sim.topology;
+        homes.clear();shops.clear();employers.clear();streets.clear();opportunities.clear();
+        parking.assign(net.byEdge.size(),{});
+        for(size_t i=0;i<net.spaces.size();i++)parking[net.lanes[net.spaces[i].entry.track].edge].push_back(int(i));
+        unordered_map<Key,Address> next;
+        for(auto &item:district.lots){
+            const Site &b=item.second;Key k=b.key;
+            if((b.phase!=city::Phase::Ready&&!(b.level>1&&places.count(k)))||!net.lookup.count(b.roadUID))continue;
+            int e=net.lookup.at(b.roadUID);
+            Address a;a.p=b.streetGate;a.edge=e;a.capacity=b.units(true);a.jobs=b.units(false);
+            a.apartments=a.capacity?(b.home()?1:(a.capacity+2)/3):0;
+            a.sector=b.shop()?3:city::market(b.use);a.cafe=b.kind==city::Cafe||b.kind==city::Restaurant;
+            a.qualification=b.office()?2:b.industrial()?1:0;
+            float best=1e9;
+            for(int i:net.byEdge[e]){
+                auto &l=net.lanes[i];if(l.length()<10)continue;
+                Port port{i,clamp(l.project(a.p),3.6f,l.length()-3.6f),k};
+                a.doors.push_back(port);
+                if(routes.source[i]<0)continue;
+                Port entry{routes.source[i],1};
+                if(entry.track==i&&port.d<=4)continue;
+                // The directed flood has already proved reachability for every door.
+                float rank=flat(net.lanes[entry.track].pos(1)-a.p)/l.limit;
+                if(rank<best){a.gate=entry;a.landing=port;best=rank;}
+            }
+            if(a.doors.empty())continue;
+            if(places.count(k)){
+                auto &old=places.at(k);
+                a.occupied=old.occupied;a.families=std::move(old.families);a.workers=std::move(old.workers);
+            }
+            if(a.capacity)homes.push_back(k);
+            if(b.shop())shops.push_back(k);
+            if(a.jobs){employers.push_back(k);opportunities[tile(a.p)].push_back(k);}
+            streets.push_back(k);next.emplace(k,std::move(a));
+        }
+        places.swap(next);
+        // Only disturbed occupants need reassignment on demolition or disconnection.
+        for(auto &item:next){
+            auto &a=item.second;
+            if(places.count(item.first))continue;
+            for(Id id:a.workers)quit(people[id]);
+            for(Id id:a.families){
+                auto &h=families[id];Key k=vacancy(h.count);
+                if(k){settle(h,k);for(int j=0;j<h.count;j++)stop(people[h.members[j]],sim);}
+                else leave(h,sim);
+            }
+        }
+        if(changed||any_of(next.begin(),next.end(),[&](auto &it){return !places.count(it.first);})){
+            for(auto &p:people)if(p.id){
+                if(p.work&&!connected(p,p.work,net))quit(p);
+                if((p.where&&!places.count(p.where))||(p.target&&!places.count(p.target)))stop(p,sim);
+            }
+        }
+        lastCensus=-1;
+    }
+    bool connected(const Citizen &p,Key key,const Network &net){
+        if(p.home==key)return true;
+        auto &a=places.at(p.home);auto &b=places.at(key);
+        for(bool foot:{true,false})if((foot||families[p.family].cars)&&routes.best(net,a,b,foot)&&routes.best(net,b,a,foot))return true;
+        return false;
+    }
+    void findJob(Citizen &p,const Network &net){
+        if(!p.eligible()||p.work||employers.empty())return;
+        auto &a=places.at(p.home);
+        auto local=opportunities.find(tile(a.p));
+        Key best=0;float cost=1e9;
+        for(int pass=0;pass<2&&!best;pass++){
+            if(pass==0&&local==opportunities.end())continue;
+            auto &v=pass?employers:local->second;
+            size_t start=scramble(p.id+minute)%v.size();
+            for(size_t i=0;i<min<size_t>(12,v.size());i++){
+                Key k=v[(start+i)%v.size()];auto &b=places.at(k);
+                if(b.qualification>p.education||int(b.workers.size())>=b.jobs)continue;
+                float rank=flat(a.p-b.p)+35*(p.education-b.qualification)+80*float(b.workers.size())/b.jobs;
+                if(rank<cost&&connected(p,k,net)){best=k;cost=rank;}
+            }
+        }
+        if(best){p.work=best;places.at(best).workers.push_back(p.id);p.income=1+p.education;}
+    }
+    Id create(Family &h,int age,bool female,Status statusCode){
+        Citizen p;p.id=Id(people.size());p.family=h.id;p.relation=statusCode;p.female=female;p.surname=statusCode==Sharing?p.id:h.id;
+        Id seed=scramble(p.id);p.birth=day()-int(age*365.2425)-(age?int(seed%350):0);
+        p.age=ageAt(p.birth,day());p.education=age<15?0:age<19?1:1+(seed>>8)%3;
+        p.home=p.where=h.home;p.preferred=age>=18&&seed%3?Car:Walking;
+        p.health=100-min(45,age/3+int(seed%8));p.needs.fill(100);
+        h.members[h.count++]=p.id;people.push_back(p);++activeCount;
+        schedule[p.id%schedule.size()].push_back(p.id);return p.id;
+    }
+    void immigrate(Simulation &sim){
+        if(homes.empty()||hour()<360||hour()>1260||sim.agents.size()>=1200)return;
+        int attraction=clamp(14-stats.happy/20-min(4,stats.vacancies)-min(3,int(shops.size())),3,14);
+        if(minute-lastArrival<attraction)return;
+        Id id=Id(families.size()),seed=scramble(id*31);
+        int kind=int(seed%6);int size[]={1,2,3,5,1,2};
+        Key k=vacancy(size[kind]);
+        if(!k){kind=0;k=vacancy(1);}
+        if(!k)return;
+        auto &a=places.at(k);
+        bool ped=sim.net.lanes[a.gate.track].foot;
+        Id head=Id(people.size());
+        if(!sim.launch(a.gate,a.landing,traffic::Van,0,head))return;
+        Family family;family.id=id;family.home=k;family.couple=kind>=1&&kind<=3;
+        family.cars=seed%4?1+(kind==3&&seed%5==0):0;
+        families.push_back(family);auto &h=families.back();
+        for(int j=0;j<size[kind];j++){
+            int age=j>=2?4+int((seed+j*5)%13):kind==4?66+int(seed%17):kind==0||kind==5?19+int((seed+j)%33):32+int(seed%15)-j*2;
+            Id member=create(h,age,j==1||((j!=0||!h.couple)&&scramble(seed+j)%2),
+                             j>=2?Child:h.couple?Married:kind==5?Sharing:Solo);
+            auto &p=people[member];p.lastDay=day();
+            p.where=0;p.target=k;p.goal=Arrive;p.moving=true;p.started=minute;p.mode=ped?Walking:Car;
+        }
+        settle(h,k);arrived+=h.count;lastArrival=minute;
+    }
+    int vehicle(const Citizen &p)const{
+        const int models[]={traffic::Compact,traffic::Sedan,traffic::Hatch,traffic::Wagon,traffic::SUV,traffic::Pickup,traffic::Bike};
+        return models[scramble(p.family)%7];
+    }
+    bool start(Citizen &p,Key dest,Activity goal,Simulation &sim,V eye){
+        if(!places.count(dest)||!places.count(p.where)||p.moving)return false;
+        if(dest==p.where){
+            p.doing=p.goal=goal;p.until=minute+65;++completed[goal];return true;
+        }
+        auto &net=sim.net;auto &a=places.at(p.where);auto &b=places.at(dest);
+        Family &h=families[p.family];
+        auto walk=routes.best(net,a,b,true);
+        Journey drive;
+        bool available=p.age>=18&&(p.hasCar||(p.where==p.home&&h.away<h.cars));
+        if(available&&goal!=Stroll)drive=routes.best(net,a,b,false);
+        bool car=drive&&(p.hasCar||drive.seconds+(p.preferred==Car?24:95)<walk.seconds);
+        if(!car&&!walk)return false;
+        if(dest!=p.home&&!routes.best(net,b,places.at(p.home),true)&&
+           (!car||!routes.best(net,b,places.at(p.home),false)))return false;
+        Journey route=car?drive:walk;
+        int model=car?vehicle(p):0;
+        bool far=flat(eye-a.p)>650&&flat(eye-b.p)>650;
+        bool batch=(far&&sim.agents.size()>220)||sim.agents.size()>=1200;
+        if(batch){
+            if(p.hasCar)sim.cancel(p.id);
+            int finish=minute+max(1,int(ceilf(route.seconds*2)));
+            distant.push_back({p.id,std::move(route),finish,!car});
+        }else{
+            // Prefer parking near a valid destination and walk the remaining distance.
+            if(car&&dest!=p.home&&traffic::body(model)<4.96f){
+                float best=48;
+                for(int j:parking[b.edge]){
+                    auto &bay=net.spaces[j];float d=flat(bay.p-b.p);
+                    if(bay.owner||d>=best||bay.entry.track!=drive.to.track)continue;
+                    auto via=routes.plan(net,drive.from,bay.entry);
+                    if(!via)continue;
+                    if(d>9){
+                        auto &side=net.lanes[bay.sidewalk];
+                        Port gate{bay.sidewalk,side.project(bay.p)};
+                        if(side.project(b.p)<gate.d+3)continue;
+                    }
+                    best=d;route=std::move(via);
+                }
+            }
+            bool resumed=false;
+            if(p.hasCar){
+                for(auto &park:sim.agents)if(park.person==p.id&&park.step==traffic::Parked){
+                    Port start=park.goal;auto back=routes.plan(net,start,route.to);
+                    if(car&&!back&&route.to.space<0){
+                        // Leaving in the reverse direction needs the opposite carriageway.
+                        auto &lane=net.lanes[route.from.track];
+                        Port exit{route.from.track,lane.project(park.p),0,start.space};
+                        back=routes.plan(net,exit,route.to);
+                        if(back){park.goal=exit;park.distance=exit.d;}
+                    }
+                    if(car&&back&&route.to.space<0){
+                        park.returning=true;park.pause=0;park.onward=route.to;
+                        park.route=std::move(back.path);park.hop=0;resumed=true;
+                    }else{
+                        net.spaces[start.space].owner=0;park.person=0;park.step=traffic::Done;
+                    }
+                    break;
+                }
+            }
+            if(!resumed&&!sim.launch(route.from,route.to,model,0,p.id,&route.path))return false;
+        }
+        if(car&&!p.hasCar){++h.away;p.hasCar=true;}
+        p.mode=car?Car:Walking;p.goal=goal;p.started=minute;p.delayed=false;
+        p.target=dest;p.moving=true;
+        return true;
+    }
+    void finish(Id id,bool ok,int space,Simulation &sim){
+        if(!alive(id))return;
+        auto &p=people[id];
+        if(!p.moving)return;
+        if(p.goal==Arrive){
+            auto &h=families[p.family];
+            if(!ok||!places.count(p.target)){leave(h,sim);return;}
+            for(int i=0;i<h.count;i++){
+                auto &member=people[h.members[i]];
+                member.moving=false;member.where=h.home;member.target=0;
+                member.doing=member.goal=Home;member.travel=uint16_t(min(1440,minute-member.started));
+                ++completed[Arrive];
+            }
+            return;
+        }
+        if(!ok||!places.count(p.target)){stop(p,sim);return;}
+        if(space>=0&&space<int(sim.net.spaces.size())){
+            auto &bay=sim.net.spaces[space];auto &lane=sim.net.lanes[bay.sidewalk];
+            Port a{bay.sidewalk,lane.project(bay.p)},b{bay.sidewalk,lane.project(places.at(p.target).p),p.target};
+            if(b.d>a.d+3&&sim.launch(a,b,0,0,p.id)){
+                ++sim.walkTrips;p.mode=Walking;return;
+            }
+        }
+        p.moving=false;p.where=p.target;p.target=0;p.doing=p.goal;
+        p.travel=uint16_t(min(1440,minute-p.started));++completed[p.doing];
+        p.until=minute+35+int(scramble(id+day())%68);
+        if(p.where==p.home&&p.hasCar){--families[p.family].away;p.hasCar=false;}
+        if(p.doing==Groceries||p.doing==Dining)p.needs[Food]=100;
+    }
+    void aggregate(Simulation &sim){
+        distantCars=distantWalks=0;
+        fill(sim.background.begin(),sim.background.end(),0.f);
+        for(size_t k=0;k<distant.size();){
+            auto &r=distant[k];
+            if(!alive(r.person)||!people[r.person].moving||minute>=r.end){
+                if(alive(r.person)&&people[r.person].moving)finish(r.person,true,-1,sim);
+                if(k+1<distant.size())r=std::move(distant.back());
+                distant.pop_back();continue;
+            }
+            if(r.foot)++distantWalks;
+            else{
+                ++distantCars;
+                auto &p=people[r.person];auto &path=r.route.path;
+                size_t hop=path.size()*size_t(minute-p.started)/size_t(max(1,r.end-p.started));
+                int i=path[min(path.size()-1,hop)];
+                sim.background[i]+=(traffic::body(vehicle(p))+2.4f)/max(5.f,sim.net.lanes[i].length());
+            }
+            ++k;
+        }
+    }
+    void needs(Citizen &p){
+        auto &a=places.at(p.home);
+        auto &v=p.needs;
+        v[Housing]=100;v[Employment]=p.eligible()&&!p.work?35:100;
+        v[Comfort]=uint8_t(pct(110-20*a.occupied/max(1,a.capacity)));
+        v[Health]=p.health;
+        v[Access]=uint8_t(pct((a.gate.track>=0?100:70)-min(50,p.travel/5)-(p.delayed?22:0)));
+        v[Leisure]=p.doing==Sleep||p.doing==Rest||p.doing==Stroll||p.doing==Visit?100:max(30,v[Leisure]-1);
+        if(shops.empty())v[Food]=70;
+        else if(p.doing!=Groceries&&p.doing!=Dining)v[Food]=max(18,v[Food]-1);
+        // Safety, education and future utility/service hooks stay neutral.
+        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9));
+    }
+    void household(Family &h){
+        int total=0;h.income=0;
+        for(int i=0;i<h.count;i++){
+            auto &member=people[h.members[i]];total+=member.happy;h.income+=member.income;
+        }
+        h.welfare=total/max(1,h.count);h.rooms=(h.count+1)/2;
+    }
+    void death(Citizen &p,Simulation &sim){
+        auto &h=families[p.family];auto &a=places.at(h.home);
+        stop(p,sim);quit(p);--a.occupied;--activeCount;++deaths;
+        if(p.relation==Married){
+            h.couple=false;
+            for(int i=0;i<h.count;i++)if(people[h.members[i]].relation==Married)people[h.members[i]].relation=Widowed;
+        }
+        for(int i=0;i<h.count;i++)if(h.members[i]==p.id){h.members[i]=h.members[--h.count];break;}
+        if(!h.count)remove(a.families,h.id);
+        p.id=0;
+    }
+    void daily(Id id,Simulation &sim){
+        Citizen &p=people[id];p.lastDay=day();
+        int age=ageAt(p.birth,day());Id seed=scramble(id*193+day()*13u);
+        if(age!=p.age){
+            p.age=uint8_t(age);
+            if(age==15)p.education=1;
+            if(age==19||age==23)p.education=uint8_t(min(3,p.education+int(seed%3!=0)));
+            if(age==65)quit(p);
+            p.health=uint8_t(max(20,100-age/3-int(seed%8)));
+        }
+        if(p.moving&&p.goal==Arrive)return;
+        if(age>=105||(age>69&&int(seed%36500)<age-69)){death(p,sim);return;}
+        if(p.moving||p.where!=p.home)return;
+        auto &h=families[p.family];auto &a=places.at(h.home);
+        if(age>=19&&p.relation==Child&&h.count>1&&seed%50==0){
+            Key k=vacancy(1,h.home);
+            if(k){
+                for(int j=0;j<h.count;j++)if(h.members[j]==id){h.members[j]=h.members[--h.count];break;}
+                p.relative=h.members[0];people[p.relative].relative=id;
+                --a.occupied;Family next;next.id=Id(families.size());next.members[0]=id;next.count=1;
+                p.family=next.id;p.relation=Solo;p.where=k;quit(p);
+                families.push_back(next);settle(families.back(),k);return;
+            }
+        }
+        if(age>=21&&age<55&&h.count==1&&seed%60==0){
+            if(alive(single)&&single!=id&&families[people[single].family].count==1&&a.capacity>a.occupied){
+                auto &other=people[single];auto &old=families[other.family];
+                if(!other.moving&&other.where==other.home&&other.relation==Solo&&other.family!=p.family&&
+                   abs(int(other.age)-age)<16&&connected(other,p.home,sim.net)){
+                    release(old);old.count=0;quit(other);other.family=h.id;other.home=other.where=p.home;
+                    h.members[h.count++]=single;h.couple=true;++a.occupied;
+                    other.relation=p.relation=Married;h.cars+=old.cars;single=0;return;
+                }
+            }
+            if(p.relation==Solo)single=id;
+        }
+        if(h.couple&&p.female&&p.relation==Married&&age>=21&&age<=42&&h.count<6&&
+           a.capacity>a.occupied&&day()-h.lastBirth>360&&seed%1800==0){
+            ++a.occupied;h.lastBirth=day();++births;
+            create(h,0,(seed>>8)%2,Child);return;
+        }
+        if(h.members[0]!=id||day()-h.settled<7)return;
+        household(h);
+        if(h.welfare>=77||int(seed%500)>=77-h.welfare)return;
+        for(int j=0;j<h.count;j++){
+            auto &q=people[h.members[j]];if(q.moving||q.where!=q.home)return;
+        }
+        Key k=vacancy(h.count,h.home);
+        if(!k||seed%4==0){leave(h,sim);return;}
+        release(h);settle(h,k);
+        for(int j=0;j<h.count;j++){
+            auto &q=people[h.members[j]];quit(q);q.where=k;q.doing=Relocate;
+        }
+    }
+    void routine(Id id,Simulation &sim,V eye){
+        if(!alive(id))return;
+        if(people[id].lastDay!=day())daily(id,sim);
+        if(!alive(id))return;
+        auto &p=people[id];
+        if(p.moving){if(minute-p.started>90)p.delayed=true;return;}
+        if(p.where&&!places.count(p.where)){stop(p,sim);return;}
+        if(!p.work&&p.eligible()&&minute-p.lastSearch>=60){
+            p.lastSearch=minute;findJob(p,sim.net);
+        }
+        needs(p);
+        if(families[p.family].members[0]==p.id)household(families[p.family]);
+        Id seed=scramble(id*17+day());int t=hour();bool weekend=day()%7>=5;
+        int startTime=400+int(scramble(id)%140),endTime=startTime+500+int(seed%60);
+        bool shift=p.work&&!weekend&&t>=startTime&&t<endTime;
+        if(shift&&p.where==p.work){p.doing=Job;return;}
+        if(p.where!=p.home){
+            if(p.doing==Job||minute>=p.until||t>=1340||t<350)start(p,p.home,Home,sim,eye);
+            return;
+        }
+        if(shift){start(p,p.work,Job,sim,eye);return;}
+        bool child=p.age<18,elder=p.age>=65;
+        if(t<(child?420:elder?335:365)+int(id%60)+(weekend?55:0)||t>=(child?1230:elder?1260:1330)+int(id%60)){
+            p.doing=Sleep;return;
+        }
+        if(p.age<3){p.doing=Rest;return;}
+        int outing=weekend?560:child?870:elder?495:p.work?endTime+12:565;
+        outing+=int(seed%(weekend?480:child?210:p.work?110:360));
+        p.doing=t>1190||elder?Rest:Home;
+        if(t<outing||t>=1290||p.lastOut==day())return;
+        Key dest=0;Activity goal=Stroll;
+        if(p.relative&&alive(p.relative)&&seed%4==1){dest=people[p.relative].home;goal=Visit;}
+        else if(!shops.empty()&&!child&&(p.needs[Food]<65||seed%3)){
+            dest=shops[seed%shops.size()];goal=places.at(dest).cafe?Dining:Groceries;
+        }else if(!streets.empty())dest=streets[(seed+minute/12)%streets.size()];
+        if(dest&&dest!=p.home&&start(p,dest,goal,sim,eye))p.lastOut=day();
+    }
+    void census(District &district){
+        Snapshot s;s.in=arrived;s.out=departed;s.born=births;s.died=deaths;
+        int years=0,joy=0,hunger=0;
+        array<int,6> free{};
+        for(auto &p:people)if(p.id){
+            ++s.count;++s.ages[range(p.age)];years+=p.age;joy+=p.happy;
+            if(p.work)++s.workers;else if(p.eligible())++s.jobless;
+            hunger+=100-p.needs[Food];
+        }
+        for(auto &item:places){
+            auto &a=item.second;
+            s.families+=int(a.families.size());
+            int rooms=max(0,min(a.apartments-int(a.families.size()),a.capacity-a.occupied));
+            s.homes+=rooms;s.beds+=a.freeBeds();
+            int vacancies=a.jobs-int(a.workers.size());s.vacancies+=vacancies;
+            free[a.sector]+=vacancies;
+        }
+        int n=max(1,s.count);s.average=years/n;s.happy=joy/n;
+        s.delta=s.count-baseline;stats=s;
+        int housing=92+min(20,s.vacancies)-min(110,340*s.beds/(n+19))-s.unemployment()/5;
+        int work=18+min(68,2*s.jobless)+min(14,s.count/10);
+        auto &d=district.pressure;
+        d={pct(housing),pct(housing-8+min(12,s.count/8)),pct(housing-21+min(26,s.count/10)),
+           pct(work+(shops.empty()?42:hunger/n)-400*free[3]/(n+16)),
+           pct(work-400*free[4]/(n+16)),pct(work-400*free[5]/(n+16))};
+        lastCensus=minute;
+    }
+    void advance(Simulation &sim,District &district,double dt,V eye){
+        sync(sim,district);
+        for(auto e:sim.events)finish(e.person,e.success,e.space,sim);
+        sim.events.clear();
+        if(lastCensus<0)census(district);
+        carry+=dt*2;
+        while(carry>=1){
+            carry-=1;++minute;
+            if(hour()==0)baseline=activeCount;
+            if(routes.epoch!=minute/60){routes.epoch=minute/60;routes.cache.clear();}
+            aggregate(sim);immigrate(sim);
+            auto &bucket=schedule[minute%schedule.size()];
+            size_t n=bucket.size();
+            for(size_t i=0;i<n;i++)routine(bucket[i],sim,eye);
+            if(minute-lastCensus>=6||minute%60==0||stats.count!=activeCount)census(district);
+            if(minute%60==0){history.push_back(stats);if(history.size()>96)history.pop_front();}
+        }
+    }
+    V location(Id id,const Simulation &sim)const{
+        if(!alive(id))return {};
+        id=travellingAs(id);
+        for(auto &a:sim.agents)if(a.person==id&&a.step!=traffic::Parked&&a.step!=traffic::Done)return a.p;
+        auto &p=people[id];
+        for(auto &r:distant)if(r.person==id){
+            float fraction=clamp(float(minute-p.started)/max(1,r.end-p.started),0.f,.9999f);
+            float index=fraction*r.route.path.size();int hop=int(index);
+            auto &l=sim.net.lanes[r.route.path[hop]];
+            return l.pos(mix(hop?0:r.route.from.d,hop+1==int(r.route.path.size())?r.route.to.d:l.length(),index-hop));
+        }
+        auto it=places.find(p.where?p.where:p.home);return it==places.end()?V{}:it->second.p;
+    }
+};
+}

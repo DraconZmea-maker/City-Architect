@@ -1,3 +1,4 @@
+#include "population.hpp"
 #include "traffic.hpp"
 #include "buildings.hpp"
 #include "zones.hpp"
@@ -18,6 +19,7 @@ int main(){
     zoningTests(s);
     buildingTests(s);
     trafficTests(s);
+    populationTests(s);
     float lo=0,hi=0;
     for(auto mesh:{&s.land,&s.water,&s.pine}){
         assert(!mesh->indices.empty()&&mesh->indices.size()%3==0);

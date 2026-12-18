@@ -4,6 +4,29 @@
 #include <cassert>
 #include <cstdio>
 #include <chrono>
+// Synthetic saturation input is restricted to the regression executable.
+struct StressTraffic:ca::traffic::Simulation {
+    void inject(){
+        using namespace ca;
+        using namespace ca::traffic;
+        bool ped=(randomIndex(10)<4||net.entries.size()<2)&&net.walks.size()>1;
+        auto &ports=ped?net.walks:net.entries;
+        if(ports.size()<2||agents.size()>=min<size_t>(1200,18+net.lanes.size()*4))return;
+        auto a=ports[randomIndex(ports.size())],b=ports[randomIndex(ports.size())];
+        int kind=int(randomIndex(10));
+        if(!ped&&body(kind)<4.96f&&!net.spaces.empty()&&randomIndex(3)==0){
+            V target=net.lanes[b.track].pos(b.d);
+            float best=180;
+            for(auto &sp:net.spaces)if(!sp.owner){
+                float cost=flat(sp.p-target);
+                if(cost<best){best=cost;b=sp.entry;}
+            }
+        }
+        if(a.site&&a.site==b.site&&b.space<0)return;
+        if(flat(net.lanes[a.track].pos(a.d)-net.lanes[b.track].pos(b.d))<8)return;
+        launch(a,b,kind);
+    }
+};
 inline void trafficTests(const ca::Surface &s){
     using namespace ca;namespace tr=ca::traffic;namespace rd=ca::road;
     auto p=[&](float x,float z){return rd::onGround(s,{x-430,0,z+300});};
@@ -38,7 +61,7 @@ inline void trafficTests(const ca::Surface &s){
         assert(fabsf(light.sample(end+axis*.001f)-light.sample(end-axis*.001f))<.001f);
     }
     zone::Grid grid;grid.rebuild(s,g);city::District district;district.reconcile(s,grid);
-    tr::Simulation sim;sim.rebuild(s,g,grid,district);
+    StressTraffic sim;sim.rebuild(s,g,grid,district);
     auto &net=sim.net;assert(!net.spaces.empty());
     int in=-1,out=-1;
     for(int i=0;i<int(net.lanes.size());i++){
@@ -66,6 +89,7 @@ inline void trafficTests(const ca::Surface &s){
     int maxWait=0;
     auto begin=chrono::steady_clock::now();
     for(int i=0;i<2800;i++){
+        if(i%2==1)sim.inject();
         sim.step(s,.065f,p(0,0));maxWait=max(maxWait,sim.stats.queued);
         for(auto &a:sim.agents){
             if(!a.foot&&i%4==0)for(auto &b:sim.agents)if(!b.foot&&a.id<b.id&&rd::flat(a.p-b.p)<9){

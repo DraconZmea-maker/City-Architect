@@ -83,5 +83,5 @@
     for(auto &n:sim.net.nodes)waiting+=n.waiting;
     for(auto &spot:sim.net.spaces)reserved+=spot.owner!=0;
     flowStats.text=[NSString stringWithFormat:@"Агентов %d  ·  %.1f км/ч  ·  Ждут на узлах %d  ·  Свободно мест %d/%d\nВ кадре   %d авто   ·   %d пешеходов   ·   %d припарковано",
-       st.moving+st.walking+st.parked,st.kmh,waiting,int(sim.net.spaces.size())-reserved,int(sim.net.spaces.size()),st.drawCars,st.drawPeople,st.drawParked];
+       st.moving+st.walking+st.parked+engine->population.distantCars+engine->population.distantWalks,st.kmh,waiting,int(sim.net.spaces.size())-reserved,int(sim.net.spaces.size()),st.drawCars,st.drawPeople,st.drawParked];
 }

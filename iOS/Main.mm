@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "Renderer.hpp"
 #include <memory>
 
@@ -27,7 +28,16 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     MTKView *canvas;
     UIView *menu,*hud,*settings,*timePanel,*tools,*guide;
     UILabel *timeText,*fpsText,*distanceText;
-    UIButton *pauseButton,*sunButton;
+    UIButton *pauseButton,*sunButton,*speedButton,*censusButton;
+    UIView *lifePanel,*lifeBar;
+    UIScrollView *lifeScroll;
+    UILabel *lifeTitle,*dateText,*headcount,*growth;
+    NSMutableArray<UIView *> *meters;
+    UIButton *residentList;
+    uint32_t personKey;
+    uint64_t roster;
+    BOOL following;
+    int lifePage,lifeMode;
     UISlider *hourSlider;
     int resolution;
     float sensitivity;
@@ -119,7 +129,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     for(UIGestureRecognizer *g in @[pan,tilt,pinch,rotate,tap]){
         g.delegate=self;[canvas addGestureRecognizer:g];
     }
-    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];[self buildZones];[self buildPropertyPanel];[self buildLibrary];
+    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];[self buildZones];[self buildPropertyPanel];[self buildLibrary];[self buildCensus];
     [extraTap requireGestureRecognizerToFail:pan];
     [extraTap requireGestureRecognizerToFail:tap];
     [inspectTap requireGestureRecognizerToFail:tap];
@@ -143,7 +153,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.06",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.07",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,162,258,46);
@@ -225,7 +235,12 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
     fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
     [self layoutRoadControls:s];[self layoutZones:s];[self layoutExtras:s];
-    propertyPanel.frame=CGRectMake(r-278,y+42,278,244);
+    propertyPanel.frame=CGRectMake(r-278,y+57,278,244);
+    CGFloat lifeScale=MIN(1.,MAX(.5,(r-x-400)/304.));
+    lifeBar.bounds=CGRectMake(0,0,304,54);lifeBar.center=CGPointMake(x+316+152*lifeScale,y+27);
+    lifeBar.transform=CGAffineTransformMakeScale(lifeScale,lifeScale);
+    lifePanel.frame=CGRectMake(r-334,y+57,334,MIN(276.,bot-y-116));
+    lifeScroll.frame=CGRectMake(0,44,334,lifePanel.bounds.size.height-47);
     guide.frame=CGRectMake(CGRectGetMidX(s)-169,CGRectGetMidY(s)-83,338,166);
 }
 -(void)syncPanels {
@@ -239,7 +254,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [self updateZoneUI];
     [self closePopups];
     guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
-    [self syncExtra];
+    [self syncExtra];[self closeLife];
+    lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap;
+    [self refreshCensus];
     canvas.preferredFramesPerSecond=hide?30:60;
     measureStart=0;frames=0;
 }
@@ -247,8 +264,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)start{inMenu=NO;[self syncPanels];}
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{settings.hidden=YES;[self syncPanels];}
--(void)reset{engine->target=ca::Orbit{};}
--(void)help{[self dismissProperty];guide.hidden=!guide.hidden;}
+-(void)reset{following=NO;engine->target=ca::Orbit{};}
+-(void)help{[self closeLife];[self dismissProperty];guide.hidden=!guide.hidden;}
 -(void)pause{
     engine->clock.running=!engine->clock.running;
     UIButtonConfiguration *c=pauseButton.configuration;
@@ -274,13 +291,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     return a.view==canvas&&b.view==canvas;
 }
 -(void)move:(UIPanGestureRecognizer*)g{
-    CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(engine->gallery){engine->galleryYaw-=p.x*.013f;return;}
     if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity,p.y*sensitivity,canvas.bounds.size.height);
 }
 -(void)tilt:(UIPanGestureRecognizer*)g{
     if(engine->gallery)return;
-    CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity;engine->target.limit();}
 }
 -(void)zoom:(UIPinchGestureRecognizer*)g{
@@ -299,6 +316,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)mtkView:(MTKView*)v drawableSizeWillChange:(CGSize)size{}
 -(void)drawInMTKView:(MTKView*)view {
     double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
+    if(following&&engine->population.alive(personKey)){
+        auto q=engine->population.location(personKey,engine->trafficSim);
+        engine->target.x=q.x;engine->target.z=q.z;engine->target.limit();
+    }
     bool running=engine->clock.running;
     if(inMenu||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     bool drew=engine->render(view,dt);engine->clock.running=running;
@@ -309,6 +330,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(now-measureStart>=.5){
         engine->trafficSim.settings.measure(float(frames/(now-measureStart)));
         if(engine->trafficMap)[self updateFlow];
+        [self refreshCensus];
         fpsText.text=[NSString stringWithFormat:@"%.0f FPS",frames/(now-measureStart)];
         measureStart=now;frames=0;
     }
@@ -328,6 +350,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 #include "Trajectory.inc"
 #include "RoadControls.inc"
 #include "ZoningControls.inc"
+#include "Census.inc"
 #include "Property.inc"
 #include "Flow.inc"
 #include "Catalogue.inc"

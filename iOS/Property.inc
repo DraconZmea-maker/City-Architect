@@ -11,6 +11,9 @@
     upgradeButton=[self button:@"Улучшить" symbol:@"arrow.up" action:@selector(upgradeSite) primary:YES];
     place(propertyPanel,removeButton,10,191,106,44);
     place(propertyPanel,upgradeButton,123,191,145,44);
+    residentList=[self button:@"Люди" symbol:@"person.2.fill" action:@selector(openRoster) primary:NO];
+    place(propertyPanel,residentList,135,6,88,40);
+    propertyName.frame=CGRectMake(12,9,117,34);
     propertyPanel.hidden=YES;
 }
 -(void)dismissProperty{
@@ -20,6 +23,16 @@
     if(inMenu||editingRoads||zoningUI||!guide.hidden)return;
     CGSize size=canvas.bounds.size;CGPoint p=[sender locationInView:canvas];
     auto camera=engine->camera.frame(engine->surface,size.width/size.height);
+    [self closeLife];
+    CGFloat best=20;uint32_t hit=0;
+    for(auto &pair:engine->visibleResidents()){
+        auto rel=pair.first-camera.eye;
+        float depth=ca::dot(rel,camera.forward);if(depth<=0)continue;
+        CGFloat dx=(.5+.5*ca::dot(rel,camera.right)/(depth*camera.tx))*size.width-p.x;
+        CGFloat dy=(.5-.5*ca::dot(rel,camera.up)/(depth*camera.ty))*size.height-p.y;
+        CGFloat dist=hypot(dx,dy);if(dist<best){best=dist;hit=pair.second;}
+    }
+    if(hit&&engine->population.alive(hit)){[self showPerson:hit];return;}
     inspected=engine->district.pick(camera,p.x/size.width,p.y/size.height,engine->surface);
     shownPhase=-1;[self refreshProperty];
 }
@@ -29,6 +42,7 @@
     if(found==district.lots.end()){[self dismissProperty];return;}
     const auto &a=found->second;
     BOOL complete=a.phase==ca::city::Phase::Ready;
+    residentList.enabled=complete&&engine->population.places.count(inspected);
     upgradeButton.enabled=complete&&a.level<5&&district.active.size()<district.limit;
     int stamp=int(a.phase)*1000+int(a.progress*100)+100*a.level;
     if(shownPhase==stamp)return;

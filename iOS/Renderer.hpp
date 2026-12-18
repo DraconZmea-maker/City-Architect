@@ -5,6 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
+#include "../Core/Population.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -218,11 +219,13 @@ class Renderer {
         [e endEncoding];
     }
 public:
+    const auto &visibleResidents()const{return actors.visiblePeople;}
     Surface surface;
     road::Editor editor;
     zone::Grid zones;
     city::District district;
     traffic::Simulation trafficSim;
+    life::Population population;
     city::Placement placement;
     bool gallery=false,trafficMap=false;
     float galleryYaw=2.62f,galleryScale=1;
@@ -407,13 +410,17 @@ public:
         }
         if(zoning||placement.active)parcels.sync(zones,surface,dev);
         if(!shadowMap||!reflection||!reflectionDepth)return false;
-        if(clock.running&&!gallery)district.advance(zones,float(dt));
+        double elapsed=population.elapsed(dt,clock.running&&!gallery);
+        district.advance(zones,float(elapsed));
         trafficSim.updatePorts(editor.graph,zones,district);
-        clock.advance(dt);camera.approach(target,float(dt));
+        clock.elapsed+=dt;
+        clock.hour=fmod(clock.hour+elapsed/30.,24.);
+        camera.approach(target,float(dt));
         V sun=clock.sun(),light=sun.y>=0?sun:sun*(-1);
         light.y=max(.12f,light.y);light=unit(light);
         auto f=camera.frame(surface,float(w)/h);
-        if(clock.running&&!gallery)trafficSim.advance(surface,float(dt),f.eye);
+        if(elapsed>0)trafficSim.advance(surface,float(elapsed),f.eye);
+        population.advance(trafficSim,district,elapsed,f.eye);
         if(!gallery&&!zoning){
             actors.collect(trafficSim,f);mobile.upload(actors.shapes,dev);
         }

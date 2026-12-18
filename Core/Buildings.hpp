@@ -96,7 +96,19 @@ inline Kind pickKind(Use use,int cols,int rows,uint32_t seed){
         default:return Count;
     }
 }
+inline int market(Use u){
+    switch(u){
+        case Use::House:case Use::Row:return 0;
+        case Use::Tower:return 2;
+        case Use::Shop:case Use::Mall:return 3;
+        case Use::Industry:return 4;
+        case Use::Office:case Use::HighOffice:return 5;
+        default:return 1;
+    }
+}
 struct District {
+    array<int,6> pressure{100,100,100,100,100,100};
+    array<float,6> credit{};
     unordered_map<uint64_t,Site> lots;
     unordered_map<int,unordered_set<uint64_t>> tiles;
     unordered_set<int> dirty;
@@ -221,11 +233,19 @@ struct District {
     }
     void advance(Grid &z,float dt){
         if(dt<=0)return;
-        // Temporary demand admits one project at a time, with a bounded work set.
+        // Direct orders skip market throttling. Rotate blocked parcels fairly.
         demand=min(1.f,demand+dt*3.25f);
-        if(!pending.empty()&&active.size()<limit&&demand>=1){
-            auto key=pending.front();pending.pop_front();
-            Site &a=lots.at(key);a.phase=Phase::SiteWork;active.push_back(key);mark(z,a);demand=0;
+        for(int i=0;i<6;i++)credit[i]=min(1.f,credit[i]+dt*pressure[i]*.033f);
+        if(active.size()<limit&&demand>=1){
+            for(size_t n=min<size_t>(48,pending.size());n>0;--n){
+                auto key=pending.front();pending.pop_front();
+                Site &a=lots.at(key);int group=market(a.use);
+                if(!a.design.anchor&&(pressure[group]==0||credit[group]<1)){
+                    pending.push_back(key);continue;
+                }
+                credit[group]=0;a.phase=Phase::SiteWork;active.push_back(key);mark(z,a);demand=0;
+                break;
+            }
         }
         for(size_t i=0;i<active.size();){
             auto &a=lots.at(active[i]);a.progress+=dt/a.seconds();
