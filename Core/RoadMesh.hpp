@@ -14,7 +14,7 @@ struct Geometry {
     vector<Batch> batches;
     const Surface &s;
     int kind=0;
-    float state=0;
+    float state=0,ghost=0;
     F4 profile{};
     explicit Geometry(const Surface &world):s(world){}
     void setup(int type,float preview){
@@ -129,6 +129,11 @@ struct Geometry {
                                     smooth(endCut-.01f,endCut+1.6f,dist.back()-d));
                     if(startCut==0&&d<1.6f)taper=1;
                     if(endCut==0&&dist.back()-d<1.6f)taper=1;
+                    if(g&&strip.mat==Divider){
+                        const Edge &edge=g->edges[id];
+                        if(g->nodes[edge.from].edges.size()>1)taper=min(taper,smooth(0,1.2f,d));
+                        if(g->nodes[edge.to].edges.size()>1)taper=min(taper,smooth(0,1.2f,dist.back()-d));
+                    }
                     for(int j=0;j<=strip.steps;j++){
                         float t=float(j)/strip.steps;
                         float x=mix(strip.left,strip.right,t),h=mix(strip.h0,strip.h1,t);
@@ -167,11 +172,11 @@ struct Geometry {
         for(size_t j=0;j<g.nodes.size();j++)junction(g,int(j));
         for(size_t i=0;i<g.edges.size();i++)segment(g,int(i));
     }
-    void preview(const Editor &e,float marker){
+    void preview(const Editor &e,float marker,bool guidesOnly=false){
         int type=e.mode==Remove&&e.selected>=0?e.graph.edges[e.selected].type:e.kind;
         setup(type,e.error||e.mode==Remove?-1.f:1.f);
-        ribbon(e.draft);
-        for(auto &link:e.links){
+        if(!guidesOnly)ribbon(e.draft);
+        if(!guidesOnly)for(auto &link:e.links){
             setup(link.type,e.error?-1:1);
             ribbon(link.path);
         }

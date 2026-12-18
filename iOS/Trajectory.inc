@@ -103,6 +103,7 @@
     return best;
 }
 -(BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)g{
+    if(g==zoneStroke)return zoningUI&&zonePalette.hidden;
     if(g==controlDrag){
         CGPoint p=[controlDrag locationInView:canvas],delta=[controlDrag translationInView:canvas];
         handleIndex=[self handleAt:CGPointMake(p.x-delta.x,p.y-delta.y)];

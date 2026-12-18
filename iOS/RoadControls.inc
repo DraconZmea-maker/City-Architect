@@ -66,7 +66,7 @@
 -(void)layoutRoadControls:(CGRect)s {
     CGFloat cx=CGRectGetMidX(s),bot=CGRectGetMaxY(s)-6;
     CGFloat w=MIN(740.,s.size.width-12),h=103;
-    roadEntry.frame=CGRectMake(cx-62,bot-51,124,48);
+    roadEntry.frame=CGRectMake(cx-123,bot-51,118,48);
     roadPanel.frame=CGRectMake(cx-w/2,bot-h,w,h);
     roadSelect.frame=CGRectMake(7,5,61,44);
     roadStats.frame=CGRectMake(76,4,w-337,22);
@@ -84,7 +84,7 @@
     tune.frame=CGRectMake(cx-200,bot-h-195,400,184);
 }
 -(void)plainView{
-    engine->target={-430,300,0,1.21f,engine->editor.mode>=ca::road::Clover?735.f:242.f};
+    engine->target={-430,300,0,1.21f,!zoningUI&&engine->editor.mode>=ca::road::Clover?735.f:242.f};
     [self closePopups];
 }
 -(void)toggleRoads{

@@ -73,6 +73,8 @@ struct Edge {
     vector<Lane> lanes;
     bool ring=false;
     uint64_t uid=0;
+    uint64_t origin=0; // stable parent for frontage and zoning after a split
+    float startStation=0;
     // Offsets from the centre line for later land, utility and transit queries.
     float frontage()const{return types[type].width*.5f;}
     bool transitEligible()const{return type!=walk&&type!=dirt;}
@@ -92,12 +94,13 @@ struct Graph {
         nodes.push_back({p,{}});return int(nodes.size()-1);
     }
     static uint64_t serial(){static uint64_t counter=0;return ++counter;}
-    void add(int type,Path p,bool ring=false){
+    void add(int type,Path p,bool ring=false,uint64_t origin=0,float station=0){
         if(p.size()<2||metres(p)<.08f)return;
         int a=node(p.front()),b=node(p.back()),id=int(edges.size());
         p.front()=nodes[a].p;p.back()=nodes[b].p;
         nodes[a].edges.push_back(id);nodes[b].edges.push_back(id);
         Edge e{type,a,b,std::move(p),{},ring,serial()};
+        e.origin=origin?origin:e.uid;e.startStation=station;
         auto k=types[type];
         float w=(k.width-2*k.side-k.median)/max(1,k.lanes);
         for(int i=0;i<k.lanes;i++){
@@ -162,6 +165,7 @@ struct Graph {
         for(size_t i=0;i<edges.size();++i){
             Edge &e=edges[i];int a=e.from;
             e.from=node(e.path.front());e.to=node(e.path.back());
+            e.path.front()=nodes[e.from].p;e.path.back()=nodes[e.to].p;
             for(auto &lane:e.lanes){
                 bool forward=lane.from==a;
                 lane.from=forward?e.from:e.to;lane.to=forward?e.to:e.from;
@@ -172,7 +176,7 @@ struct Graph {
     Graph change(int id,int type)const{
         Graph g=*this;
         g.edges.erase(g.edges.begin()+id);g.reindex();
-        if(type>=0)g.add(type,edges[id].path,edges[id].ring);
+        if(type>=0)g.add(type,edges[id].path,edges[id].ring,edges[id].origin,edges[id].startStation);
         return g;
     }
     size_t footprint()const{
@@ -181,6 +185,28 @@ struct Graph {
         for(auto &n:nodes)bytes+=n.edges.capacity()*sizeof(int);
         return bytes;
     }
+    // Compare projected extents of almost parallel sections. A transverse
+    // intersection is a junction, but a ribbon riding on another is invalid.
+    static bool ridesOn(const Path &p,const Path &q,float clearance){
+        if(p.size()<2||q.size()<2)return false;
+        float run=0,limit=min(24.f,min(metres(p),metres(q))*.72f);
+        for(size_t i=1;i<p.size();i++){
+            V v=p[i]-p[i-1],m=p[i-1]+v*.5f;
+            bool touches=false;
+            for(size_t j=1;j<q.size();j++){
+                V w=q[j]-q[j-1];
+                if(fabsf(m.x-q[j].x)>clearance+fabsf(w.x)||fabsf(m.z-q[j].z)>clearance+fabsf(w.z))continue;
+                float t=fraction(m,q[j-1],q[j]);
+                V d=m-(q[j-1]+w*t);
+                if(flat(d)>=clearance-.04f||fabsf(d.y)>=5.5f)continue;
+                if(fabsf(dot(horizontal(d),unit(horizontal(w))))>.04f)continue;
+                if(fabsf(dot(unit(horizontal(v)),unit(horizontal(w))))>.9975f){touches=true;break;}
+            }
+            run=touches?run+flat(v):0;
+            if(run>limit)return true;
+        }
+        return false;
+    }
     // Split both centre lines at every actual crossing, including T connections.
     bool join(int type,const Path &line,const Surface &,bool ring=false){
         struct Cut {float t;V p;};
@@ -188,6 +214,7 @@ struct Graph {
         auto cut=[&](size_t j,float t,V p){cuts[j].push_back({t,p});};
         for(size_t j=0;j<edges.size();j++){
             const Path &p=edges[j].path;
+            if(!ring&&!edges[j].ring&&ridesOn(line,p,edges[j].frontage()+types[type].width*.5f))return false;
             for(size_t a=1;a<p.size();a++){
                 V u=p[a]-p[a-1];
                 for(size_t b=1;b<line.size();b++){
@@ -229,13 +256,20 @@ struct Graph {
             list.push_back({0,p.front()});list.push_back({float(p.size()-1),p.back()});
             sort(list.begin(),list.end(),[](const Cut& a,const Cut& b){return a.t<b.t;});
             Cut last=list.front();
+            uint64_t parent=j<oldCount?edges[j].origin:serial();
+            float offset=j<oldCount?edges[j].startStation:0;
+            vector<float> along(p.size());
+            for(size_t k=1;k<p.size();k++)along[k]=along[k-1]+flat(p[k]-p[k-1]);
             for(size_t k=1;k<list.size();k++){
                 Cut e=list[k];
                 if(e.t-last.t<.0005f)continue;
                 Path part{last.p};
                 for(size_t i=size_t(last.t)+1;i<e.t;i++)
                     if(flat(p[i]-part.back())>.03f&&flat(e.p-p[i])>.03f)part.push_back(p[i]);
-                part.push_back(e.p);next.add(kind,std::move(part),circular);last=e;
+                part.push_back(e.p);
+                size_t index=min(size_t(last.t),p.size()-2);
+                float station=offset+mix(along[index],along[index+1],last.t-index);
+                next.add(kind,std::move(part),circular,parent,station);last=e;
             }
         };
         for(size_t j=0;j<edges.size();j++)split(j,edges[j].type,edges[j].path);
@@ -345,7 +379,13 @@ struct Editor {
                 float d=flat(n.p-p);
                 if(d<best&&(!snapHeight||fabsf(n.p.y-p.y)<4.f)){best=d;goal=n.p;}
             }
-            if(!goal&&snapRoad){auto hit=graph.closest(p,radius);if(hit.index>=0)goal=hit.p;}
+            if(!goal&&snapRoad){
+                // At high zoom a touch may already be on the pavement while
+                // the screen-space snap radius is smaller than its half-width.
+                auto hit=graph.closest(p,radius);
+                if(hit.index<0)hit=graph.closest(p,0,true);
+                if(hit.index>=0)goal=hit.p;
+            }
             if(goal)return snapHeight?*goal:onGround(s,*goal);
         }
         return onGround(s,p);
@@ -413,6 +453,11 @@ struct Editor {
                     float delta=e.path[i].y-onGround(s,e.path[i]).y;
                     draft[i]=onGround(s,draft[i]);draft[i].y+=delta;
                 }
+            }
+            if(mode==Replace&&types[kind].width>types[e.type].width){
+                for(auto &other:graph.edges)if(other.uid!=e.uid&&!other.ring&&
+                    Graph::ridesOn(e.path,other.path,types[kind].width*.5f+other.frontage()))
+                    error="Ширина не помещается между дорогами";
             }
             if(mode==Replace&&e.ring&&!types[kind].oneWay)error="Кольцо должно быть односторонним";
             if(mode==Replace&&e.type==kind)error="Выберите другой тип дороги";

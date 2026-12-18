@@ -2,29 +2,58 @@
     float trim(const Graph &g,int id,int node)const{
         auto &n=g.nodes[node];
         if(n.edges.size()<2)return 0;
-        float radius=0;
-        for(int i:n.edges)radius=max(radius,g.edges[i].frontage());
-        return min(radius*1.23f+1.4f,metres(g.edges[id].path)*.42f);
+        const Edge &e=g.edges[id];float length=0;
+        for(size_t k=1;k<e.path.size();k++)length+=flat(e.path[k]-e.path[k-1]);
+        int other=e.from==node?e.to:e.from;
+        float cap=length*(g.nodes[other].edges.size()>1?.48f:.88f);
+        V d=g.direction(node,id);
+        float result=n.edges.size()==2?1.5f:3.f;
+        for(int adj:n.edges)if(adj!=id){
+            V v=g.direction(node,adj);
+            float c=clamp(dot(d,v),-1.f,1.f);
+            float sn=max(.045f,fabsf(det(d,v)));
+            float meeting=(g.edges[adj].frontage()+e.frontage()*c)/sn;
+            if(c<-.985f)meeting=0;
+            result=max(result,meeting+(n.edges.size()>2?3.4f:1.2f));
+        }
+        // Check the actual cross section on curves, where the tangent at
+        // the node alone can underestimate the setback.
+        result=min(result,cap);
+        for(int attempt=0;attempt<12&&result<cap;attempt++){
+            float t=e.from==node?result:length-result;
+            V q=atDistance(e.path,t);
+            V dir=unit(horizontal(atDistance(e.path,min(length,t+.5f))-atDistance(e.path,max(0.f,t-.5f))));
+            if(e.to==node)dir=dir*(-1);
+            bool clear=true;
+            for(int adj:n.edges)if(id!=adj){
+                V v=g.direction(node,adj);
+                V point=q+side(dir)*(det(dir,v)>0?e.frontage():-e.frontage())-n.p;
+                if(dot(point,v)>0&&fabsf(det(point,v))<g.edges[adj].frontage()+.25f)clear=false;
+            }
+            if(clear)break;
+            result=min(result+max(.65f,result*.09f),cap);
+        }
+        return result;
     }
     Path trimmed(const Graph &g,int id)const{
         auto &e=g.edges[id];auto &p=e.path;auto ds=stations(p);
-        float a=min(ds.back()*.43f,trim(g,id,e.from));
-        float b=ds.back()-min(ds.back()*.43f,trim(g,id,e.to));
+        float a=trim(g,id,e.from),b=ds.back()-trim(g,id,e.to);
         Path out{atDistance(p,a)};
         for(size_t i=1;i+1<p.size();i++)if(ds[i]>a+.05f&&ds[i]<b-.05f)out.push_back(p[i]);
         out.push_back(atDistance(p,b));return out;
     }
     struct Arm {V p,d,n;float w,foot,az;int id;};
+    float previewLift()const{return state&&!ghost?.22f:0.f;}
     V floorPoint(V center,float offset)const{
         float diff=center.y-onGround(s,center).y;
         if(fabsf(diff)<.22f)center=onGround(s,center);
-        return center+V{0,.145f+offset+(state?.22f:0.f),0};
+        return center+V{0,.145f+offset+previewLift(),0};
     }
     V roadPoint(V center,V delta,float height)const{
         V v=center+delta;
         float diff=fabsf(center.y-onGround(s,center).y);
         v.y=mix(s.ground(v.x,v.z),center.y,smooth(.025f,.48f,diff));
-        v.y+=.145f+height+(state?.22f:0.f);
+        v.y+=.145f+height+previewLift();
         return v;
     }
     void tile(V a,V b,V c,V d,Material m){
@@ -43,11 +72,13 @@
             arms.push_back({v[0],dir,side(dir),e.frontage(),e.type<=3?types[e.type].side:0,atan2f(dir.z,dir.x),id});
             if(e.frontage()>g.edges[primary].frontage())primary=id;
         }
-        setup(g.edges[primary].type,0);
+        setup(g.edges[primary].type,ghost);
         sort(arms.begin(),arms.end(),[](const Arm&a,const Arm&b){return a.az<b.az;});
         V center=floorPoint(node.p,0);
+        int rings=1;
+        for(const auto &a:arms)rings=max(rings,int(ceilf((flat(a.p-center)+a.w)/1.5f)));
         auto fan=[&](V a,V b){
-            int n=max(1,int(ceilf(flat((a+b)*.5f-center)/1.5f)));
+            int n=rings;
             V left=center,right=center;
             for(int k=1;k<=n;k++){
                 float t=float(k)/n;
@@ -59,7 +90,12 @@
                         l.y=mix(center.y,a.y,t);r.y=mix(center.y,b.y,t);
                     }
                 }
-                tile(left,right,l,r,Hub);left=l;right=r;
+                if(k==1){
+                    uint32_t start=uint32_t(vertices.size());
+                    for(auto p:{center,l,r})vert(p,{0,1,0},p.x,p.z,Hub);
+                    indices.insert(indices.end(),{start,start+1,start+2});
+                }else tile(left,right,l,r,Hub);
+                left=l;right=r;
             }
         };
         V up{0,1,0};
@@ -67,38 +103,87 @@
             auto &a=arms[k];auto &b=arms[(k+1)%arms.size()];
             const Edge &e=g.edges[a.id];
             float lane=a.w-a.foot;
-            for(int u=0;u<12;u++){
-                V l=roadPoint(a.p,a.n*(lane*(u/6.f-1)),0);
-                V r=roadPoint(a.p,a.n*(lane*((u+1)/6.f-1)),0);fan(l,r);
-            }
+            // Match the end vertices of each asphalt strip exactly, including
+            // the median opening. One continuous hub owns the junction.
+            float median=types[e.type].median*.5f;
+            auto band=[&](float lo,float hi){
+                if(hi-lo<.001f)return;
+                int count=max(1,int(ceilf((hi-lo)/1.7f)));
+                V prev=roadPoint(a.p,a.n*lo,0);
+                for(int u=1;u<=count;u++){
+                    V end=roadPoint(a.p,a.n*mix(lo,hi,float(u)/count),0);
+                    fan(prev,end);prev=end;
+                }
+            };
+            band(-lane,-median);band(-median,median);band(median,lane);
             V x=roadPoint(a.p,a.n*lane,0),y=roadPoint(b.p,b.n*(b.foot-b.w),0);
             V outerA=roadPoint(a.p,a.n*a.w,0),outerB=roadPoint(b.p,b.n*(-b.w),0);
             V l=x,o=outerA;
-            for(int i=1;i<=9;i++){
-                float t=i/9.f;
-                V inward=(a.d+b.d)*(min(2.0f,.15f*flat(x-y))*t*(1-t)*2);
-                V r=x+(y-x)*t-inward,outer=outerA+(outerB-outerA)*t-inward;
-                if(i<9&&fabsf(node.p.y-onGround(s,node.p).y)<.5f){
-                    r.y=s.ground(r.x,r.z)+.145f;outer.y=s.ground(outer.x,outer.z)+.145f;
-                }
-                fan(l,r);
+            auto extend=[&](V r,V outer){
+                if(flat(l-r)>.0001f)fan(l,r);
                 if(a.foot+b.foot>0){
-                    tile(l+up*.16f,r+up*.16f,o+up*.16f,outer+up*.16f,Slab);
+                    V u=l+unit(o-l)*min(flat(o-l),.25f),v=r+unit(outer-r)*min(flat(outer-r),.25f);
                     tile(l,r,l+up*.16f,r+up*.16f,Kerb);
+                    tile(l+up*.16f,r+up*.16f,u+up*.16f,v+up*.16f,Kerb);
+                    tile(u+up*.16f,v+up*.16f,o+up*.16f,outer+up*.16f,Slab);
+                    tile(o,outer,o+up*.16f,outer+up*.16f,Kerb);
                 }
                 l=r;o=outer;
+            };
+            // When the exterior sector exceeds 180°, a single chord cuts
+            // back through the hub. Wrap the outside kerb around the pivot.
+            float gap=b.az-a.az;if(gap<0)gap+=2*pi;
+            bool outside=gap>pi+.001f;
+            auto curveTo=[&](V end,V border,float bend){
+                V begin=l,edge=o;
+                int count=max(1,int(ceilf(max(flat(end-begin),flat(border-edge))/1.3f)));
+                for(int i=1;i<count;i++){
+                    float t=float(i)/count;
+                    V inset=(a.d+b.d)*(bend*t*(1-t)*2);
+                    V r=begin+(end-begin)*t-inset,outer=edge+(border-edge)*t-inset;
+                    if(fabsf(node.p.y-onGround(s,node.p).y)<.35f){
+                        r.y=s.ground(r.x,r.z)+.145f+previewLift();
+                        outer.y=s.ground(outer.x,outer.z)+.145f+previewLift();
+                    }
+                    extend(r,outer);
+                }
+                extend(end,border);
+            };
+            if(outside){
+                float angle=gap-pi;
+                int count=max(2,int(ceilf(angle*max(a.w,b.w)/1.1f)));
+                for(int i=0;i<=count;i++){
+                    float t=float(i)/count,theta=a.az+pi*.5f+angle*t;
+                    V normal{cosf(theta),0,sinf(theta)};
+                    V edge=roadPoint(node.p,normal*mix(lane,b.w-b.foot,t),0);
+                    V border=roadPoint(node.p,normal*mix(a.w,b.w,t),0);
+                    if(!i)curveTo(edge,border,0);
+                    else extend(edge,border);
+                }
             }
+            float bend=outside||dot(a.d,b.d)<-.95f?0:min(1.8f,.18f*flat(y-x));
+            curveTo(y,outerB,bend);
             if(arms.size()<3||e.ring||e.type==walk)continue;
             Rule rule=g.rule(j,a.id);
-            if(a.foot>0){
+            if(a.foot>0&&flat(a.p-node.p)>4.2f){
                 for(float x=-lane+.4f;x<lane-.42f;x+=1.1f){
-                    V m=roadPoint(a.p,a.n*x,.048f);
-                    box(m-a.d*1.28f,a.n,.5f,.045f,2.1f,Paint);
+                    V m=roadPoint(a.p,a.n*x-a.d*1.64f,.048f);
+                    box(m,a.n,.5f,.045f,1.92f,Paint);
                 }
             }
             bool incoming=false;
             for(auto &ln:e.lanes)if(!ln.foot&&ln.to==j)incoming=true;
             if(!incoming)continue;
+            if(flat(a.p-node.p)>4.2f){
+                float start=-lane;
+                float stop=types[e.type].oneWay?lane:-types[e.type].median*.5f;
+                int bars=max(1,int(ceilf(stop-start)));
+                for(int q=0;q<bars;q++){
+                    float width=(stop-start)/bars;
+                    V paintAt=roadPoint(a.p,a.n*(start+(q+.5f)*width)-a.d*.32f,.044f);
+                    box(paintAt,a.n,width*.995f,.024f,.24f,Paint);
+                }
+            }
             V pole=roadPoint(a.p,a.n*(-lane-.55f),.15f);
             box(pole+up*1.65f,a.n,.125f,3.3f,.125f,Steel);
             if(rule==Rule::Signal){
@@ -123,7 +208,7 @@
         finish(first);
     }
     void segment(const Graph &g,int id){
-        auto &e=g.edges[id];setup(e.type,0);
+        auto &e=g.edges[id];setup(e.type,ghost);
         ribbon(trimmed(g,id),0,0,false,&g,id);
     }
     void structures(const Path &v,const vector<V> &axes,const vector<float> &ds,const Graph *g,int id){

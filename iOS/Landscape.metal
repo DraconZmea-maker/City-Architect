@@ -233,3 +233,41 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     if(f.eye.w<0&&in.section.w==0)color=mix(color,float3(.22,.67,.88),.18);
     return float4(haze(color,in.p,f),alpha);
 }
+
+struct LotData {float4 basis,tint,h0,h1,options;};
+struct ParcelRaster {
+    float4 position [[position]];
+    float2 uv;
+    float4 tint;
+    float3 flags;
+};
+vertex ParcelRaster parcelVS(uint vid [[vertex_id]],uint iid [[instance_id]],
+                           device const LotData *lots [[buffer(0)]],constant Frame &f [[buffer(1)]]){
+    LotData lot=lots[iid];
+    const uint corners[6]={0,1,3,3,1,4};
+    uint cell=vid/6;
+    uint index=(cell%2)+(cell/2)*3+corners[vid%6];
+    float2 uv=float2(index%3,index/3)*.5;
+    float2 axis=lot.basis.zw;
+    float2 cellOffset=(uv-.5)*8.0;
+    float2 p=lot.basis.xy+cellOffset.x*axis+cellOffset.y*float2(-axis.y,axis.x);
+    float y=index==8?lot.options.x:(index<4?lot.h0[index%4]:lot.h1[index%4]);
+    return {f.vp*float4(p.x,y,p.y,1),uv,lot.tint,lot.options.yzw};
+}
+fragment float4 parcelFS(ParcelRaster in [[stage_in]]){
+    float2 extent=min(in.uv,1.0-in.uv);
+    float aa=clamp(max(fwidth(in.uv.x),fwidth(in.uv.y)),.004,.25);
+    float rim=1-smoothstep(.004,.009+aa,min(extent.x,extent.y));
+    float4 c=in.tint;
+    if(in.flags.z==11.0)c.rgb=mix(float3(.14,.52,.98),float3(.22,.88,.45),smoothstep(.46,.54,in.uv.y));
+    if(in.flags.x>.5){
+        c.rgb=mix(c.rgb,float3(1),rim*.94);
+        if(in.flags.z<0){
+            float x=min(abs(in.uv.x-in.uv.y),abs(in.uv.x+in.uv.y-1.0));
+            c.rgb=mix(c.rgb,float3(1,.89,.81),1-smoothstep(.02,.04+aa,x));
+        }
+    }else if(in.flags.y>.5){
+        c.rgb=mix(c.rgb,float3(.91,1,.98),.64*rim);c.a=max(c.a,rim*.78);
+    }
+    return c;
+}
