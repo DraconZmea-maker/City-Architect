@@ -1,0 +1,260 @@
+#import <UIKit/UIKit.h>
+#import "Renderer.hpp"
+#include <memory>
+
+static UIColor *ink(){return [UIColor colorWithRed:.025 green:.105 blue:.15 alpha:.92];}
+static UIColor *mint(){return [UIColor colorWithRed:.45 green:.95 blue:.78 alpha:1];}
+static UIColor *cloud(){return [UIColor colorWithWhite:1 alpha:.96];}
+static UILabel *label(NSString *title,CGFloat size,UIFontWeight weight,UIColor *color){
+    UILabel *l=[UILabel new];l.text=title;l.textColor=color;
+    l.font=[UIFont systemFontOfSize:size weight:weight];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=.72;
+    return l;
+}
+static UIView *plate(){
+    UIView *p=[UIView new];p.backgroundColor=ink();p.layer.cornerRadius=17;
+    p.layer.cornerCurve=kCACornerCurveContinuous;p.layer.borderWidth=.6;
+    p.layer.borderColor=[UIColor colorWithWhite:1 alpha:.21].CGColor;
+    return p;
+}
+static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGFloat h){
+    child.frame=CGRectMake(x,y,w,h);[parent addSubview:child];
+}
+@interface Atlas : UIViewController<MTKViewDelegate,UIGestureRecognizerDelegate>
+@end
+@implementation Atlas {
+    std::unique_ptr<ca::Renderer> engine;
+    MTKView *canvas;
+    UIView *menu,*hud,*settings,*timePanel,*tools,*guide;
+    UILabel *timeText,*fpsText,*distanceText;
+    UIButton *pauseButton,*sunButton;
+    UISlider *hourSlider;
+    int resolution;
+    float sensitivity;
+    BOOL inMenu,displayFPS;
+    double last,measureStart;
+    int frames;
+}
+-(UIInterfaceOrientationMask)supportedInterfaceOrientations{return UIInterfaceOrientationMaskLandscape;}
+-(BOOL)prefersStatusBarHidden{return YES;}
+-(BOOL)prefersHomeIndicatorAutoHidden{return YES;}
+-(UIButton*)button:(NSString*)title symbol:(NSString*)symbol action:(SEL)selector primary:(BOOL)primary {
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *c=[UIButtonConfiguration filledButtonConfiguration];
+    c.baseBackgroundColor=primary?mint():[UIColor colorWithWhite:1 alpha:.115];
+    c.baseForegroundColor=primary?ink():cloud();
+    c.cornerStyle=UIButtonConfigurationCornerStyleMedium;
+    c.title=title;c.image=[UIImage systemImageNamed:symbol];c.imagePadding=title.length?9:0;
+    c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;
+    [b addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];return b;
+}
+-(void)viewDidLoad {
+    [super viewDidLoad];self.view.backgroundColor=ink();
+    auto dev=MTLCreateSystemDefaultDevice();
+    engine=std::make_unique<ca::Renderer>();
+    if(!dev||!engine->start(dev)){
+        UILabel *l=label(@"Не удалось запустить Metal. Проверьте сборку и устройство.",18,UIFontWeightMedium,cloud());
+        l.frame=self.view.bounds;l.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        l.textAlignment=NSTextAlignmentCenter;[self.view addSubview:l];return;
+    }
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    [prefs registerDefaults:@{@"scale":@1,@"shadows":@2,@"mirror":@1,@"fps":@YES,@"touch":@1.0}];
+    resolution=int([prefs integerForKey:@"scale"]);engine->shadows=int([prefs integerForKey:@"shadows"]);
+    engine->mirrors=int([prefs integerForKey:@"mirror"]);displayFPS=[prefs boolForKey:@"fps"];
+    sensitivity=[prefs floatForKey:@"touch"];
+    canvas=[[MTKView alloc] initWithFrame:self.view.bounds device:dev];
+    canvas.colorPixelFormat=MTLPixelFormatBGRA8Unorm;canvas.depthStencilPixelFormat=MTLPixelFormatDepth32Float;
+    canvas.autoResizeDrawable=NO;canvas.multipleTouchEnabled=YES;
+    [self.view addSubview:canvas];
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(move:)];
+    pan.maximumNumberOfTouches=1;
+    UIPanGestureRecognizer *tilt=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(tilt:)];
+    tilt.minimumNumberOfTouches=2;tilt.maximumNumberOfTouches=2;
+    UIPinchGestureRecognizer *pinch=[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(zoom:)];
+    UIRotationGestureRecognizer *rotate=[[UIRotationGestureRecognizer alloc] initWithTarget:self action:@selector(turn:)];
+    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTap:)];
+    tap.numberOfTapsRequired=2;
+    for(UIGestureRecognizer *g in @[pan,tilt,pinch,rotate,tap]){
+        g.delegate=self;[canvas addGestureRecognizer:g];
+    }
+    [self buildMenu];[self buildHUD];[self buildSettings];[self showMenu];
+    canvas.delegate=self;
+}
+-(void)buildMenu {
+    menu=plate();[self.view addSubview:menu];
+    UIImageView *art=[[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon60@3x.png"]];
+    art.layer.cornerRadius=12;art.clipsToBounds=YES;
+    place(menu,art,22,21,46,46);
+    place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
+    place(menu,label(@"ВЕРСИЯ   0.01",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
+    place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
+    place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,162,258,46);
+    place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,218,258,44);
+}
+-(void)buildHUD {
+    hud=[UIView new];hud.userInteractionEnabled=NO;[self.view addSubview:hud];
+    fpsText=label(@"— FPS",13,UIFontWeightBold,mint());fpsText.backgroundColor=ink();
+    fpsText.textAlignment=NSTextAlignmentCenter;fpsText.layer.cornerRadius=12;fpsText.clipsToBounds=YES;
+    [hud addSubview:fpsText];
+    timePanel=plate();[self.view addSubview:timePanel];
+    sunButton=[self button:nil symbol:@"sun.max.fill" action:@selector(nextTime) primary:NO];
+    sunButton.accessibilityLabel=@"Сменить время суток";
+    place(timePanel,sunButton,5,5,44,44);
+    timeText=label(@"08:30",17,UIFontWeightBold,cloud());
+    timeText.font=[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightBold];
+    place(timePanel,timeText,59,5,60,44);
+    hourSlider=[UISlider new];hourSlider.minimumValue=0;hourSlider.maximumValue=23.99;
+    hourSlider.minimumTrackTintColor=mint();hourSlider.accessibilityLabel=@"Время суток";
+    [hourSlider addTarget:self action:@selector(changeHour:) forControlEvents:UIControlEventValueChanged];
+    place(timePanel,hourSlider,124,5,125,44);
+    pauseButton=[self button:nil symbol:@"pause.fill" action:@selector(pause) primary:YES];
+    pauseButton.accessibilityLabel=@"Пауза времени";
+    place(timePanel,pauseButton,261,5,44,44);
+    tools=plate();[self.view addSubview:tools];
+    NSArray *names=@[@"Главное меню",@"Настройки",@"Вернуть камеру",@"Управление"];
+    NSArray *symbols=@[@"house.fill",@"slider.horizontal.3",@"scope",@"questionmark"];
+    SEL actions[]={@selector(showMenu),@selector(openSettings),@selector(reset),@selector(help)};
+    for(int i=0;i<4;i++){
+        UIButton *b=[self button:nil symbol:symbols[i] action:actions[i] primary:NO];
+        b.accessibilityLabel=names[i];place(tools,b,5+49*i,5,44,44);
+    }
+    distanceText=label(@"",13,UIFontWeightSemibold,cloud());distanceText.textAlignment=NSTextAlignmentCenter;
+    distanceText.backgroundColor=ink();distanceText.clipsToBounds=YES;distanceText.layer.cornerRadius=12;
+    [hud addSubview:distanceText];
+    guide=plate();[self.view addSubview:guide];
+    place(guide,label(@"Камера",18,UIFontWeightBold,mint()),18,10,230,26);
+    NSArray *tips=@[@"Один палец — перемещение",@"Сведите или разведите два пальца — зум",@"Поверните два пальца — вращение",@"Два пальца вверх или вниз — наклон",@"Двойное касание — приблизить точку"];
+    for(int i=0;i<5;i++)place(guide,label(tips[i],14,UIFontWeightMedium,cloud()),18,42+23*i,302,21);
+    UIButton *close=[self button:nil symbol:@"xmark" action:@selector(help) primary:NO];
+    close.accessibilityLabel=@"Закрыть подсказки";place(guide,close,289,5,42,39);
+}
+-(void)buildSettings {
+    settings=plate();[self.view addSubview:settings];
+    place(settings,label(@"Настройки",23,UIFontWeightBold,cloud()),20,12,250,34);
+    NSArray *names=@[@"Разрешение",@"Тени",@"Отражения"];
+    NSArray *options=@[@[@"60 %",@"80 %",@"100 %"],@[@"Выкл.",@"1024",@"2048"],@[@"Небо",@"¼ кадра",@"½ кадра"]];
+    int initial[]={resolution,engine->shadows,engine->mirrors};
+    for(int i=0;i<3;i++){
+        place(settings,label(names[i],15,UIFontWeightMedium,cloud()),20,55+i*43,133,35);
+        UISegmentedControl *s=[[UISegmentedControl alloc] initWithItems:options[i]];
+        s.selectedSegmentIndex=initial[i];s.tag=i;s.selectedSegmentTintColor=mint();
+        [s setTitleTextAttributes:@{NSForegroundColorAttributeName:cloud()} forState:UIControlStateNormal];
+        [s setTitleTextAttributes:@{NSForegroundColorAttributeName:ink()} forState:UIControlStateSelected];
+        [s addTarget:self action:@selector(quality:) forControlEvents:UIControlEventValueChanged];
+        place(settings,s,157,55+i*43,252,35);
+    }
+    place(settings,label(@"Чувствительность",14,UIFontWeightMedium,cloud()),20,184,137,38);
+    UISlider *s=[UISlider new];s.minimumValue=.45;s.maximumValue=2;s.value=sensitivity;s.minimumTrackTintColor=mint();
+    [s addTarget:self action:@selector(touchSpeed:) forControlEvents:UIControlEventValueChanged];
+    place(settings,s,160,184,245,38);
+    place(settings,label(@"Счётчик FPS",15,UIFontWeightMedium,cloud()),20,234,124,34);
+    UISwitch *sw=[UISwitch new];sw.on=displayFPS;sw.onTintColor=mint();
+    [sw addTarget:self action:@selector(fps:) forControlEvents:UIControlEventValueChanged];place(settings,sw,158,235,51,32);
+    place(settings,[self button:@"Готово" symbol:@"checkmark" action:@selector(closeSettings) primary:YES],255,228,154,44);
+    settings.hidden=YES;
+}
+-(void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];if(!canvas)return;
+    CGRect b=self.view.bounds;canvas.frame=b;hud.frame=b;
+    CGFloat scale=self.view.window.screen.scale;if(scale<=0)scale=UIScreen.mainScreen.scale;
+    scale*=.6+.2*resolution;
+    CGSize size=CGSizeMake(round(b.size.width*scale),round(b.size.height*scale));
+    if(!CGSizeEqualToSize(canvas.drawableSize,size))canvas.drawableSize=size;
+    CGRect s=UIEdgeInsetsInsetRect(b,self.view.safeAreaInsets);
+    CGFloat x=s.origin.x+12,y=s.origin.y+10,r=CGRectGetMaxX(s)-12,bot=CGRectGetMaxY(s)-6;
+    menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-142,302,284);
+    settings.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-144,430,288);
+    timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
+    fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
+    guide.frame=CGRectMake(CGRectGetMidX(s)-169,CGRectGetMidY(s)-83,338,166);
+}
+-(void)syncPanels {
+    BOOL hide=inMenu||!settings.hidden;
+    hud.hidden=hide;tools.hidden=hide;timePanel.hidden=hide;menu.hidden=!inMenu||!settings.hidden;
+    guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
+    canvas.preferredFramesPerSecond=hide?30:60;
+    measureStart=0;frames=0;
+}
+-(void)showMenu{inMenu=YES;[self syncPanels];}
+-(void)start{inMenu=NO;[self syncPanels];}
+-(void)openSettings{settings.hidden=NO;[self syncPanels];}
+-(void)closeSettings{settings.hidden=YES;[self syncPanels];}
+-(void)reset{engine->target=ca::Orbit{};}
+-(void)help{guide.hidden=!guide.hidden;}
+-(void)pause{
+    engine->clock.running=!engine->clock.running;
+    UIButtonConfiguration *c=pauseButton.configuration;
+    c.image=[UIImage systemImageNamed:engine->clock.running?@"pause.fill":@"play.fill"];pauseButton.configuration=c;
+    pauseButton.accessibilityLabel=engine->clock.running?@"Пауза времени":@"Продолжить время";
+}
+-(void)nextTime{engine->clock.hour=fmod(floor(engine->clock.hour/6+1)*6,24.);}
+-(void)changeHour:(UISlider*)s{engine->clock.hour=s.value;}
+-(void)quality:(UISegmentedControl*)s{
+    int value=int(s.selectedSegmentIndex);
+    if(s.tag==0){resolution=value;[self.view setNeedsLayout];}
+    if(s.tag==1)engine->shadows=value;
+    if(s.tag==2)engine->mirrors=value;
+    [NSUserDefaults.standardUserDefaults setInteger:value forKey:(@[@"scale",@"shadows",@"mirror"])[s.tag]];
+}
+-(void)touchSpeed:(UISlider*)s{sensitivity=s.value;[NSUserDefaults.standardUserDefaults setFloat:s.value forKey:@"touch"];}
+-(void)fps:(UISwitch*)s{displayFPS=s.on;[NSUserDefaults.standardUserDefaults setBool:s.on forKey:@"fps"];}
+-(BOOL)gestureRecognizer:(UIGestureRecognizer*)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)b{
+    return a.view==canvas&&b.view==canvas;
+}
+-(void)move:(UIPanGestureRecognizer*)g{
+    CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity,p.y*sensitivity,canvas.bounds.size.height);
+}
+-(void)tilt:(UIPanGestureRecognizer*)g{
+    CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity;engine->target.limit();}
+}
+-(void)zoom:(UIPinchGestureRecognizer*)g{
+    engine->target.distance/=powf(fmaxf(.1f,g.scale),sensitivity);engine->target.limit();g.scale=1;
+}
+-(void)turn:(UIRotationGestureRecognizer*)g{engine->target.yaw+=g.rotation*sensitivity;g.rotation=0;}
+-(void)doubleTap:(UITapGestureRecognizer*)g{
+    CGPoint p=[g locationInView:canvas];CGSize b=canvas.bounds.size;
+    engine->target.pan(b.width/2-p.x,b.height/2-p.y,b.height);
+    engine->target.distance*=.62f;engine->target.limit();
+}
+-(void)mtkView:(MTKView*)v drawableSizeWillChange:(CGSize)size{}
+-(void)drawInMTKView:(MTKView*)view {
+    double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
+    bool running=engine->clock.running;
+    if(inMenu||!settings.hidden||hourSlider.tracking)engine->clock.running=false;
+    bool drew=engine->render(view,dt);engine->clock.running=running;
+    if(!drew||hud.hidden)return;
+    if(!measureStart)measureStart=now;
+    else frames++;
+    if(now-measureStart>=.5){
+        fpsText.text=[NSString stringWithFormat:@"%.0f FPS",frames/(now-measureStart)];
+        measureStart=now;frames=0;
+    }
+    int minute=int(engine->clock.hour*60);
+    if(timeText.tag!=minute+1){
+        timeText.tag=minute+1;
+        timeText.text=[NSString stringWithFormat:@"%02d:%02d",minute/60,minute%60];
+        if(!hourSlider.tracking)hourSlider.value=engine->clock.hour;
+        UIButtonConfiguration *c=sunButton.configuration;
+        c.image=[UIImage systemImageNamed:minute>=360&&minute<1080?@"sun.max.fill":@"moon.stars.fill"];sunButton.configuration=c;
+    }
+    int dist=int(engine->camera.distance);
+    if(distanceText.tag!=dist){
+        distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
+    }
+}
+@end
+
+@interface App : UIResponder<UIApplicationDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@end
+@implementation App
+-(BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
+    self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController=[Atlas new];[self.window makeKeyAndVisible];return YES;
+}
+@end
+int main(int argc,char **argv){
+    @autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass([App class]));}
+}
