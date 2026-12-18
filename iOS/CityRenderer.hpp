@@ -1,0 +1,82 @@
+#pragma once
+#include "../Core/Architecture.hpp"
+namespace ca::city {
+struct Batch {
+    id<MTLBuffer> buffer=nil;
+    array<NSUInteger,ShapeCount> counts{};
+    V center{};
+    float radius=0;
+    int lod=-1;
+};
+struct CityRenderer {
+    id<MTLBuffer> units=nil;
+    array<NSUInteger,ShapeCount> starts{},sizes{};
+    unordered_map<int,Batch> loaded;
+    bool start(id<MTLDevice> dev){
+        vector<UnitVertex> all;
+        for(int k=0;k<ShapeCount;k++){
+            auto v=primitive(Shape(k));starts[k]=all.size();sizes[k]=v.size();
+            all.insert(all.end(),v.begin(),v.end());
+        }
+        units=[dev newBufferWithBytes:all.data() length:all.size()*sizeof(UnitVertex) options:MTLResourceStorageModeShared];
+        return units!=nil;
+    }
+    static bool visible(const Batch &b,const CameraFrame &f){
+        V d=b.center-f.eye;float z=dot(d,f.forward),r=b.radius;
+        return z>=-r&&fabsf(dot(d,f.right))<=z*f.tx+r*(1+f.tx)&&fabsf(dot(d,f.up))<=z*f.ty+r*(1+f.ty);
+    }
+    void sync(District &district,const CameraFrame &camera,id<MTLDevice> dev){
+        for(int key:district.dirty){
+            auto &b=loaded[key];float lo=1e6f,hi=-1e6f;
+            for(auto idKey:district.tiles[key]){
+                auto &site=district.lots.at(idKey);if(site.phase==Phase::Waiting)continue;
+                lo=min(lo,site.low);hi=max(hi,site.base+site.height()+8);
+            }
+            if(hi<lo){loaded.erase(key);continue;}
+            b.center={float(key%32*128-1984),.5f*(hi+lo),float(key/32*128-1984)};
+            b.radius=hypotf(121,.5f*(hi-lo));
+            b.lod=-1;b.buffer=nil;
+        }
+        district.dirty.clear();
+        vector<pair<float,int>> rebuild;
+        for(auto &item:loaded){
+            Batch &b=item.second;float distance=road::len(camera.eye-b.center);
+            if(!visible(b,camera)&&distance>620)continue;
+            int lod=distance<(b.lod==0?270:230)?0:distance<(b.lod==1?660:580)?1:2;
+            if(b.lod!=lod)rebuild.emplace_back(distance+(b.buffer?800:0),item.first);
+        }
+        sort(rebuild.begin(),rebuild.end());
+        int budget=6;
+        for(auto pair:rebuild){
+            if(!budget--)break;
+            auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center);
+            int target=d<(b.lod==0?270:230)?0:d<(b.lod==1?660:580)?1:2;
+            Kit kit;
+            for(auto key:district.tiles.at(pair.second))kit.build(district.lots.at(key),target);
+            NSUInteger bytes=kit.count()*sizeof(Part);if(!bytes)continue;
+            id<MTLBuffer> buf=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+            if(!buf)continue;
+            auto *destination=static_cast<Part *>(buf.contents);
+            for(int i=0;i<ShapeCount;i++){
+                auto &v=kit.parts[i];b.counts[i]=v.size();
+                destination=std::copy(v.begin(),v.end(),destination);
+            }
+            b.buffer=buf;b.lod=target;
+        }
+    }
+    void draw(id<MTLRenderCommandEncoder> encoder,const CameraFrame &f,bool depthOnly,float extent,V focus){
+        [encoder setVertexBuffer:units offset:0 atIndex:0];
+        for(auto &entry:loaded){
+            const Batch &b=entry.second;
+            if(!b.buffer||(depthOnly?road::flat(b.center-focus)>extent*1.45f+b.radius:!visible(b,f)))continue;
+            NSUInteger offset=0;
+            for(int i=0;i<ShapeCount;i++){
+                if(!b.counts[i])continue;
+                [encoder setVertexBuffer:b.buffer offset:offset atIndex:3];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:starts[i] vertexCount:sizes[i] instanceCount:b.counts[i]];
+                offset+=b.counts[i]*sizeof(Part);
+            }
+        }
+    }
+};
+}

@@ -31,23 +31,44 @@ inline const char *vertical(const Surface &s,Path &p,int type,float level,float 
     if(p.size()<2)return nullptr;
     auto ds=stations(p);float total=ds.back(),bottom=1e6;
     bool wet=false;
+    vector<float> elevation(p.size());
     for(size_t i=0;i<p.size();i++){
         V n=side(tangent(p,i));
+        elevation[i]=s.ground(p[i].x,p[i].z);
         for(int j=-2;j<=2;j++){
             V v=p[i]+n*(types[type].width*.25f*j);
             float h=s.ground(v.x,v.z);
             if((i==0||i+1==p.size())&&h<.15f&&fabsf((i?y1:y0)-h)<1)
                 return "Начало и конец должны быть на суше";
             bottom=min(bottom,h);wet|=h<.15f;
+            if(h<.15f)elevation[i]=max(elevation[i],7.f);
         }
     }
     automatic=wet&&level==0;
     float start=onGround(s,p.front()).y,finish=onGround(s,p.back()).y;
     if(!wet&&level==0&&fabsf(start-y0)<.05f&&fabsf(finish-y1)<.05f)return nullptr;
     float east=y1-finish,west=y0-start;
+    if(automatic){
+        // Build the minimum local envelope for every wet span. Do not
+        // interpolate a high deck from the two ends of an entire street.
+        float grade=types[type].express?.145f:.20f;
+        elevation.front()=max(y0,elevation.front());elevation.back()=max(y1,elevation.back());
+        for(size_t i=1;i<p.size();i++)
+            elevation[i]=max(elevation[i],elevation[i-1]-grade*(ds[i]-ds[i-1]));
+        for(size_t i=p.size()-1;i>0;i--)
+            elevation[i-1]=max(elevation[i-1],elevation[i]-grade*(ds[i]-ds[i-1]));
+        if(elevation.front()>y0+.03f||elevation.back()>y1+.03f)return "Продлите подъезд к мосту";
+        for(size_t i=1;i+1<p.size();i++){
+            float h=s.ground(p[i].x,p[i].z);
+            p[i].y=max(h,.25f*elevation[i-1]+.5f*elevation[i]+.25f*elevation[i+1]);
+            if(elevation[i]<=h+.001f)p[i].y=h;
+        }
+        p.front().y=y0;p.back().y=y1;
+        return nullptr;
+    }
     float ramp=min(total*.46f,max(18.f,fabsf(level)*9.f));
     float deck=max(y0,y1)+max(0.f,level);
-    if(automatic)deck=max(7.f,max(y0,y1)+2.5f);
+
     if(level<0)deck=min(min(y0,y1)+level,bottom-6.0f);
     if(level==0&&!wet)deck=0;
     for(size_t i=0;i<p.size();i++){
@@ -60,7 +81,7 @@ inline const char *vertical(const Surface &s,Path &p,int type,float level,float 
         float exit=min(ramp,max(6.f,9.f*fabsf(deck-y1)));
         if(level<0){approach=exit=min(total*.48f,max(24.f,9.f*max(y0-deck,y1-deck)));}
         float y=deck+(y0-deck)*(1-smooth(0,approach,t))+(y1-deck)*(1-smooth(0,exit,total-t));
-        if(level>0||automatic)y=max(y,base);
+        if(level>0)y=max(y,base);
         else y=min(y,base);
         p[i].y=y;
     }

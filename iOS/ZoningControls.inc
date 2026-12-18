@@ -9,6 +9,9 @@
     zoneType=[self button:nil symbol:@"house.fill" action:@selector(openZones) primary:NO];
     zoneHint=label(nil,13,UIFontWeightMedium,cloud());
     zoneArea=label(nil,16,UIFontWeightBold,mint());zoneArea.textAlignment=NSTextAlignmentRight;
+    zoneArea.userInteractionEnabled=YES;
+    zoneArea.accessibilityLabel=@"Площадь. Приблизить участки";
+    [zoneArea addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(focusLots)]];
     zoneDetail=label(nil,14,UIFontWeightSemibold,mint());
     brushScale=[UISlider new];brushScale.minimumValue=1;brushScale.maximumValue=6;brushScale.value=2;
     brushScale.minimumTrackTintColor=mint();
@@ -36,10 +39,10 @@
         if(!cfg.image)cfg.image=[UIImage systemImageNamed:@"house.circle.fill"];
         b.configuration=cfg;[zonePalette addSubview:b];[zoneItems addObject:b];
     }
-    NSArray<NSString *> *names=@[@"Клетка",@"Кисть",@"Рамка",@"Квартал",@"Стороны",@"Стереть",@"Сетка",@"Назад",@"Сброс",@"Готово",@"Выход"];
+    NSArray<NSString *> *names=@[@"Клетка",@"Кисть",@"Рамка",@"Квартал",@"Стороны",@"Стереть",@"Сетка",@"Назад",@"Сброс",@"Готово",@"Выход",@"Повтор"];
     NSArray<NSString *> *symbols=@[@"square.dashed",@"paintbrush.fill",@"rectangle.dashed",@"square.grid.3x3.fill",
-        @"arrow.left.and.right",@"eraser.fill",@"grid",@"arrow.uturn.backward",@"xmark",@"checkmark",@"chevron.down"];
-    for(int i=0;i<11;i++){
+        @"arrow.left.and.right",@"eraser.fill",@"grid",@"arrow.uturn.backward",@"xmark",@"checkmark",@"chevron.down",@"arrow.uturn.forward"];
+    for(int i=0;i<12;i++){
         UIButton *b=[self button:nil symbol:symbols[i] action:@selector(zoneAction:) primary:i==9];
         b.tag=i;b.accessibilityLabel=names[i];
         UIButtonConfiguration *cfg=b.configuration;
@@ -66,11 +69,28 @@
     zoneArea.frame=CGRectMake(w-128,6,116,21);
     brushScale.frame=CGRectMake(w-302,6,158,44);
     bankSwitch.frame=CGRectMake(w-388,10,248,37);
-    CGFloat step=(w-12)/11;
-    for(int i=0;i<11;i++)zoneActions[i].frame=CGRectMake(7+i*step,56,step-3,47);
+    CGFloat step=(w-12)/12;
+    for(int i=0;i<12;i++)zoneActions[i].frame=CGRectMake(7+(i==11?8:(i>=8?i+1:i))*step,56,step-3,47);
     CGFloat cw=MIN(w,634.);
     zonePalette.frame=CGRectMake(cx-cw*.5,bot-311,cw,196);
     for(int i=0;i<12;i++)zoneItems[i].frame=CGRectMake(7+i%3*((cw-12)/3),6+i/3*46,(cw-12)/3-3,44);
+}
+-(void)focusLots{
+    auto &z=engine->zones;
+    if(z.plots.empty())return;
+    auto pivot=engine->camera.focus(engine->surface);float best=1e7f;int winner=-1;
+    for(int i=0;i<int(z.plots.size());i++){
+        if(!z.chosen.empty()&&!z.chosen.count(i))continue;
+        if(!z.available(i)&&z.tool!=ca::zone::Frontage)continue;
+        float d=ca::road::flat(z.plots[i].center-pivot);
+        if(d<best){best=d;winner=i;}
+    }
+    if(winner<0){z.issue="Включите стороны улицы";[self updateZoneUI];return;}
+    auto &p=z.plots[winner];
+    engine->target.x=p.center.x;engine->target.z=p.center.z;
+    engine->target.pitch=1.29f;engine->target.distance=142;engine->target.limit();
+    if(!z.show)z.toggleGrid();
+    [self updateZoneUI];
 }
 -(void)toggleZones{
     zoningUI=!zoningUI;engine->zoning=zoningUI;engine->zones.clear();
@@ -100,7 +120,9 @@
     if(i==6)z.toggleGrid();
     if(i==7)z.undo();
     if(i==8)z.clear();
-    if(i==9&&!z.anchor)z.apply();
+    if(i==11)z.redo();
+    if(i==9&&!z.anchor&&z.apply()&&!z.erase&&z.tool!=ca::zone::Frontage)
+        z.issue=engine->clock.running?"Зона создана · Выход к стройке":"Снимите паузу для стройки";
     if(i==10){[self toggleZones];return;}
     [self updateZoneUI];
 }
@@ -117,7 +139,7 @@
     switchCfg.image=[UIImage systemImageNamed:zoningUI?@"road.lanes":@"square.grid.3x3.fill"];
     swapEditor.configuration=switchCfg;
     zoneTap.enabled=zoningUI;
-    zoneStroke.enabled=zoningUI&&(z.tool==ca::zone::Brush||z.tool==ca::zone::Rectangle);
+    zoneStroke.enabled=zoningUI&&(z.tool==ca::zone::Single||z.tool==ca::zone::Brush||z.tool==ca::zone::Rectangle);
     if(!zoningUI)return;
     BOOL banks=z.tool==ca::zone::Frontage,brush=z.tool==ca::zone::Brush;
     bankSwitch.hidden=!banks;bankSwitch.enabled=z.selectedEdge>=0;bankSwitch.selectedSegmentIndex=z.sides;
@@ -127,20 +149,21 @@
     typeCfg.baseBackgroundColor=[typeCfg.baseForegroundColor colorWithAlphaComponent:.18];
     zoneType.configuration=typeCfg;zoneType.accessibilityLabel=@"Выбрать тип и плотность зоны";
     zoneDetail.text=[NSString stringWithUTF8String:ca::zone::catalog[k].detail];
-    zoneArea.text=[NSString stringWithFormat:@"%d м²",z.area()];
+    zoneArea.text=[NSString stringWithFormat:@"⊕  %d м²",z.area()];
     NSArray<NSString *> *hints=@[@"Касайтесь клеток для выбора или снятия выделения",
         @"Удерживайте и ведите кисть",z.anchor?@"Укажите второй угол рамки":@"Два угла или удержание и протяжка",
         @"Коснитесь клетки для заливки связанного квартала",@"Коснитесь дороги"];
     zoneHint.text=hints[int(z.tool)];
     if(z.erase&&!banks)zoneDetail.text=@"Удаление зонирования";
-    if(z.plots.empty())zoneHint.text=@"Нужна улица на суше";
+    if(z.plots.empty())zoneHint.text=engine->editor.graph.edges.empty()?@"Сначала постройте улицу":@"Коснитесь дороги для проверки";
     if(brush)zoneDetail.text=[NSString stringWithFormat:@"%@ · Ø %d м",z.erase?@"Ластик":@"Кисть",z.brush*16-8];
     if(banks){
         zoneDetail.text=@"Стороны дороги";
         if(z.selectedEdge>=0)zoneHint.text=@"Красный — отключить";
     }
+    if(z.issue)zoneHint.text=[NSString stringWithUTF8String:z.issue];
     [self layoutZoneText];
-    for(int i=0;i<11;i++){
+    for(int i=0;i<12;i++){
         UIButton *b=zoneActions[i];UIButtonConfiguration *cfg=b.configuration;
         BOOL active=i==int(z.tool)||(i==5&&z.erase&&!banks)||(i==6&&z.show)||i==9;
         cfg.baseBackgroundColor=active?(i==5?[UIColor systemOrangeColor]:mint()):[UIColor colorWithWhite:1 alpha:.115];
@@ -148,6 +171,7 @@
         zoneItems[i].backgroundColor=i==k-1?[mint() colorWithAlphaComponent:.2]:UIColor.clearColor;
     }
     BOOL draft=!z.chosen.empty()||z.anchor.has_value();
+    zoneActions[11].enabled=!draft&&!z.future.empty();
     zoneActions[7].enabled=draft||!z.history.empty();zoneActions[8].enabled=draft;
     zoneActions[9].enabled=!z.chosen.empty()&&!z.anchor;
 }
@@ -156,27 +180,42 @@
     CGPoint p=[g locationInView:canvas];CGSize size=canvas.bounds.size;
     if(!CGRectContainsPoint(canvas.bounds,p)||CGRectContainsPoint(zonePanel.frame,p))return NO;
     auto f=engine->camera.frame(engine->surface,size.width/size.height);
-    auto hit=ca::road::pick(engine->surface,f,p.x/size.width,p.y/size.height);
+    auto hit=ca::road::pick(engine->surface,f,p.x/size.width,p.y/size.height,.29f);
     if(hit)*q=*hit;
     return hit.has_value();
 }
 -(void)zonePoint:(UITapGestureRecognizer*)g{
     if(!zonePalette.hidden){zonePalette.hidden=YES;return;}
     ca::V q;if(![self zoneHit:g result:&q])return;
-    engine->zones.preview(q,engine->editor.graph);[self updateZoneUI];
+    auto &z=engine->zones;
+    z.preview(q,engine->editor.graph);
+    if((z.tool==ca::zone::Frontage&&z.selectedEdge<0)||
+       ((z.tool==ca::zone::Single||z.tool==ca::zone::Block)&&z.pick(q)<0)||
+       ((z.tool==ca::zone::Brush||z.tool==ca::zone::Rectangle)&&z.chosen.empty()&&!z.anchor))
+        z.issue=z.reason(engine->surface,engine->editor.graph,q);
+    [self updateZoneUI];
 }
 -(void)dragZones:(UILongPressGestureRecognizer*)g{
+    if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled){
+        [self updateZoneUI];return;
+    }
     if(g.state!=UIGestureRecognizerStateBegan&&g.state!=UIGestureRecognizerStateChanged)return;
     ca::V q;if(![self zoneHit:g result:&q])return;
     auto &z=engine->zones;
-    if(g.state==UIGestureRecognizerStateBegan)strokeStart=q;
+    if(g.state==UIGestureRecognizerStateBegan){strokeStart=q;z.issue=nullptr;}
     if(z.tool==ca::zone::Rectangle){z.clear();z.rectangle(strokeStart,q);}
-    if(z.tool==ca::zone::Brush){
+    if(z.tool==ca::zone::Brush||z.tool==ca::zone::Single){
         int steps=std::max(1,int(ceilf(ca::road::flat(q-strokeStart)/3.f)));
-        for(int i=1;i<=steps;i++)z.dab(strokeStart+(q-strokeStart)*(float(i)/steps));
+        for(int i=1;i<=steps;i++){
+            auto point=strokeStart+(q-strokeStart)*(float(i)/steps);
+            if(z.tool==ca::zone::Brush)z.dab(point);else z.choose(z.pick(point));
+        }
         strokeStart=q;
     }
-    zoneArea.text=[NSString stringWithFormat:@"%d м²",z.area()];
+    zoneArea.text=[NSString stringWithFormat:@"⊕  %d м²",z.area()];
+    if(z.chosen.empty())z.issue=z.reason(engine->surface,engine->editor.graph,q);
+    else z.issue=nullptr;
+    zoneActions[11].enabled=NO;
     zoneActions[7].enabled=!z.chosen.empty()||!z.history.empty();
     zoneActions[8].enabled=zoneActions[9].enabled=!z.chosen.empty();
 }

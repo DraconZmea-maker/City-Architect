@@ -26,7 +26,7 @@ sips -z 180 180 iOS/Icon.png --out "$app/Icon60@3x.png" >/dev/null
 xcrun lipo "$app/CityArchitect" -verify_arch arm64
 test -s "$app/default.metallib"
 test -x "$app/CityArchitect"
-ipa="$PWD/dist/City-Architect-0.04-unsigned.ipa"
+ipa="$PWD/dist/City-Architect-0.05-unsigned.ipa"
 (cd "$out" && zip -q -r build.ipa Payload)
 mv "$out/build.ipa" "$ipa"
 unzip -t "$ipa"

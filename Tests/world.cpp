@@ -1,3 +1,4 @@
+#include "buildings.hpp"
 #include "zones.hpp"
 #include "advanced.hpp"
 #include "roads.hpp"
@@ -14,6 +15,7 @@ int main(){
     roadTests(s);
     advanced(s);
     zoningTests(s);
+    buildingTests(s);
     float lo=0,hi=0;
     for(auto mesh:{&s.land,&s.water,&s.pine}){
         assert(!mesh->indices.empty()&&mesh->indices.size()%3==0);

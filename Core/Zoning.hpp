@@ -8,7 +8,7 @@ using road::flat;
 using road::side;
 enum class Use:uint8_t {Vacant,House,Midrise,Tower,Row,Affordable,Shop,Mall,Industry,Office,HighOffice,Mixed};
 enum class Sector:uint8_t {None,Housing,Commerce,Factory,Business,Multi};
-enum class State:uint8_t {Unbuilt,Planned,Building,Occupied,Abandoned};
+enum class State:uint8_t {Unbuilt,Planned,Building,Complete,Occupied,Abandoned};
 enum class Specialization:uint8_t {General,Resource,Processing};
 enum Tool {Single,Brush,Rectangle,Block,Frontage};
 struct Category {
@@ -87,7 +87,9 @@ struct Grid {
     unordered_map<uint64_t,int> byKey;
     unordered_map<uint64_t,vector<int>> byEdge;
     unordered_set<int> dirty,chosen;
-    deque<Edit> history;
+    deque<Edit> history,future;
+    uint64_t revision=0;
+    const char *issue=nullptr;
     bool show=true,erase=false;
     int brush=2;
     Use current=Use::House;
@@ -109,14 +111,14 @@ struct Grid {
     void mark(int i){dirty.insert(bucket(plots[i].center,128));}
     void clear(){
         for(int i:chosen)mark(i);
-        chosen.clear();anchor.reset();selectedEdge=-1;
+        chosen.clear();anchor.reset();selectedEdge=-1;issue=nullptr;
     }
     void choose(int i){
         if(i>=0&&available(i)&&chosen.insert(i).second)mark(i);
     }
     void selectTool(Tool next){clear();tool=next;}
-    void setUse(Use u){current=u;erase=false;for(int i:chosen)mark(i);}
-    void toggleErase(){erase=!erase;for(int i:chosen)mark(i);}
+    void setUse(Use u){issue=nullptr;current=u;erase=false;for(int i:chosen)mark(i);}
+    void toggleErase(){issue=nullptr;erase=!erase;for(int i:chosen)mark(i);}
     void toggleGrid(){show=!show;fullUpload=true;}
     template<class Fn> void nearby(V p,float radius,Fn action)const{
         int a=bucket(p-V{radius,0,radius}),b=bucket(p+V{radius,0,radius});
@@ -135,7 +137,7 @@ struct Grid {
         return found;
     }
     void rebuild(const Surface &s,const road::Graph &g){
-        clear();plots.clear();bins.clear();chunks.clear();byKey.clear();byEdge.clear();dirty.clear();fullUpload=true;
+        ++revision;clear();plots.clear();bins.clear();chunks.clear();byKey.clear();byEdge.clear();dirty.clear();fullUpload=true;
         // A road segment is inserted once per affected 16 m bucket. All
         // candidate corners are checked against the oriented road envelope.
         unordered_map<int,vector<Box>> obstacles;
@@ -168,12 +170,22 @@ struct Grid {
                 for(int bank=0;bank<2;bank++)columns.push_back({c,axis,k,bank,&e,false});
             }
         }
-        for(const auto &n:g.nodes)if(n.edges.size()>=2){
+        for(int index=0;index<int(g.nodes.size());index++){
+            auto &n=g.nodes[index];if(n.edges.size()<2)continue;
+            if(n.edges.size()==2&&dot(g.direction(index,n.edges[0]),g.direction(index,n.edges[1]))<-.998f
+               &&g.edges[n.edges[0]].type==g.edges[n.edges[1]].type)continue;
             float w=0;for(int j:n.edges)w=max(w,g.edges[j].frontage());
             obstacle({n.p,{1,0,0},w+1,w+1});
         }
         // Process front rows first. If any row loses road access, the
         // remaining plots behind it cannot jump over the obstruction.
+        // Keep existing painted frontages ahead of competing new streets.
+        auto preferred=[&](const Column &c){
+            uint64_t k=keyFor(c.e->origin,c.col)+c.bank*8;
+            for(int d=1;d<=6;d++)if(paint.count(k+d))return true;
+            return false;
+        };
+        if(g.edges.size()>1&&!paint.empty())stable_partition(columns.begin(),columns.end(),preferred);
         for(int depth=1;depth<=6;depth++)for(auto &col:columns){
             if(col.blocked)continue;
             col.blocked=true;
@@ -198,7 +210,39 @@ struct Grid {
             byEdge[e.uid].push_back(id);byKey[plot.key]=id;plots.push_back(plot);
         }
     }
+    const char *reason(const Surface &s,const road::Graph &g,V q)const{
+        if(g.edges.empty())return "Сначала постройте улицу";
+        if(s.ground(q.x,q.z)<.35f)return "Вода или низкий берег";
+        auto hit=g.closest(q,49,true);
+        if(hit.index<0)return "Дальше шести рядов от улицы";
+        auto &e=g.edges[hit.index];
+        if(e.ring)return "На кольце нет выезда с участка";
+        if(e.type==road::walk)return "Нужен автомобильный подъезд";
+        if(road::types[e.type].express)return "Трасса без прямого доступа";
+        float dy=hit.p.y-s.ground(hit.p.x,hit.p.z);
+        if(fabsf(dy)>.21f)return dy>0?"Мост или пандус":"Тоннель или спуск";
+        if(tool==Frontage){
+            if(hit.distance>e.frontage()+3)return "Коснитесь полотна улицы";
+            return "Нет места для ряда 8 × 8 м";
+        }
+        bool off=false;
+        nearby(q,7,[&](int i){if(!available(i)&&plots[i].contains(q,.5f))off=true;});
+        if(off)return "Сторона улицы отключена";
+        if(hit.distance<=e.frontage())return "Выберите клетку за обочиной";
+        if(road::metres(e.path)<8)return "Для участка нужно 8 м вдоль дороги";
+        Plot test{};test.center=q;test.axis=road::tangent(e.path,min(size_t(hit.t),e.path.size()-1));
+        if(!buildable(s,test)){
+            for(int u=-2;u<=2;u++)for(int v=-2;v<=2;v++){
+                V point=q+test.axis*float(2*u)+side(test.axis)*float(2*v);
+                if(max(fabsf(point.x),fabsf(point.z))>Surface::half)return "Край карты";
+                if(s.ground(point.x,point.z)<.35f)return "Участок заходит на берег";
+            }
+            return "Перепад высоты больше 2,4 м";
+        }
+        return "Нет места или перекрыт подъезд";
+    }
     void dab(V point){
+        if(brush==1){choose(pick(point));return;}
         float r=brush*8-3.9f;
         nearby(point,r+6,[&](int i){if(flat(plots[i].center-point)<=r+.7f)choose(i);});
     }
@@ -229,6 +273,7 @@ struct Grid {
         }
     }
     void preview(V p,const road::Graph &g){
+        issue=nullptr;
         if(tool==Rectangle){
             if(!anchor){clear();anchor=p;choose(pick(p));}
             else{V a=*anchor;clear();rectangle(a,p);}
@@ -270,6 +315,7 @@ struct Grid {
         }
     }
     bool apply(){
+        if(anchor)return false;
         Edit change;
         for(int i:chosen){
             auto &p=plots[i];
@@ -284,14 +330,24 @@ struct Grid {
         }
         clear();if(change.previous.empty()&&change.banks.empty())return false;
         if(history.size()==20)history.pop_front();
-        history.push_back(std::move(change));return true;
+        history.push_back(std::move(change));future.clear();++revision;return true;
+    }
+    bool transfer(deque<Edit> &from,deque<Edit> &to){
+        if(from.empty())return false;
+        clear();Edit change=std::move(from.back());from.pop_back();
+        for(auto &v:change.previous){
+            auto it=paint.find(v.first);Use before=it==paint.end()?Use::Vacant:it->second;
+            write(v.first,v.second);v.second=before;
+        }
+        for(auto &v:change.banks){
+            unsigned before=mask(v.first);applyBank(v.first,v.second);v.second=before;
+        }
+        to.push_back(std::move(change));++revision;return true;
     }
     bool undo(){
         if(!chosen.empty()||anchor){clear();return true;}
-        if(history.empty())return false;
-        for(auto v:history.back().previous)write(v.first,v.second);
-        for(auto v:history.back().banks)applyBank(v.first,v.second);
-        history.pop_back();return true;
+        return transfer(history,future);
     }
+    bool redo(){return transfer(future,history);}
 };
 }

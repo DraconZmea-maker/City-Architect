@@ -42,8 +42,9 @@ inline float metres(const Path &p){
     return sum;
 }
 // Coordinates in [0,1] from the upper left of the drawable.
-inline optional<V> pick(const Surface &s,CameraFrame c,float x,float y){
+inline optional<V> pick(const Surface &s,CameraFrame c,float x,float y,float lift=0){
     V d=unit(c.forward+c.right*((2*x-1)*c.tx)+c.up*((1-2*y)*c.ty));
+    c.eye.y-=lift;
     float nearT=0,farT=12000;
     auto slab=[&](float v,float a){
         if(fabsf(a)<1e-7f)return fabsf(v)<=Surface::half;

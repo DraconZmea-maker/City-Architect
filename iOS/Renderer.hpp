@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include "../Core/RoadMesh.hpp"
 #include "ZoneRenderer.hpp"
+#include "CityRenderer.hpp"
 
 namespace ca {
 struct FrameData {
@@ -65,6 +66,9 @@ class Renderer {
     unordered_set<uint64_t> superseded;
     id<MTLRenderPipelineState> parcelPS;
     zone::Overlay parcels;
+    city::CityRenderer blocks;
+    id<MTLRenderPipelineState> cityPS,depthCity;
+    float shadowExtent=0;
     unordered_map<uint64_t,RoadBuffer> streets;
     id<MTLTexture> portalMask;
     bool editing=false;
@@ -156,6 +160,10 @@ class Renderer {
             [e setVertexBufferOffset:g.start*sizeof(Tree) atIndex:2];
             pine.draw(e,g.count);
         }
+        if(!zoning&&!xray){
+            [e setRenderPipelineState:(depthOnly?depthCity:cityPS)];
+            blocks.draw(e,camera,depthOnly,shadowExtent,this->camera.focus(surface));
+        }
         [e setRenderPipelineState:(depthOnly?depthRoad:roadPS)];
         for(auto &item:streets){
             if(!depthOnly&&!mirrored&&superseded.count(item.first))continue;
@@ -181,6 +189,7 @@ public:
     Surface surface;
     road::Editor editor;
     zone::Grid zones;
+    city::District district;
     bool zoning=false;
     template<typename Callback> void enumerateMeshes(const road::Graph &g,Callback cache){
         vector<uint64_t> nodeKey;
@@ -218,6 +227,7 @@ public:
             road::Geometry mesh(surface);build(mesh);next[key].upload(dev,mesh);
         });
         zones.rebuild(surface,editor.graph);
+        district.reconcile(surface,zones);
         streets.swap(next);next.clear();
         updatePortals();reloadForest();
     }
@@ -275,6 +285,7 @@ public:
         if(!library)return false;
         landPS=make(@"terrainVS",@"terrainFS");treesPS=make(@"forestVS",@"terrainFS");
         depthLand=make(@"terrainVS",nil);depthTrees=make(@"forestVS",nil);
+        cityPS=make(@"cityVS",@"cityFS");depthCity=make(@"cityVS",nil);
         parcelPS=make(@"parcelVS",@"parcelFS");
         roadPS=make(@"streetVS",@"streetFS");depthRoad=make(@"streetVS",nil);
         skyPS=make(@"skyVS",@"skyFS");waterPS=make(@"terrainVS",@"waterFS");
@@ -283,7 +294,7 @@ public:
         test=[dev newDepthStencilStateWithDescriptor:ds];
         land.upload(dev,surface.land);pine.upload(dev,surface.pine);water.upload(dev,surface.water);
         updatePortals();reloadForest();
-        return parcelPS&&portalMask&&queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
+        return cityPS&&depthCity&&blocks.start(dev)&&parcelPS&&portalMask&&queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
             &&land.vertices&&land.indices&&pine.vertices&&pine.indices&&water.vertices&&water.indices;
     }
     void reloadForest(){
@@ -292,6 +303,12 @@ public:
         vector<Tree> bins[256],ordered;
         for(auto t:surface.trees){
             if(clearance.covered(t.placement.x,t.placement.z))continue;
+            V q{t.placement.x,0,t.placement.z};bool blocked=false;
+            zones.nearby(q,9,[&](int i){
+                const auto &p=zones.plots[i];
+                if(p.use!=zone::Use::Vacant&&p.access&&p.contains(q,2.2f))blocked=true;
+            });
+            if(blocked)continue;
             int x=int((t.placement.x+2048)/256),z=int((t.placement.z+2048)/256);
             bins[z*16+x].push_back(t);
         }
@@ -309,13 +326,20 @@ public:
         int w=int(drawable.texture.width),h=int(drawable.texture.height);
         if(w<8||h<8)return false;
         prepareTargets(w,h);
+        if(district.seen!=zones.revision){
+            district.reconcile(surface,zones);
+            reloadForest();
+        }
         if(zoning)parcels.sync(zones,surface,dev);
         if(!shadowMap||!reflection||!reflectionDepth)return false;
+        if(clock.running)district.advance(zones,float(dt));
         clock.advance(dt);camera.approach(target,float(dt));
         V sun=clock.sun(),light=sun.y>=0?sun:sun*(-1);
         light.y=max(.12f,light.y);light=unit(light);
         auto f=camera.frame(surface,float(w)/h);
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);
+        shadowExtent=extent;
+        if(!zoning)blocks.sync(district,f,dev);
         FrameData u={};
         u.lightVP=shadowMatrix(camera.focus(surface),light,extent);
         u.light=vec(light,.55f*extent/float(shadowMap.width));

@@ -1,4 +1,5 @@
 #include <metal_stdlib>
+#include "../Core/CityLighting.h"
 using namespace metal;
 
 struct Frame {
@@ -257,7 +258,7 @@ vertex ParcelRaster parcelVS(uint vid [[vertex_id]],uint iid [[instance_id]],
 fragment float4 parcelFS(ParcelRaster in [[stage_in]]){
     float2 extent=min(in.uv,1.0-in.uv);
     float aa=clamp(max(fwidth(in.uv.x),fwidth(in.uv.y)),.004,.25);
-    float rim=1-smoothstep(.004,.009+aa,min(extent.x,extent.y));
+    float rim=1-smoothstep(.014,.032+aa,min(extent.x,extent.y));
     float4 c=in.tint;
     if(in.flags.z==11.0)c.rgb=mix(float3(.14,.52,.98),float3(.22,.88,.45),smoothstep(.46,.54,in.uv.y));
     if(in.flags.x>.5){
@@ -267,7 +268,104 @@ fragment float4 parcelFS(ParcelRaster in [[stage_in]]){
             c.rgb=mix(c.rgb,float3(1,.89,.81),1-smoothstep(.02,.04+aa,x));
         }
     }else if(in.flags.y>.5){
-        c.rgb=mix(c.rgb,float3(.91,1,.98),.64*rim);c.a=max(c.a,rim*.78);
+        c.rgb=mix(c.rgb,float3(.91,1,.98),.64*rim);c.a=max(c.a,rim*.98);
     }
     return c;
+}
+
+struct CityVertex {packed_float3 p,n;};
+struct CityPart {float4 base,scale,tint,detail;};
+struct CityRaster {
+    float4 position [[position]];
+    float3 world,n;
+    float2 uv,span;
+    float4 tint,detail;
+};
+vertex CityRaster cityVS(uint i [[vertex_id]],uint j [[instance_id]],
+    device const CityVertex *mesh [[buffer(0)]],constant Frame &f [[buffer(1)]],
+    device const CityPart *parts [[buffer(3)]]){
+    CityPart a=parts[j];
+    float3 x=float3(a.base.w,0,a.scale.w),z=float3(-x.z,0,x.x);
+    float3 v=float3(mesh[i].p)*a.scale.xyz;
+    float3 p=a.base.xyz+x*v.x+z*v.z+float3(0,v.y,0);
+    float3 normal=float3(mesh[i].n)/a.scale.xyz;
+    float3 n=normalize(x*normal.x+z*normal.z+float3(0,normal.y,0));
+    bool side=abs(mesh[i].n.x)>.5,cap=abs(mesh[i].n.y)>.65;
+    float2 span=float2(side?a.scale.z:a.scale.x,cap?a.scale.z:a.scale.y);
+    float2 uv=float2(side?v.z:v.x,cap?v.z:v.y)+span*float2(.5,cap?.5:0.);
+    return {f.vp*float4(p,1),p,n,uv,span,a.tint,a.detail};
+}
+float cityNoise(float2 cell){
+    float3 h=fract(cell.xyx*float3(.1031,.103,.0973));
+    h+=dot(h,h.yzx+33.33);
+    return fract((h.x+h.y)*h.z);
+}
+fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]],
+                        depth2d<float> shadowTex [[texture(0)]]){
+    if(f.params.y<0&&in.world.y<0)discard_fragment();
+    float3 n=normalize(in.n),view=normalize(f.eye.xyz-in.world);
+    float2 uv=in.uv;
+    float aa=clamp(max(fwidth(uv.x),fwidth(uv.y)),.005,1.0);
+    float nearFade=1-smoothstep(.035,.42,aa);
+    int m=int(in.tint.w+.5);float style=in.detail.y,seed=in.detail.z;
+    float night=1-f.sun.w;
+    float3 base=in.tint.rgb,glow=float3(0);
+    float grain=cityNoise(floor(uv*25)+seed)-.5;
+    float2 grid=uv/max(in.span,float2(.001));
+    bool vertical=abs(n.y)<.45;
+    if(m==1){
+        float2 brick=uv*float2(2.6,6.4);
+        brick.x+=.5*fmod(floor(brick.y),2.);
+        float mortar=step(min(fract(brick.x),fract(brick.y)),.083);
+        base+=nearFade*(.13*mortar+.085*(cityNoise(floor(brick))-.5));
+    }else if(m==3){
+        base*=float3(.96,.83,.68);
+        base+=nearFade*(.09*sin(uv.y*36+sin(uv.x*3)*.64)-.105*step(fract(uv.y*4.4),.075));
+    }else if(m==5){
+        base*=1-.16*nearFade*step(fract(uv.y*4),.12);
+    }else if(m==8||m==2||m==15){
+        base+=nearFade*(.078*grain-.064*step(min(fract(uv.x/2),fract(uv.y/1.6)),.013));
+    }else if(m==9||m==13){
+        base*=1+.12*sin(uv.x*28)*nearFade;
+    }else if(m==14&&n.y>.5){
+        float stripe=min(fract(uv.x/2.48)*2.48,abs(uv.y-.29));
+        base=mix(base,float3(.96,.93,.78),1-smoothstep(.069,.069+aa,stripe));
+    }
+    float glass=0;float2 pane=float2(0);
+    if(vertical&&in.detail.x>0){
+        float bays=max(1.,round(in.span.x/(m==4?1.58:2.34+.34*style)));
+        float2 projected=grid*float2(bays,in.detail.x);
+        float2 offset=abs(fract(projected)-.5);
+        pane=floor(projected);
+        bool big=m==4||m==12;
+        float2 limit=big?float2(.452,.448):float2(.253+.029*style,m==9?.12:.29);
+        float2 gap=(offset-limit)*in.span/float2(bays,in.detail.x);
+        float dist=max(gap.x,gap.y);
+        glass=1-smoothstep(-aa*.45,aa*.55,dist);
+        float rim=1-smoothstep(.04,.105+aa,abs(dist));
+        base=mix(base,float3(.16,.19,.205),rim*.72*nearFade);
+        if(m==12)base*=.6;
+    }
+    if(m==6||m==11)glass=vertical?1.:0.;
+    if(glass>.001){
+        float3 r=reflect(-view,n);
+        float fresnel=powr(saturate(1.-abs(dot(n,view))),3.);
+        float3 reflected=mix(float3(.088,.16,.18),skyColor(r,f),smoothstep(-.22,.24,r.y));
+        float light=cityNoise(pane+float2(seed,style*43));
+        float3 paneTint=mix(float3(.072,.149,.181),reflected,.31+.38*fresnel+.14*light);
+        base=mix(base,paneTint,glass);
+        float power=windowEmission(m,light,f.sun.w);
+        float3 lamp=mix(float3(1.0,.593,.239),float3(.59,.82,1.),m==4?.74:light*.31);
+        glow=lamp*glass*power;
+    }
+    if(m==7){
+        float band=step(.2,grid.y)*step(grid.y,.8)*step(.28,fract(grid.x*15));
+        glow=(base*.83+band*.45)*night;
+        base+=band*.38;
+    }
+    float direct=saturate(dot(n,f.light.xyz))*visibility(in.world,n,f,shadowTex);
+    float3 sky=mix(float3(.135,.19,.32),float3(.55,.61,.68),f.sun.w);
+    float3 sun=mix(float3(.1,.15,.25),float3(.82,.71,.57),f.sun.w);
+    float3 c=base*(sky*(.84+.16*n.y)+direct*sun)+glow;
+    return float4(haze(c,in.world,f),1);
 }

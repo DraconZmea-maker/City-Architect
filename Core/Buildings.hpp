@@ -1,0 +1,260 @@
+#pragma once
+#include "Zoning.hpp"
+
+namespace ca::city {
+using zone::Use;
+using zone::Grid;
+using zone::Plot;
+using zone::State;
+enum class Phase:int {Waiting,SiteWork,Base,Frame,Finish,Ready};
+inline constexpr const char *phases[]={"Ожидает застройки","Подготовка участка","Фундамент","Каркас","Отделка","Готово"};
+enum Kind {Bungalow,Family,Cottage,Rowhouse,LowFlat,Apartment,HighFlat,Condo,Economy,
+           Store,Market,Cafe,Restaurant,Mall,Gallery,Workshop,Plant,Factory,Warehouse,Hangar,Works,
+           Studio,Business,Campus,HighOffice,GlassTower,Hybrid,Count};
+struct Design {Use use;const char *title;int floors;};
+inline constexpr Design types[]={
+    {Use::House,"Одноэтажный дом",1},{Use::House,"Двухэтажный дом",2},{Use::House,"Коттедж",2},
+    {Use::Row,"Таунхаус",2},{Use::Midrise,"Малоэтажный дом",3},{Use::Midrise,"Жилой дом",6},
+    {Use::Tower,"Жилая башня",13},{Use::Tower,"Жилой небоскрёб",27},{Use::Affordable,"Доступное жильё",8},
+    {Use::Shop,"Магазин",1},{Use::Shop,"Супермаркет",1},{Use::Shop,"Кафе",1},{Use::Shop,"Ресторан",2},
+    {Use::Mall,"Торговый центр",3},{Use::Mall,"Торговая галерея",5},
+    {Use::Industry,"Мастерская",1},{Use::Industry,"Завод",2},{Use::Industry,"Фабрика",3},
+    {Use::Industry,"Склад",1},{Use::Industry,"Ангар",1},{Use::Industry,"Промкомплекс",3},
+    {Use::Office,"Малый офис",3},{Use::Office,"Бизнес-центр",6},{Use::Office,"Офисный кампус",5},
+    {Use::HighOffice,"Офисная башня",15},{Use::HighOffice,"Стеклянный небоскрёб",30},
+    {Use::Mixed,"Дом с торговым этажом",5}
+};
+static_assert(sizeof(types)/sizeof(*types)==Count);
+inline constexpr const char *series[]={"Берег","Север","Маяк","Сады"};
+struct Production {zone::Specialization specialization=zone::Specialization::General; int recipe=-1;};
+struct Site {
+    uint64_t key=0,roadUID=0,frontageKey=0;
+    V threshold{},streetGate{};
+    vector<uint64_t> land;
+    Use use=Use::Vacant;
+    Kind kind=Bungalow;
+    int style=0,level=1,condition=80;
+    V center{},across{},back{};
+    float width=0,depth=0,low=0,base=0,progress=0;
+    Phase phase=Phase::Waiting;
+    Production production{};
+    int tile()const{return zone::bucket(center,128);}
+    V point(float x,float y,float z)const{return center+across*x+back*z+V{0,y,0};}
+    bool industrial()const{return use==Use::Industry;}
+    bool shop()const{return use==Use::Shop||use==Use::Mall||use==Use::Mixed;}
+    bool office()const{return use==Use::Office||use==Use::HighOffice;}
+    bool home()const{return kind<=Rowhouse;}
+    int floors()const{
+        int n=types[kind].floors;
+        if(min(width,depth)<=8&&n>=12)return 10+style+(level-1)/2;
+        return n+(n>=3?style+(level-1)/2:0);
+    }
+    float story()const{return industrial()?5.6f:office()?3.85f:shop()&&use!=Use::Mixed?4.15f:3.15f;}
+    float height()const{return story()*floors();}
+    float span()const{return min(width-1.8f,width*(.72f+.035f*style));}
+    float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
+    float setback()const{return -.5f*depth+(depth-length())*.65f;}
+    int area()const{return int(land.size())*64;}
+    int units(bool residential)const{
+        int n=floors();
+        if(use==Use::Mixed)n=residential?n-1:1;
+        else if((kind<=Economy)!=residential)return 0;
+        float space=span()*length()*n*(.74f+.045f*(level-1));
+        int baseUnits=max(1,int(space/(residential?28.f:(industrial()?46.f:16.f))));
+        return baseUnits+(level-1);
+    }
+    float seconds()const{return 5.f+min(15.f,.36f*floors()+.3f*land.size());}
+    float frameHeight()const{
+        return phase==Phase::SiteWork?.35f:phase==Phase::Base?.8f:phase==Phase::Frame?height()*.58f:height();
+    }
+    zone::Box bounds()const{return {center,across,width*.5f-.12f,depth*.5f-.12f};}
+    State state()const{return phase==Phase::Waiting?State::Planned:phase==Phase::Ready?State::Complete:State::Building;}
+};
+inline Kind pickKind(Use use,int cols,int rows,uint32_t seed){
+    bool large=cols>=2&&rows>=2;
+    switch(use){
+        case Use::House:return Kind(seed%(large?3:2));
+        case Use::Row:return Rowhouse;
+        case Use::Midrise:return large&&seed%2?Apartment:LowFlat;
+        case Use::Tower:return large&&seed%2?Condo:HighFlat;
+        case Use::Affordable:return Economy;
+        case Use::Shop:return large?Kind(Store+seed%4):(seed%2?Cafe:Store);
+        case Use::Mall:return seed%2?Mall:Gallery;
+        case Use::Industry:return large?Kind(Workshop+seed%6):Workshop;
+        case Use::Office:return large?Kind(Studio+seed%3):Studio;
+        case Use::HighOffice:return large&&seed%2?GlassTower:HighOffice;
+        case Use::Mixed:return Hybrid;
+        default:return Count;
+    }
+}
+struct District {
+    unordered_map<uint64_t,Site> lots;
+    unordered_map<int,unordered_set<uint64_t>> tiles;
+    unordered_set<int> dirty;
+    uint64_t seen=0;
+    deque<uint64_t> pending;
+    vector<uint64_t> active;
+    float demand=0;
+    static constexpr size_t limit=12;
+    uint32_t rebuilds=0;
+    void mark(Grid &grid,const Site &a){
+        for(auto k:a.land){
+            auto f=grid.byKey.find(k);if(f!=grid.byKey.end())grid.plots[f->second].state=a.state();
+        }
+        dirty.insert(a.tile());
+    }
+    bool fits(const Grid &z,const Site &a)const{
+        if(!z.byKey.count(a.key))return false;
+        // A rear parcel needs a continuous approach through the same column.
+        for(uint64_t k=a.frontageKey;k<=a.key;k++){
+            auto node=z.byKey.find(k);
+            if(node==z.byKey.end()||!z.available(node->second)||
+               z.plots[node->second].roadUID!=z.plots[z.byKey.at(a.key)].roadUID)return false;
+        }
+        for(size_t i=0;i<a.land.size();i++){
+            auto f=z.byKey.find(a.land[i]);
+            if(f==z.byKey.end()||!z.available(f->second))return false;
+            auto &p=z.plots[f->second];
+            if(p.use!=a.use||p.roadUID!=z.plots[z.byKey.at(a.key)].roadUID)return false;
+            int cols=int(a.width/8);
+            V expected=a.center;
+            V axis=p.axis;
+            expected=expected+axis*(float(i%cols)*8+4-a.width*.5f)+a.back*(float(i/cols)*8+4-a.depth*.5f);
+            if(road::flat(expected-p.center)>.06f||fabsf(dot(a.across,axis))<.99999f)return false;
+        }
+        return true;
+    }
+    Site allocate(const Surface &s,Grid &z,int first,const unordered_set<uint64_t> &taken)const{
+        const Plot &p=z.plots[first];
+        Site a;a.key=p.key;a.roadUID=p.roadUID;a.use=p.use;
+        uint32_t seed=scramble(uint32_t(p.key>>24)*467u+uint32_t(p.key));
+        a.back=road::side(p.axis)*(p.bank?1.f:-1.f);
+        a.across={a.back.z,0,-a.back.x};
+        int cols=0,rows=0;
+        bool small=p.use==Use::House||p.use==Use::Shop||p.use==Use::Row;
+        int wantW=small?2+int(seed%2):3+int(seed%2);
+        int wantD=small?2+int((seed>>2)%2):3+int((seed>>2)%3);
+        auto cell=[&](int x,int y){return p.key+uint64_t(x*16+y);};
+        float lo=1.e6f,hi=-1.e6f;
+        for(int y=0;y<wantD&&y+p.depth<=6;y++){
+            int x=0;float top=hi,bottom=lo;
+            for(;x<(y?cols:wantW);x++){
+                uint64_t k=cell(x,y);auto found=z.byKey.find(k);
+                if(found==z.byKey.end()||taken.count(k)||!z.available(found->second))break;
+                const auto &b=z.plots[found->second];
+                if(b.use!=p.use||b.roadUID!=p.roadUID||dot(p.axis,b.axis)<.99999f||
+                   road::flat(b.center-(p.center+p.axis*(8.f*x)+a.back*(8.f*y)))>.04f)break;
+                float l=bottom,h=top;
+                for(int u=-1;u<=1;u++)for(int v=-1;v<=1;v++){
+                    V q=b.center+p.axis*(4.f*u)+a.back*(4.f*v);
+                    float value=s.ground(q.x,q.z);h=max(h,value);l=min(l,value);
+                }
+                if(h-l>3.25f)break;
+                top=h;bottom=l;
+            }
+            if(!x||(y&&x!=cols))break;
+            hi=top;lo=bottom;cols=x;rows++;
+            for(int n=0;n<cols;n++)a.land.push_back(cell(n,y));
+        }
+        a.width=cols*8;a.depth=rows*8;
+        a.low=lo;a.base=hi+.18f;
+        a.center=p.center+p.axis*(a.width*.5f-4)+a.back*(a.depth*.5f-4);
+        a.center.y=a.base;
+        a.kind=pickKind(a.use,cols,rows,seed>>5);
+        a.style=int((seed>>11)%4);
+        a.frontageKey=p.key-uint64_t(p.depth-1);
+        a.threshold=a.point(0,0,a.setback());
+        const Plot &firstRow=z.plots[z.byKey.at(a.frontageKey)];
+        a.streetGate=road::onGround(s,firstRow.center-a.back*4.22f);
+        return a;
+    }
+    void reconcile(const Surface &s,Grid &z){
+        if(seen==z.revision)return;
+        seen=z.revision;
+        unordered_set<uint64_t> taken;
+        for(auto &p:z.plots)p.state=State::Unbuilt;
+        for(auto it=lots.begin();it!=lots.end();){
+            Site &a=it->second;
+            if(!fits(z,a)){
+                dirty.insert(a.tile());tiles[a.tile()].erase(a.key);
+                it=lots.erase(it);continue;
+            }
+            a.roadUID=z.plots[z.byKey.at(a.key)].roadUID;
+            for(uint64_t k:a.land){taken.insert(k);z.plots[z.byKey.at(k)].state=a.state();}
+            ++it;
+        }
+        auto stale=[&](uint64_t k){return !lots.count(k);};
+        active.erase(remove_if(active.begin(),active.end(),stale),active.end());
+        pending.erase(remove_if(pending.begin(),pending.end(),stale),pending.end());
+        for(size_t i=0;i<z.plots.size();i++){
+            const auto &p=z.plots[i];
+            if(p.use==Use::Vacant||taken.count(p.key)||!z.available(int(i)))continue;
+            Site a=allocate(s,z,int(i),taken);if(a.land.empty())continue;
+            // Break runs of the same facade along a block.
+            for(int d=1;d<=min(4,p.column);d++){
+                auto other=lots.find(p.key-d*16);
+                if(other==lots.end())continue;
+                if(other->second.kind==a.kind&&a.style==other->second.style)a.style=(a.style+1)%4;
+                break;
+            }
+            a.threshold=a.point(0,0,a.setback());
+            for(auto key:a.land){taken.insert(key);z.plots[z.byKey.at(key)].state=State::Planned;}
+            pending.push_back(a.key);tiles[a.tile()].insert(a.key);lots.emplace(p.key,std::move(a));
+        }
+    }
+    void advance(Grid &z,float dt){
+        if(dt<=0)return;
+        // Temporary demand admits one project at a time, with a bounded work set.
+        demand=min(1.f,demand+dt*3.25f);
+        if(!pending.empty()&&active.size()<limit&&demand>=1){
+            auto key=pending.front();pending.pop_front();
+            Site &a=lots.at(key);a.phase=Phase::SiteWork;active.push_back(key);mark(z,a);demand=0;
+        }
+        for(size_t i=0;i<active.size();){
+            auto &a=lots.at(active[i]);a.progress+=dt/a.seconds();
+            Phase next=a.progress<.13f?Phase::SiteWork:a.progress<.28f?Phase::Base:
+                a.progress<.72f?Phase::Frame:a.progress<1?Phase::Finish:Phase::Ready;
+            if(a.phase!=next){a.phase=next;mark(z,a);}
+            if(next==Phase::Ready){active[i]=active.back();active.pop_back();}
+            else ++i;
+        }
+    }
+    bool demolish(Grid &z,uint64_t key){
+        auto it=lots.find(key);if(it==lots.end()||it->second.phase==Phase::Waiting)return false;
+        auto &a=it->second;
+        active.erase(remove(active.begin(),active.end(),key),active.end());
+        a.phase=Phase::Waiting;a.progress=0;a.level=1;a.condition=80;
+        a.style=(a.style+1+int(rebuilds++%3))%4;
+        a.threshold=a.point(0,0,a.setback());
+        pending.push_front(key);demand=-4;mark(z,a);return true;
+    }
+    bool upgrade(Grid &z,uint64_t key){
+        auto it=lots.find(key);if(it==lots.end()||active.size()>=limit)return false;
+        auto &a=it->second;
+        if(a.level>=5||a.phase!=Phase::Ready)return false;
+        ++a.level;a.condition+=5;a.phase=Phase::Frame;a.progress=.34f;active.push_back(key);mark(z,a);return true;
+    }
+    uint64_t pick(const CameraFrame &f,float x,float y,const Surface &s)const{
+        V ray=unit(f.forward+f.right*((2*x-1)*f.tx)+f.up*((1-2*y)*f.ty));
+        auto hit=road::pick(s,f,x,y);
+        float best=hit?road::len(*hit-f.eye)+.45f:12000.f;uint64_t result=0;
+        for(auto &pair:lots){
+            const Site &a=pair.second;if(a.phase==Phase::Waiting)continue;
+            V delta=f.eye-a.center;float start=0,stop=best;
+            auto slab=[&](V axis,float lo,float hi){
+                float w=dot(ray,axis),d=dot(delta,axis);
+                if(fabsf(w)<1e-6f)return d>=lo&&d<=hi;
+                float t=(lo-d)/w,u=(hi-d)/w;if(t>u)swap(t,u);
+                start=max(start,t);stop=min(stop,u);return start<=stop;
+            };
+            bool ready=a.phase==Phase::Ready;
+            float half=ready?a.span()*.5f:a.width*.5f;
+            if(slab(a.across,-half,half)&&slab(a.back,ready?a.setback():-a.depth*.5f,ready?a.setback()+a.length():a.depth*.5f)
+               &&slab({0,1,0},a.low-a.base,a.frameHeight()+(a.home()?1.7f:.7f))){
+                best=start;result=a.key;
+            }
+        }
+        return result;
+    }
+};
+}
