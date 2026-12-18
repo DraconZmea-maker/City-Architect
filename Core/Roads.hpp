@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "World.hpp"
 #include <array>
 #include <deque>
@@ -23,7 +24,7 @@ inline constexpr Profile types[]={
     {"Аллея",0,5,8,4,0,.25f,false,false,true}
 };
 constexpr int dirt=7, walk=8;
-enum Mode {Line, Curve, Chain, Free, Replace, Remove};
+enum Mode {Line, Curve, Chain, Free, Replace, Remove, Complex, Parallel, Circle, Clover, Diamond, Trumpet};
 inline float len(V a){return sqrtf(dot(a,a));}
 inline float flat(V p){return hypotf(p.x,p.z);}
 inline V horizontal(V p){return {p.x,0,p.z};}
@@ -63,11 +64,19 @@ inline optional<V> pick(const Surface &s,CameraFrame c,float x,float y){
     return {};
 }
 struct Lane {int from,to;float offset,width;bool foot;};
+enum class Rule {Open,Priority,Signal,Yield};
+struct Turn { int inEdge,inLane,outEdge,outLane;Rule rule;int phase; };
 struct Node {V p;vector<int> edges;};
 struct Edge {
     int type,from,to;
     Path path;
     vector<Lane> lanes;
+    bool ring=false;
+    uint64_t uid=0;
+    // Offsets from the centre line for later land, utility and transit queries.
+    float frontage()const{return types[type].width*.5f;}
+    bool transitEligible()const{return type!=walk&&type!=dirt;}
+    float serviceOffset()const{return frontage()-types[type].side*.5f;}
     // Parameter along path in units of sample intervals, including fractional parts.
     V at(float t)const{
         size_t i=min(size_t(t),path.size()-2);
@@ -79,15 +88,16 @@ struct Graph {
     vector<Node> nodes;
     vector<Edge> edges;
     int node(V p){
-        for(size_t i=0;i<nodes.size();++i)if(flat(nodes[i].p-p)<.08f)return int(i);
+        for(size_t i=0;i<nodes.size();++i)if(flat(nodes[i].p-p)<.08f&&fabsf(nodes[i].p.y-p.y)<.65f)return int(i);
         nodes.push_back({p,{}});return int(nodes.size()-1);
     }
-    void add(int type,Path p){
+    static uint64_t serial(){static uint64_t counter=0;return ++counter;}
+    void add(int type,Path p,bool ring=false){
         if(p.size()<2||metres(p)<.08f)return;
         int a=node(p.front()),b=node(p.back()),id=int(edges.size());
         p.front()=nodes[a].p;p.back()=nodes[b].p;
         nodes[a].edges.push_back(id);nodes[b].edges.push_back(id);
-        Edge e{type,a,b,std::move(p),{}};
+        Edge e{type,a,b,std::move(p),{},ring,serial()};
         auto k=types[type];
         float w=(k.width-2*k.side-k.median)/max(1,k.lanes);
         for(int i=0;i<k.lanes;i++){
@@ -104,6 +114,35 @@ struct Graph {
         }
         edges.push_back(std::move(e));
     }
+    V direction(int j,int id)const{
+        const auto &e=edges[id];auto &p=e.path;
+        return unit(horizontal(e.from==j?p[1]-p[0]:p[p.size()-2]-p.back()));
+    }
+    Rule rule(int j,int id)const{
+        auto &n=nodes[j];
+        if(n.edges.size()<3)return Rule::Open;
+        bool round=false,express=false;float widest=0;
+        for(int k:n.edges){
+            round|=edges[k].ring;express|=types[edges[k].type].express;
+            widest=max(widest,edges[k].frontage());
+        }
+        if(round)return edges[id].ring?Rule::Priority:Rule::Yield;
+        if(!express&&(n.edges.size()>=4||widest>=10))return Rule::Signal;
+        return edges[id].frontage()>=widest?Rule::Priority:Rule::Yield;
+    }
+    int phase(int j,int id)const{
+        V d=direction(j,id);return fabsf(d.x)>fabsf(d.z)?0:1;
+    }
+    vector<Turn> turns(int j)const{
+        vector<Turn> out;
+        for(int a:nodes[j].edges)for(int b:nodes[j].edges)if(a!=b){
+            auto &in=edges[a].lanes;auto &to=edges[b].lanes;
+            for(size_t i=0;i<in.size();i++)if(in[i].to==j)
+                for(size_t k=0;k<to.size();k++)if(to[k].from==j&&in[i].foot==to[k].foot)
+                    out.push_back({a,int(i),b,int(k),rule(j,a),phase(j,a)});
+        }
+        return out;
+    }
     Hit closest(V p,float radius,bool select=false)const{
         Hit h;
         for(size_t j=0;j<edges.size();j++){
@@ -111,24 +150,42 @@ struct Graph {
             for(size_t i=1;i<v.size();i++){
                 float t=fraction(p,v[i-1],v[i]);V q=v[i-1]+(v[i]-v[i-1])*t;
                 float d=flat(q-p);
-                if(d<=radius+(select?types[e.type].width/2:0)&&d<h.distance)h={int(j),float(i-1)+t,d,q};
+                if(d<=radius+(select?types[e.type].width/2:0)&&
+                    (d<h.distance-.02f||(fabsf(d-h.distance)<.02f&&fabsf(q.y-p.y)<fabsf(h.p.y-p.y))))
+                    h={int(j),float(i-1)+t,d,q};
             }
         }
         return h;
     }
-    Graph change(int id,int type)const{
-        Graph g;
-        for(size_t i=0;i<edges.size();i++){
-            if(int(i)==id&&type<0)continue;
-            g.add(int(i)==id?type:edges[i].type,edges[i].path);
+    void reindex(){
+        nodes.clear();
+        for(size_t i=0;i<edges.size();++i){
+            Edge &e=edges[i];int a=e.from;
+            e.from=node(e.path.front());e.to=node(e.path.back());
+            for(auto &lane:e.lanes){
+                bool forward=lane.from==a;
+                lane.from=forward?e.from:e.to;lane.to=forward?e.to:e.from;
+            }
+            nodes[e.from].edges.push_back(int(i));nodes[e.to].edges.push_back(int(i));
         }
+    }
+    Graph change(int id,int type)const{
+        Graph g=*this;
+        g.edges.erase(g.edges.begin()+id);g.reindex();
+        if(type>=0)g.add(type,edges[id].path,edges[id].ring);
         return g;
     }
+    size_t footprint()const{
+        size_t bytes=edges.capacity()*sizeof(Edge)+nodes.capacity()*sizeof(Node);
+        for(auto &e:edges)bytes+=e.path.capacity()*sizeof(V)+e.lanes.capacity()*sizeof(Lane);
+        for(auto &n:nodes)bytes+=n.edges.capacity()*sizeof(int);
+        return bytes;
+    }
     // Split both centre lines at every actual crossing, including T connections.
-    bool join(int type,const Path &line,const Surface &s){
+    bool join(int type,const Path &line,const Surface &,bool ring=false){
         struct Cut {float t;V p;};
         vector<vector<Cut>> cuts(edges.size()+1);
-        auto cut=[&](size_t j,float t,V p){cuts[j].push_back({t,onGround(s,p)});};
+        auto cut=[&](size_t j,float t,V p){cuts[j].push_back({t,p});};
         for(size_t j=0;j<edges.size();j++){
             const Path &p=edges[j].path;
             for(size_t a=1;a<p.size();a++){
@@ -138,7 +195,7 @@ struct Graph {
                     if(fabsf(w.x)>fabsf(u.x)+fabsf(v.x)+.1f||fabsf(w.z)>fabsf(u.z)+fabsf(v.z)+.1f)continue;
                     float D=det(u,v);
                     if(fabsf(D)<1e-5f){
-                        if(fabsf(det(u,w))<.01f*flat(u)){
+                        if(fabsf(det(u,w))<.01f*flat(u)&&fabsf(w.y)<5.5f){
                             float lo=fraction(line[b-1],p[a-1],p[a]),hi=fraction(line[b],p[a-1],p[a]);
                             if(fabsf(lo-hi)*flat(u)>.05f)return false;
                         }
@@ -147,6 +204,9 @@ struct Graph {
                     float x=det(w,v)/D,y=det(w,u)/D;
                     if(x<-.0002f||y<-.0002f||x>1.0002f||y>1.0002f)continue;
                     V q=p[a-1]+u*clamp(x,0.f,1.f);
+                    float height=fabsf(q.y-(line[b-1]+v*clamp(y,0.f,1.f)).y);
+                    if(height>=5.5f)continue;
+                    if(height>.65f)return false;
                     cut(j,a-1+clamp(x,0.f,1.f),q);cut(edges.size(),b-1+clamp(y,0.f,1.f),q);
                 }
             }
@@ -154,13 +214,18 @@ struct Graph {
                 V q=line[i];
                 for(size_t k=1;k<p.size();k++){
                     float t=fraction(q,p[k-1],p[k]);
-                    if(flat(p[k-1]+(p[k]-p[k-1])*t-q)<.04f)cut(j,k-1+t,q);
+                    if(len(p[k-1]+(p[k]-p[k-1])*t-q)<.04f)cut(j,k-1+t,q);
                 }
             }
         }
+        const size_t oldCount=edges.size();
         Graph next;
         auto split=[&](size_t j,int kind,const Path &p){
             auto &list=cuts[j];
+            bool circular=j<oldCount?edges[j].ring:ring;
+            if(j<oldCount&&none_of(list.begin(),list.end(),[&](Cut c){return c.t>.001f&&c.t<float(p.size()-1)-.001f;})){
+                next.edges.push_back(std::move(edges[j]));return;
+            }
             list.push_back({0,p.front()});list.push_back({float(p.size()-1),p.back()});
             sort(list.begin(),list.end(),[](const Cut& a,const Cut& b){return a.t<b.t;});
             Cut last=list.front();
@@ -170,15 +235,15 @@ struct Graph {
                 Path part{last.p};
                 for(size_t i=size_t(last.t)+1;i<e.t;i++)
                     if(flat(p[i]-part.back())>.03f&&flat(e.p-p[i])>.03f)part.push_back(p[i]);
-                part.push_back(e.p);next.add(kind,std::move(part));last=e;
+                part.push_back(e.p);next.add(kind,std::move(part),circular);last=e;
             }
         };
         for(size_t j=0;j<edges.size();j++)split(j,edges[j].type,edges[j].path);
         split(edges.size(),type,line);
-        *this=std::move(next);return true;
+        next.reindex();*this=std::move(next);return true;
     }
 };
-inline Path route(const Surface &s,const Path &points,Mode mode){
+inline Path route(const Surface &s,const Path &points,Mode mode,float tension=1){
     Path result;
     if(points.empty())return result;
     auto append=[&](V p){
@@ -190,14 +255,14 @@ inline Path route(const Surface &s,const Path &points,Mode mode){
         for(int i=1;i<=n;i++)append(f(float(i)/n));
     };
     if(mode==Curve&&points.size()==3){
-        V a=points[0],b=points[1],c=points[2];
+        V a=points[0],c=points[2],mid=(a+c)*.5f,b=mid+(points[1]-mid)*tension;
         sample(flat(b-a)+flat(c-b),[&](float t){float r=1-t;return a*(r*r)+b*(2*t*r)+c*(t*t);});
     }else for(size_t i=1;i<points.size();i++){
         V b=points[i-1],c=points[i];
-        if(mode==Free&&points.size()>2){
+        if((mode==Free||mode==Complex)&&points.size()>2){
             V a=points[i<2?0:i-2],d=points[min(i+1,points.size()-1)];
             float r=flat(c-b);
-            V m=unit(horizontal(c-a))*r,n=unit(horizontal(d-b))*r;
+            V m=unit(horizontal(c-a))*(r*tension),n=unit(horizontal(d-b))*(r*tension);
             sample(1.5f*r,[=](float t){
                 float k=1-t;
                 return b*(k*k*(1+2*t))+c*(t*t*(3-2*t))+m*(t*k*k)-n*(k*t*t);
@@ -214,7 +279,8 @@ inline const char *validatePath(const Surface &s,int kind,const Path &p){
         for(float d=-half;d<=half+.01f;d+=half*.5f){
             V v=p[i]+side(f)*d;
             if(max(fabsf(v.x),fabsf(v.z))>Surface::half-.1f)return "За границей карты";
-            if(s.ground(v.x,v.z)<.12f)return "Здесь потребуется мост";
+            if(s.ground(v.x,v.z)<.12f&&p[i].y<1.f&&p[i].y>s.ground(v.x,v.z)-4.5f)
+                return "Недостаточный просвет над водой";
         }
         if(i==0)continue;
         V u=p[i]-p[i-1];
@@ -230,63 +296,157 @@ inline const char *validatePath(const Surface &s,int kind,const Path &p){
     }
     return nullptr;
 }
+#include "Structures.inc"
 struct Editor {
     Graph graph;
     deque<Graph> history;
     Path points,draft;
     Mode mode=Line;
     int kind=0,selected=-1;
-    bool snapRoad=true,grid=false,angles=false;
-    float length=0;
-    int cost=0;
+    bool snapRoad=true,grid=false,angles=false,snapNode=true,snapParallel=false,snapHeight=true;
+    bool continuous=false,underground=false,automatic=false,carry=false;
+    float length=0,level=0,offset=22,tension=1,angle=0,rotation=0;
+    int cost=0,ringSize=1;
+    vector<Link> links;
+    vector<int> removed;
     const char *error=nullptr;
-    bool ready()const{return !error&&(mode>=Replace?selected>=0:points.size()>=(mode==Curve?3u:2u));}
-    V snap(const Surface &s,V p,float radius,bool bend=false)const{
+    bool structure()const{return mode>=Circle;}
+    bool selecting()const{return mode==Replace||mode==Remove||mode==Parallel;}
+    bool ready()const{
+        if(error)return false;
+        if(structure())return !links.empty();
+        if(selecting())return selected>=0&&draft.size()>=2;
+        return draft.size()>=2&&points.size()>=(mode==Curve||mode==Complex?3u:2u);
+    }
+    V snap(const Surface &s,V p,float radius,bool bend=false,int moved=-1)const{
         if(grid){p.x=roundf(p.x/8)*8;p.z=roundf(p.z/8)*8;}
-        if(angles&&!points.empty()){
-            V a=points.back(),d=p-a;
+        int last=moved<0?int(points.size())-1:moved-1;
+        if(last>=0&&(angles||snapParallel)){
+            V a=points[last],d=p-a;
             float base=0;
-            if(points.size()>1){
-                V prev=a-points[points.size()-2];base=atan2f(prev.z,prev.x);
+            if(last>0){V prev=a-points[last-1];base=atan2f(prev.z,prev.x);}
+            float raw=atan2f(d.z,d.x);
+            float dir=angles?base+roundf((raw-base)/(pi/12))*(pi/12):raw;
+            if(snapParallel){
+                auto hit=graph.closest(p,90,true);if(hit.index<0)hit=graph.closest(a,90,true);
+                if(hit.index>=0){
+                    const auto &line=graph.edges[hit.index].path;
+                    V v=tangent(line,min(size_t(hit.t),line.size()-1));
+                    float heading=atan2f(v.z,v.x);
+                    float delta=remainderf(raw-heading,pi/2);
+                    if(fabsf(delta)<.16f)dir=raw-delta;
+                }
             }
-            float angle=base+roundf((atan2f(d.z,d.x)-base)/(pi/12))*(pi/12);
-            p=a+V{cosf(angle),0,sinf(angle)}*flat(d);
+            p=a+V{cosf(dir),0,sinf(dir)}*flat(d);
         }
-        if(snapRoad&&!bend){
+        if(!bend&&radius>0){
             float best=radius;optional<V> goal;
-            for(auto &n:graph.nodes)if(flat(n.p-p)<best){best=flat(n.p-p);goal=n.p;}
-            if(goal)return *goal;
-            auto h=graph.closest(p,radius);if(h.index>=0)return onGround(s,h.p);
+            if(snapNode)for(auto &n:graph.nodes){
+                float d=flat(n.p-p);
+                if(d<best&&(!snapHeight||fabsf(n.p.y-p.y)<4.f)){best=d;goal=n.p;}
+            }
+            if(!goal&&snapRoad){auto hit=graph.closest(p,radius);if(hit.index>=0)goal=hit.p;}
+            if(goal)return snapHeight?*goal:onGround(s,*goal);
         }
         return onGround(s,p);
     }
-    void reset(){points.clear();draft.clear();length=0;cost=0;selected=-1;error=nullptr;}
+    void movePoint(const Surface &s,int i,V p,float radius){
+        if(i<0||i>=int(points.size()))return;
+        points[i]=structure()?onGround(s,p):snap(s,p,radius,mode==Curve&&i==1,i);
+        carry=false;refresh(s);
+    }
+    void reset(){
+        points.clear();draft.clear();links.clear();removed.clear();length=angle=0;cost=0;
+        selected=-1;error=nullptr;automatic=carry=false;
+    }
+    bool integrate(Graph &next,const Surface &s)const{
+        if(mode==Remove||mode==Replace){
+            next=graph.change(selected,mode==Remove?-1:kind);return true;
+        }
+        next=graph;
+        if(!removed.empty()){
+            auto ids=removed;sort(ids.rbegin(),ids.rend());
+            for(int id:ids)next.edges.erase(next.edges.begin()+id);
+            next.reindex();
+        }
+        if(!links.empty()){
+            for(const auto &l:links)if(!next.join(l.type,l.path,s,l.ring))return false;
+            return true;
+        }
+        if(mode==Chain){
+            size_t a=0;
+            for(size_t i=1;i<points.size();i++){
+                size_t b=a+1;
+                while(b<draft.size()&&flat(draft[b]-points[i])>.05f)++b;
+                if(b==draft.size()||!next.join(kind,Path(draft.begin()+a,draft.begin()+b+1),s))return false;
+                a=b;
+            }
+            return true;
+        }
+        return next.join(kind,draft,s);
+    }
     void refresh(const Surface &s){
-        error=nullptr;draft.clear();length=0;cost=0;
-        if(mode>=Replace){
+        error=nullptr;draft.clear();links.clear();removed.clear();length=angle=0;cost=0;automatic=false;
+        if(structure()){
+            if(points.empty())return;
+            constexpr float radii[]={14,22,34,48};
+            if(mode==Circle)error=roundabout(s,graph,points.front(),radii[ringSize],links,removed);
+            else interchange(s,points.front(),mode,rotation,links);
+            for(auto &link:links){
+                if(!error)error=validatePath(s,link.type,link.path);
+                if(mode!=Circle||link.ring){
+                    length+=metres(link.path);cost+=int(lroundf(metres(link.path)*types[link.type].rate));
+                }
+            }
+            if(!error){
+                Graph tmp;if(!integrate(tmp,s))error="Занято или недостаточный просвет";
+            }
+            return;
+        }
+        if(selecting()){
             if(selected<0)return;
             const Edge &e=graph.edges[selected];draft=e.path;
+            if(mode==Parallel){
+                draft=offsetLine(e.path,offset);
+                if(fabsf(offset)<e.frontage()+types[kind].width/2+.5f)error="Увеличьте расстояние между дорогами";
+                for(size_t i=0;i<draft.size();i++){
+                    float delta=e.path[i].y-onGround(s,e.path[i]).y;
+                    draft[i]=onGround(s,draft[i]);draft[i].y+=delta;
+                }
+            }
+            if(mode==Replace&&e.ring&&!types[kind].oneWay)error="Кольцо должно быть односторонним";
             if(mode==Replace&&e.type==kind)error="Выберите другой тип дороги";
-        }else draft=route(s,points,mode);
-        if(draft.size()>4800){
-            draft.clear();error="Разделите маршрут на несколько частей";return;
-        }
+        }else draft=route(s,points,mode,tension);
+        if(draft.size()>4800){draft.clear();error="Разделите маршрут на несколько частей";return;}
         if(draft.size()<2){if(points.size()>=2)error="Выберите другую точку";return;}
-        length=metres(draft);cost=mode==Remove?0:int(lroundf(length*types[kind].rate));
+        if(!selecting())error=vertical(s,draft,kind,level,points.front().y,points.back().y,automatic);
+        if(mode==Parallel&&level!=0&&!error)error=vertical(s,draft,kind,level,draft.front().y,draft.back().y,automatic);
+        if(points.size()>=3){
+            auto i=points.size()-1;
+            V a=unit(horizontal(points[i-1]-points[i-2])),b=unit(horizontal(points[i]-points[i-1]));
+            angle=acosf(clamp(dot(a,b),-1.f,1.f))*180/pi;
+        }else if(draft.size()>1){
+            V a=draft.back()-draft.front();angle=atan2f(a.z,a.x)*180/pi;
+        }
+        length=metres(draft);
+        cost=mode==Remove?0:int(lroundf(length*types[kind].rate*(automatic||level>0?1.65f:(level<0?2.15f:1))));
         if(mode!=Remove&&!error)error=validatePath(s,kind,draft);
-        if(!error&&(mode==Curve||mode==Free)){
+        if(!error&&(mode==Curve||mode==Complex||mode==Free)){
             float halfWidth=types[kind].width/2;
             for(size_t i=2;i<draft.size();i++){
                 V a=horizontal(draft[i-1]-draft[i-2]),b=horizontal(draft[i]-draft[i-1]);
-                float d=fabsf(det(unit(a),unit(b)));
-                if(d*halfWidth>.49f*(flat(a)+flat(b))){
+                if(fabsf(det(unit(a),unit(b)))*halfWidth>.49f*(flat(a)+flat(b))){
                     error="Сделайте поворот плавнее";break;
                 }
             }
         }
+        if(!error&&ready()&&mode!=Remove&&mode!=Replace&&!graph.edges.empty()){
+            Graph tmp;if(!integrate(tmp,s))error="Дорога занята или просвет меньше 5,5 м";
+        }
     }
     void tap(const Surface &s,V p,float radius){
-        if(mode>=Replace){
+        if(structure()){points={onGround(s,p)};refresh(s);return;}
+        if(selecting()){
             selected=graph.closest(p,radius,true).index;
             refresh(s);if(selected<0)error="Коснитесь существующей дороги";return;
         }
@@ -294,27 +454,25 @@ struct Editor {
         if(points.size()>=128){error="Подтвердите текущий участок";return;}
         V q=snap(s,p,radius,mode==Curve&&points.size()==1);
         if(!points.empty()&&flat(q-points.back())<.5f){error="Точки совпадают";return;}
-        points.push_back(q);refresh(s);
+        points.push_back(q);carry=false;refresh(s);
     }
     bool commit(const Surface &s){
         if(!ready())return false;
         Graph next;
-        if(mode>=Replace)next=graph.change(selected,mode==Remove?-1:kind);
-        else {
-            next=graph;
-            if(mode==Chain){
-                for(size_t i=1;i<points.size();i++){
-                    Path part=route(s,{points[i-1],points[i]},Line);
-                    error=validatePath(s,kind,part);
-                    if(error)return false;
-                    if(!next.join(kind,part,s)){error="Участок уже занят";return false;}
-                }
-            }else if(!next.join(kind,draft,s)){error="Участок уже занят";return false;}
+        if(!integrate(next,s)){error="Дорога занята или недостаточный просвет";return false;}
+        bool retain=continuous&&!structure()&&!selecting();
+        V last=retain?draft.back():V{};
+        history.push_back(std::move(graph));
+        size_t bytes=0;for(auto &g:history)bytes+=g.footprint();
+        while(history.size()>1&&(history.size()>20||bytes>16*1024*1024)){
+            bytes-=history.front().footprint();history.pop_front();
         }
-        if(history.size()>=20)history.pop_front();
-        history.push_back(std::move(graph));graph=std::move(next);reset();return true;
+        graph=std::move(next);reset();
+        if(retain){points.push_back(last);carry=true;}
+        return true;
     }
     bool undo(const Surface &s){
+        if(carry)reset();
         if(!points.empty()){points.pop_back();refresh(s);return false;}
         if(selected>=0||error){reset();return false;}
         if(history.empty())return false;

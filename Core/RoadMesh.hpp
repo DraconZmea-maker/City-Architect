@@ -6,7 +6,7 @@ namespace ca::road {
 // section = driving half-width, median half-width, lane width, preview state.
 struct PaveVertex {V p,n; F4 tag,section;};
 static_assert(sizeof(PaveVertex)==56);
-enum Material {Pavement,Kerb,Slab,Verge,Divider,Steel,Bulb,Hub,Pin,Guide};
+enum Material {Pavement,Kerb,Slab,Verge,Divider,Steel,Bulb,Hub,Pin,Guide,Paint,Concrete,Roof,RedSign,GoldSign,Red0,Amber0,Green0,Red1,Amber1,Green1};
 struct Batch {size_t first,count;V center;float radius;};
 struct Geometry {
     vector<PaveVertex> vertices;
@@ -52,9 +52,9 @@ struct Geometry {
         };
         for(float k:{-1.f,1.f}){face(a,b,c*k);face(a,c,b*k);face(b,c,a*k);}
     }
-    void light(V p,V outward){
+    void light(V p,V outward,float lateral){
         float height=kind==walk?4.2f:7.6f;
-        V base=raised(p,.13f),up{0,1,0};
+        V base=roadPoint(p,outward*lateral,.13f),up{0,1,0};
         box(base+up*(height*.5f),outward,.15f,height,.15f,Steel);
         box(base+up*.36f,outward,.32f,.72f,.32f,Steel);
         V top=base+up*height;
@@ -83,7 +83,7 @@ struct Geometry {
         finish(first);
     }
     struct Strip {float left,right,h0,h1;Material mat;int steps;};
-    void ribbon(const Path &line,float startCut=0,float endCut=0,bool guide=false){
+    void ribbon(const Path &line,float startCut=0,float endCut=0,bool guide=false,const Graph *g=nullptr,int id=-1){
         if(line.size()<2)return;
         const Profile &k=types[kind];
         float half=k.width/2,w=profile.x,m=profile.y;
@@ -132,7 +132,7 @@ struct Geometry {
                     for(int j=0;j<=strip.steps;j++){
                         float t=float(j)/strip.steps;
                         float x=mix(strip.left,strip.right,t),h=mix(strip.h0,strip.h1,t);
-                        V p=raised(samples[i]+axes[i]*x,h>0?h*taper:h);
+                        V p=roadPoint(samples[i],axes[i]*x,h>0?h*taper:h);
                         V n=strip.left==strip.right?unit(axes[i])*(x>0?1.f:-1.f):V{0,1,0};
                         vert(p,n,x,d,strip.mat);
                         if(i>block&&j){
@@ -150,43 +150,47 @@ struct Geometry {
                     V n=unit(axes[i]),p=samples[i-1]+(samples[i]-samples[i-1])*((d-dist[i-1])/(dist[i]-dist[i-1]));
                     float lateral=kind==walk?1.84f:w+.62f;
                     float sign=index%2?-1.f:1.f;
-                    light(p+n*(sign*lateral),n*sign);
-                    if(k.lanes>=4)light(p-n*(sign*lateral),n*(-sign));
+                    if(p.y<onGround(s,p).y-.2f)continue;
+                    light(p,n*sign,lateral);
+                    if(k.lanes>=4)light(p,n*(-sign),lateral);
                 }
             }
             finish(first);
         }
-    }
-    void streets(const Graph &g){
-        vector<float> radii(g.nodes.size());
-        for(size_t j=0;j<g.nodes.size();j++){
-            auto &n=g.nodes[j];if(n.edges.size()<2)continue;
-            int mainType=g.edges[n.edges.front()].type;
-            for(int id:n.edges){
-                int t=g.edges[id].type;
-                if(types[t].width>types[mainType].width)mainType=t;
-            }
-            setup(mainType,0);radii[j]=types[mainType].width*.51f;
-            disc(n.p,radii[j],Hub,.058f);
+        if(!guide){
+            size_t first=indices.size();
+            structures(samples,axes,dist,g,id);finish(first);
         }
-        for(auto &e:g.edges){setup(e.type,0);ribbon(e.path,radii[e.from],radii[e.to]);}
+    }
+#include "Junctions.inc"
+    void streets(const Graph &g){
+        for(size_t j=0;j<g.nodes.size();j++)junction(g,int(j));
+        for(size_t i=0;i<g.edges.size();i++)segment(g,int(i));
     }
     void preview(const Editor &e,float marker){
         int type=e.mode==Remove&&e.selected>=0?e.graph.edges[e.selected].type:e.kind;
         setup(type,e.error||e.mode==Remove?-1.f:1.f);
         ribbon(e.draft);
-        if(e.mode==Curve&&e.points.size()==3)ribbon(e.points,0,0,true);
-        for(auto p:e.points)disc(p,marker,Pin,.45f);
+        for(auto &link:e.links){
+            setup(link.type,e.error?-1:1);
+            ribbon(link.path);
+        }
+        if((e.mode==Curve||e.mode==Complex)&&e.points.size()>=3)ribbon(e.points,0,0,true);
+        for(auto p:e.points){
+            float h=max(0.f,p.y-max(0.f,onGround(s,p).y));
+            disc(p,marker,Pin,.45f+h);
+        }
     }
 };
 // Compact raster for tree exclusion. Rebuilt only after changes to the graph.
 struct Clearance {
     static constexpr int N=1024;
     vector<unsigned char> cells;
-    explicit Clearance(const Graph &g):cells(N*N,0){
+    explicit Clearance(const Graph &g,const Surface *s=nullptr):cells(N*N,0){
         for(auto &e:g.edges){
             float r=types[e.type].width*.5f+3.5f;
             for(V p:e.path){
+                if(s&&p.y<onGround(*s,p).y-5)continue;
                 int x=int((p.x+2048)/4),z=int((p.z+2048)/4),k=int(r/4)+1;
                 for(int j=max(0,z-k);j<=min(N-1,z+k);j++)
                     for(int i=max(0,x-k);i<=min(N-1,x+k);i++){

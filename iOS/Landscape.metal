@@ -68,7 +68,9 @@ float3 haze(float3 c,float3 p,constant Frame& f){
     return mix(c,horizon(f),amount*.91);
 }
 fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
-                           depth2d<float> shadowTex [[texture(0)]]) {
+                           depth2d<float> shadowTex [[texture(0)]],texture2d<float> mouths [[texture(2)]]) {
+    constexpr sampler cut(coord::normalized,address::clamp_to_edge,filter::linear);
+    if(in.land>.5&&mouths.sample(cut,in.world.xz/4096+.5).r>.54)discard_fragment();
     if(f.params.y<0 && in.world.y<-.05)discard_fragment();
     float3 n=normalize(in.normal);
     float lit=saturate(dot(n,f.light.xyz))*visibility(in.world,n,f,shadowTex);
@@ -83,7 +85,7 @@ fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]]
         float strength=max(lines.x,lines.y)*(1-smoothstep(.65,2.4,max(footprint.x,footprint.y)));
         c=mix(c,float3(.61,.98,.84),strength*.39);
     }
-    return float4(haze(c,in.world,f),1);
+    return float4(haze(c,in.world,f),f.eye.w<0?.32:1.0);
 }
 fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
                          depth2d<float> shadowTex [[texture(0)]],texture2d<float> mirror [[texture(1)]]) {
@@ -107,7 +109,7 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
     float3 c=bed*(.19+.81*f.sun.w)*(.66+.34*sunlit);
     c=mix(c,reflected,.235+.68*pow(saturate(1-dot(v,n)),3.0));
     c+=float3(1,.902,.684)*shine*(.25+.72*f.sun.w);
-    return float4(haze(c,in.world,f),1);
+    return float4(haze(c,in.world,f),f.eye.w<0?.24:1.0);
 }
 
 // Mirrors ca::road::PaveVertex, 56 bytes with no SIMD padding.
@@ -188,7 +190,11 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     }else if(mat==3)base=type==7?float3(.47,.33,.20):(type==8?float3(.415,.36,.32):float3(.302,.31,.314));
     else if(mat==4)base=m>.8?float3(.268,.457,.204):float3(.52,.51,.47);
     else if(mat==5)base=float3(.225,.248,.262);
-    else if(mat==6)base=chalk;
+    else if(mat==6||mat==10)base=chalk;
+    else if(mat==11||mat==12)base=float3(.55,.555,.545);
+    else if(mat==13)base=float3(.95,.123,.07);
+    else if(mat==14)base=float3(1,.74,.085);
+    if(mat==12&&f.eye.w<0)discard_fragment();
     float3 n=normalize(in.n);
     float3 groundNormal=normalize(cross(dfdy(in.p),dfdx(in.p))+float3(0,.0000001,0));
     if(n.y>.9&&mat!=5&&mat!=6)n=groundNormal.y<0?-groundNormal:groundNormal;
@@ -196,6 +202,18 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     float3 ambient=mix(float3(.16,.226,.34),float3(.615,.664,.722),f.sun.w);
     float3 beam=mix(float3(.12,.16,.215),float3(.71,.633,.49),f.sun.w);
     float3 color=(base+g)*(ambient+beam*lit);
+    if(mat==0&&type<7){
+        float wear=grain(float2(x*2,y*.17))*.065;
+        float patch=1-smoothstep(.0,.032,abs(fract(y*.048+grain(worldUV*.33)*.02)-.5));
+        color+=(wear-patch*.048)*(.22+.78*f.sun.w);
+    }
+    if(mat>=15&&mat<=20){
+        int signal=(mat-15)%3;
+        float phase=fmod(f.params.x+float((mat-15)/3)*12.0,24.0);
+        int phaseIndex=phase<9.0?2:(phase<11.0?1:0);
+        float3 lamp=signal==0?float3(1,.07,.02):(signal==1?float3(1,.65,.03):float3(.01,1,.43));
+        color=lamp*(signal==phaseIndex?1.35:.12);
+    }
     if((type<4||type==8)&&mat<=4){
         float slot=floor(y/32);
         float lateral=type==8?.34:w-.88;
@@ -204,11 +222,14 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
         float glow=exp(-(dx*dx+dy*dy)*(type==8?.046:.017));
         color+=(base+.14)*float3(1,.737,.402)*(1-f.sun.w)*glow*1.54;
     }
+    if(mat==10)color+=.14*(1-f.sun.w);
     if(mat==6)color=mix(float3(1.35,1.18,.72),color,f.sun.w);
     if(in.section.w!=0){
-        float3 accent=in.section.w<0?float3(1,.212,.14):float3(.08,1,.756);
+        float3 accent=in.section.w<0?float3(1,.212,.14):float3(.1,1,.37);
         color=mix(color,accent,(mat==8||mat==9||a>=w-.22)?.87:.37);
         if(mat==8&&length(uv)<.60)color=float3(.06,.115,.174);
     }
-    return float4(haze(color,in.p,f),1);
+    float alpha=(in.section.w!=0&&mat!=8&&mat!=9)?.67:1.0;
+    if(f.eye.w<0&&in.section.w==0)color=mix(color,float3(.22,.67,.88),.18);
+    return float4(haze(color,in.p,f),alpha);
 }

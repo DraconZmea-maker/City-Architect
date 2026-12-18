@@ -1,5 +1,6 @@
 #pragma once
 #import <MetalKit/MetalKit.h>
+#include <unordered_map>
 #include "../Core/RoadMesh.hpp"
 
 namespace ca {
@@ -59,7 +60,10 @@ class Renderer {
     id<MTLLibrary> library;
     id<MTLCommandQueue> queue;
     id<MTLRenderPipelineState> landPS,treesPS,depthLand,depthTrees,waterPS,skyPS,roadPS,depthRoad;
-    RoadBuffer streets,proposal;
+    RoadBuffer proposal;
+    unordered_map<uint64_t,RoadBuffer> streets;
+    id<MTLTexture> portalMask;
+    bool editing=false;
     id<MTLDepthStencilState> test;
     id<MTLTexture> shadowMap,reflection,reflectionDepth;
     id<MTLBuffer> treeBuffer;
@@ -70,7 +74,14 @@ class Renderer {
         d.vertexFunction=[library newFunctionWithName:vs];
         if(fs){
             d.fragmentFunction=[library newFunctionWithName:fs];
-            d.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
+            auto color=d.colorAttachments[0];
+            color.pixelFormat=MTLPixelFormatBGRA8Unorm;
+            if(![fs isEqualToString:@"skyFS"]){
+                color.blendingEnabled=YES;
+                color.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
+                color.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+                color.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            }
         }
         d.depthAttachmentPixelFormat=MTLPixelFormatDepth32Float;
         NSError *error=nil;
@@ -111,7 +122,8 @@ class Renderer {
                CameraFrame camera,bool depthOnly,bool mirrored){
         auto e=[cmd renderCommandEncoderWithDescriptor:desc];
         u.vp=depthOnly?u.lightVP:camera.projection();
-        u.eye=vec(camera.eye,1);u.right=vec(camera.right*camera.tx,0);
+        bool xray=editing&&!mirrored&&!depthOnly&&(editor.underground||editor.level<0);
+        u.eye=vec(camera.eye,xray?-1.f:1.f);u.right=vec(camera.right*camera.tx,0);
         u.up=vec(camera.up*camera.ty,0);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
         u.params.y=mirrored?-1:1;
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];
@@ -120,15 +132,16 @@ class Renderer {
             [e setRenderPipelineState:skyPS];
             [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [e setFragmentTexture:shadowMap atIndex:0];
+            [e setFragmentTexture:portalMask atIndex:2];
         }else{
             [e setDepthBias:1.0 slopeScale:1.7 clamp:.001];
         }
         [e setDepthStencilState:test];
         [e setRenderPipelineState:(depthOnly?depthLand:landPS)];
-        land.draw(e);
+        if(!xray)land.draw(e);
         [e setRenderPipelineState:(depthOnly?depthTrees:treesPS)];
         [e setVertexBuffer:treeBuffer offset:0 atIndex:2];
-        for(auto g:groups){
+        if(!xray)for(auto g:groups){
             if(!depthOnly){
                 V delta=g.center-camera.eye;
                 float z=dot(delta,camera.forward);
@@ -140,12 +153,16 @@ class Renderer {
             pine.draw(e,g.count);
         }
         [e setRenderPipelineState:(depthOnly?depthRoad:roadPS)];
-        streets.draw(e,camera,depthOnly);
+        for(auto &item:streets)item.second.draw(e,camera,depthOnly);
         if(!depthOnly&&!mirrored){
             proposal.draw(e,camera,false);
             [e setRenderPipelineState:waterPS];
             [e setFragmentTexture:reflection atIndex:1];
             water.draw(e);
+            if(xray){
+                [e setRenderPipelineState:landPS];
+                land.draw(e);
+            }
         }
         [e endEncoding];
     }
@@ -153,11 +170,64 @@ public:
     Surface surface;
     road::Editor editor;
     void rebuildStreets(){
-        road::Geometry mesh(surface);mesh.streets(editor.graph);
-        streets.upload(dev,mesh);
-        reloadForest();
+        const auto &g=editor.graph;
+        unordered_map<uint64_t,RoadBuffer> next;
+        vector<uint64_t> nodeKey;
+        auto combine=[](uint64_t h,uint64_t v){return (h^v)*1099511628211ULL;};
+        auto cache=[&](uint64_t key,auto build){
+            auto it=streets.find(key);
+            if(it!=streets.end()){next.emplace(key,std::move(it->second));return;}
+            road::Geometry mesh(surface);build(mesh);next[key].upload(dev,mesh);
+        };
+        for(size_t i=0;i<g.nodes.size();i++){
+            uint64_t key=1469598103934665603ULL;
+            for(int id:g.nodes[i].edges)key=combine(key,g.edges[id].uid*2+(g.edges[id].from==int(i)));
+            nodeKey.push_back(key);
+            if(g.nodes[i].edges.size()>1)cache(key,[&](auto &m){m.junction(g,int(i));});
+        }
+        for(size_t i=0;i<g.edges.size();i++){
+            auto &e=g.edges[i];
+            uint64_t key=combine(combine(e.uid,nodeKey[e.from]),nodeKey[e.to]);
+            // Re-evaluate pier exclusions when another road passes below this span.
+            bool elevated=false;
+            for(V p:e.path)if(p.y>surface.ground(p.x,p.z)+2){elevated=true;break;}
+            if(elevated)for(auto &other:g.edges){
+                if(e.uid==other.uid)continue;
+                bool nearSpan=false;
+                for(V p:e.path){
+                    for(V q:other.path)if(p.y-q.y>4&&road::flat(p-q)<36){nearSpan=true;break;}
+                    if(nearSpan)break;
+                }
+                if(nearSpan)key=combine(key,other.uid);
+            }
+            cache(key,[&](auto &m){m.segment(g,int(i));});
+        }
+        streets.swap(next);next.clear();
+        updatePortals();reloadForest();
+    }
+    void updatePortals(){
+        constexpr int n=2048;
+        vector<uint8_t> mask(n*n);
+        for(const auto &e:editor.graph.edges){
+            float w=e.frontage();
+            for(size_t i=0;i<e.path.size();i++){
+                V p=e.path[i];float inside=surface.ground(p.x,p.z)-p.y;
+                if(inside<.07f||inside>5.45f)continue;
+                V axis=road::tangent(e.path,i);
+                for(float x=-w;x<=w;x+=.9f)for(float t=-1.6f;t<=1.6f;t+=.8f){
+                    V q=p+road::side(axis)*x+axis*t;
+                    int a=int(q.x*.5f+1024),b=int(q.z*.5f+1024);
+                    if(a>=0&&a<n&&b>=0&&b<n)mask[b*n+a]=255;
+                }
+            }
+        }
+        auto desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:n height:n mipmapped:NO];
+        desc.usage=MTLTextureUsageShaderRead;desc.storageMode=MTLStorageModeShared;
+        portalMask=[dev newTextureWithDescriptor:desc];
+        [portalMask replaceRegion:MTLRegionMake2D(0,0,n,n) mipmapLevel:0 withBytes:mask.data() bytesPerRow:n];
     }
     void rebuildProposal(bool visible){
+        editing=visible;
         road::Geometry mesh(surface);
         if(visible)mesh.preview(editor,clamp(camera.distance*.014f,1.2f,11.f));
         proposal.upload(dev,mesh);
@@ -178,13 +248,13 @@ public:
         ds.depthWriteEnabled=YES;ds.depthCompareFunction=MTLCompareFunctionLess;
         test=[dev newDepthStencilStateWithDescriptor:ds];
         land.upload(dev,surface.land);pine.upload(dev,surface.pine);water.upload(dev,surface.water);
-        reloadForest();
-        return queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
+        updatePortals();reloadForest();
+        return portalMask&&queue&&roadPS&&depthRoad&&test&&landPS&&treesPS&&depthLand&&depthTrees&&skyPS&&waterPS&&treeBuffer
             &&land.vertices&&land.indices&&pine.vertices&&pine.indices&&water.vertices&&water.indices;
     }
     void reloadForest(){
         groups.clear();
-        road::Clearance clearance(editor.graph);
+        road::Clearance clearance(editor.graph,&surface);
         vector<Tree> bins[256],ordered;
         for(auto t:surface.trees){
             if(clearance.covered(t.placement.x,t.placement.z))continue;

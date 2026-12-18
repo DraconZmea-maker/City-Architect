@@ -12,9 +12,8 @@
     roadQuote.textAlignment=NSTextAlignmentRight;
     [roadPanel addSubview:roadStats];[roadPanel addSubview:roadHint];[roadPanel addSubview:roadQuote];
     roadActions=[NSMutableArray array];
-    NSArray *names=@[@"Прямая",@"Кривая",@"Ломаная",@"Свободно",@"Замена",@"Снос",@"Привязки",@"Отменить действие",@"Сбросить проект",@"Подтвердить",@"Закрыть"];
-    NSArray *symbols=@[@"arrow.up.right",@"scribble.variable",@"point.3.connected.trianglepath.dotted",@"pencil.tip",
-        @"arrow.triangle.2.circlepath",@"trash",@"scope",@"arrow.uturn.backward",@"xmark",@"checkmark",@"chevron.down"];
+    NSArray *names=@[@"Траектория",@"Параметры",@"Ниже",@"Выше",@"Под землёй",@"Снос",@"Привязки",@"Отменить действие",@"Сбросить проект",@"Подтвердить",@"Закрыть"];
+    NSArray *symbols=@[@"arrow.up.right",@"slider.horizontal.3",@"minus",@"plus",@"square.3.layers.3d",@"trash",@"scope",@"arrow.uturn.backward",@"xmark",@"checkmark",@"chevron.down"];
     for(int i=0;i<11;i++){
         UIButton *b=[self button:nil symbol:symbols[i] action:@selector(toolPress:) primary:i==9];
         b.accessibilityLabel=names[i];b.tag=i;
@@ -44,13 +43,15 @@
         place(catalog,b,7+185*(i%3),7+59*(i/3),180,54);[catalogItems addObject:b];
     }
     snaps=plate();[self.view addSubview:snaps];
-    NSArray *options=@[@"К дорогам и узлам",@"Сетка 8 м",@"Углы через 15°"];
-    for(int i=0;i<3;i++){
-        place(snaps,label(options[i],15,UIFontWeightMedium,cloud()),16,9+i*42,177,33);
-        UISwitch *sw=[UISwitch new];sw.tag=i;sw.on=i==0;sw.onTintColor=mint();
+    NSArray *options=@[@"К дорогам",@"Сетка 8 м",@"Углы 15°",@"К узлам",@"Параллели и 90°",@"К высоте"];
+    for(int i=0;i<6;i++){
+        CGFloat x=13+(i%2)*202,y=10+(i/2)*44;
+        place(snaps,label(options[i],14,UIFontWeightMedium,cloud()),x,y,135,33);
+        UISwitch *sw=[UISwitch new];sw.tag=i;sw.on=i==0||i==3||i==5;sw.onTintColor=mint();
         [sw addTarget:self action:@selector(snapChange:) forControlEvents:UIControlEventValueChanged];
-        place(snaps,sw,203,10+i*42,51,31);
+        place(snaps,sw,x+138,y,51,31);
     }
+    [self buildTrajectory];
     plainButton=[self button:@"На равнину" symbol:@"mountain.2.fill" action:@selector(plainView) primary:NO];
     plainButton.backgroundColor=ink();plainButton.layer.cornerRadius=12;
     [self.view addSubview:plainButton];
@@ -68,9 +69,9 @@
     roadEntry.frame=CGRectMake(cx-62,bot-51,124,48);
     roadPanel.frame=CGRectMake(cx-w/2,bot-h,w,h);
     roadSelect.frame=CGRectMake(7,5,61,44);
-    roadStats.frame=CGRectMake(76,4,w-264,22);
+    roadStats.frame=CGRectMake(76,4,w-337,22);
     roadHint.frame=CGRectMake(76,25,w-92,21);
-    roadQuote.frame=CGRectMake(w-190,4,177,22);
+    roadQuote.frame=CGRectMake(w-257,4,244,22);
     CGFloat actionWidth=48,toolWidth=(w-14-4*actionWidth)/7;
     for(int i=0;i<11;i++){
         CGFloat x=7+MIN(i,7)*toolWidth+MAX(i-7,0)*actionWidth;
@@ -78,18 +79,20 @@
     }
     plainButton.frame=CGRectMake(CGRectGetMaxX(s)-239,s.origin.y+10,142,44);
     catalog.frame=CGRectMake(cx-282,bot-h-196,564,186);
-    snaps.frame=CGRectMake(cx+w/2-270,bot-h-145,270,135);
+    snaps.frame=CGRectMake(cx+w/2-420,bot-h-154,417,142);
+    trajectory.frame=CGRectMake(cx-296,bot-h-196,592,186);
+    tune.frame=CGRectMake(cx-200,bot-h-195,400,184);
 }
 -(void)plainView{
-    engine->target={-430,300,0,1.06f,242};
-    snaps.hidden=catalog.hidden=YES;
+    engine->target={-430,300,0,1.21f,engine->editor.mode>=ca::road::Clover?735.f:242.f};
+    [self closePopups];
 }
 -(void)toggleRoads{
     editingRoads=!editingRoads;
     if(!editingRoads)engine->editor.reset();
     [self syncPanels];[self updateRoadUI];
 }
--(void)chooseRoad{snaps.hidden=YES;catalog.hidden=!catalog.hidden;}
+-(void)chooseRoad{BOOL visible=catalog.hidden;[self closePopups];catalog.hidden=!visible;}
 -(void)setRoadType:(UIButton*)sender{
     auto &r=engine->editor;r.kind=int(sender.tag);
     if(r.mode==ca::road::Remove)r.mode=ca::road::Replace;
@@ -100,15 +103,27 @@
     if(sw.tag==0)r.snapRoad=sw.on;
     if(sw.tag==1)r.grid=sw.on;
     if(sw.tag==2)r.angles=sw.on;
+    if(sw.tag==3)r.snapNode=sw.on;
+    if(sw.tag==4)r.snapParallel=sw.on;
+    if(sw.tag==5)r.snapHeight=sw.on;
     [self updateRoadUI];
 }
 -(void)toolPress:(UIButton*)sender{
     auto &r=engine->editor;
-    int i=int(sender.tag);catalog.hidden=YES;
-    if(i==6){snaps.hidden=!snaps.hidden;return;}
-    snaps.hidden=YES;
-    if(i<6){
-        if(i!=int(r.mode)){r.reset();r.mode=static_cast<ca::road::Mode>(i);}
+    int i=int(sender.tag);
+    BOOL modesClosed=trajectory.hidden,optionsClosed=tune.hidden,snapsClosed=snaps.hidden;
+    [self closePopups];
+    if(i==0){trajectory.hidden=!modesClosed;return;}
+    if(i==1){[self syncAdjust];tune.hidden=!optionsClosed;return;}
+    if(i==6){snaps.hidden=!snapsClosed;return;}
+    if(i==2||i==3){
+        r.level=std::clamp(r.level+(i==2?-2.f:2.f),-36.f,36.f);
+        r.refresh(engine->surface);
+    }else if(i==4){
+        if(r.level<0){r.underground=false;r.level=0;r.refresh(engine->surface);}
+        else r.underground=!r.underground;
+    }else if(i==5){
+        r.reset();r.mode=ca::road::Remove;
     }else if(i==7){if(r.undo(engine->surface))engine->rebuildStreets();}
     else if(i==8)r.reset();
     else if(i==9){
@@ -124,18 +139,23 @@
     auto &r=engine->editor;
     engine->rebuildProposal(editingRoads);
     engine->showGrid=editingRoads&&r.grid;
-    roadTap.enabled=editingRoads;
+    controlDrag.enabled=editingRoads;roadTap.enabled=editingRoads;
     trace.enabled=editingRoads&&r.mode==ca::road::Free;
     if(!editingRoads)return;
     for(int i=0;i<9;i++){
         catalogItems[i].backgroundColor=[mint() colorWithAlphaComponent:i==r.kind?.24:.045];
     }
+    for(UIButton *item in modeItems)item.backgroundColor=[mint() colorWithAlphaComponent:item.tag==int(r.mode)?.26:.064];
     for(int i=0;i<7;i++){
-        BOOL active=i==int(r.mode)||(i==6&&(r.snapRoad||r.grid||r.angles));
+        BOOL active=i==0||(i==4&&(r.underground||r.level<0))||(i==5&&r.mode==ca::road::Remove)
+                   ||(i==6&&(r.snapRoad||r.grid||r.angles||r.snapNode||r.snapHeight||r.snapParallel));
         UIButton *b=roadActions[i];UIButtonConfiguration *cfg=b.configuration;
+        if(i==0)cfg.image=[UIImage systemImageNamed:@"chevron.up.rectangle"];
+        if(i==0)cfg.attributedTitle=[[NSAttributedString alloc] initWithString:[modeNames[int(r.mode)] stringByAppendingString:@" ⌄"] attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:10 weight:UIFontWeightBold]}];
         cfg.baseBackgroundColor=active?(i==5?UIColor.systemRedColor:mint()):[UIColor colorWithWhite:1 alpha:.105];
         cfg.baseForegroundColor=active&&i!=5?ink():cloud();b.configuration=cfg;
     }
+    roadActions[2].enabled=roadActions[3].enabled=!r.structure()&&r.mode!=ca::road::Remove&&r.mode!=ca::road::Replace;
     roadActions[7].enabled=!r.history.empty()||!r.points.empty()||r.selected>=0||r.error;
     roadActions[8].enabled=!r.points.empty()||r.selected>=0||r.error;
     roadActions[9].enabled=r.ready()&&trace.state!=UIGestureRecognizerStateChanged&&trace.state!=UIGestureRecognizerStateBegan;
@@ -145,14 +165,30 @@
     cfg.image=catalogIcons[kind];cfg.title=@"⌄";cfg.imagePadding=2;roadSelect.configuration=cfg;
     NSString *name=[NSString stringWithUTF8String:k.name];
     roadStats.text=[NSString stringWithFormat:@"%@  ·  %.0f м  ·  %d км/ч  ·  %d ₽/м",name,k.width,k.speed,k.rate];
-    roadQuote.text=r.length>0?[NSString stringWithFormat:@"%.0f м   ·   %d ₽",r.length,r.cost]:@"";
+    if(r.structure()){
+        if(r.mode==ca::road::Circle){
+            int radii[]={14,22,34,48};
+            roadStats.text=[NSString stringWithFormat:@"Кольцо    ·    радиус %d м",radii[r.ringSize]];
+        }else roadStats.text=[NSString stringWithFormat:@"%@    ·    поворот %.0f°",modeNames[int(r.mode)],r.rotation*180/ca::pi];
+    }else{
+        NSString *height=[NSString stringWithFormat:@"%+.0f м",r.level];
+        if(r.automatic)height=@"Автомост";
+        if(r.mode==ca::road::Parallel)height=[NSString stringWithFormat:@"Сдвиг %+.0f м · выс. %+.0f м",r.offset,r.level];
+        roadStats.text=[NSString stringWithFormat:@"%@   ·   %@",roadStats.text,height];
+    }
+    roadQuote.text=r.length>0?[NSString stringWithFormat:@"%.0f м  ·  %.0f°  ·  %d ₽",r.length,r.structure()?r.rotation*180/ca::pi:r.angle,r.cost]:@"";
+    if(r.mode==ca::road::Circle&&r.length>0)roadQuote.text=[NSString stringWithFormat:@"%.0f м  ·  %d ₽",r.length,r.cost];
     roadHint.textColor=r.error?UIColor.systemOrangeColor:mint();
     NSString *hint=@"";
     if(r.error)hint=[NSString stringWithUTF8String:r.error];
+    else if(r.mode==ca::road::Circle)hint=@"Коснитесь узла или свободного места. Размер — в параметрах";
+    else if(r.structure())hint=@"Выберите центр, перетащите метку и настройте поворот";
+    else if(r.mode==ca::road::Parallel)hint=@"Коснитесь участка. Смещение и сторона — в параметрах";
+    else if(r.mode==ca::road::Complex)hint=@"Укажите три или больше точек. Тяните метки для правки";
     else if(r.mode==ca::road::Remove)hint=r.ready()?@"Снести выделенный участок? Подтвердите галочкой":@"Коснитесь дороги для сноса";
     else if(r.mode==ca::road::Replace)hint=r.ready()?@"Проверьте новый тип и подтвердите замену":@"Выберите тип слева и коснитесь дороги";
     else if(r.ready())hint=r.mode==ca::road::Free||r.mode==ca::road::Chain?
-        @"Добавьте точки или нажмите ✓ для строительства":@"Коснитесь карты для изменения конца или нажмите ✓";
+        @"Добавьте точки или нажмите ✓ для строительства":@"Перетащите любую точку или нажмите ✓ для строительства";
     else if(r.mode==ca::road::Free)hint=@"Зажмите и рисуйте или расставляйте точки касаниями";
     else if(r.points.empty())hint=@"Коснитесь карты для начала. Слева — каталог дорог";
     else if(r.mode==ca::road::Curve&&r.points.size()==1)hint=@"Задайте изгиб, затем укажите конец дороги";
@@ -164,6 +200,34 @@
     if(size.width<=0||size.height<=0||!CGRectContainsPoint(canvas.bounds,p))return NO;
     auto f=engine->camera.frame(engine->surface,size.width/size.height);
     auto hit=ca::road::pick(engine->surface,f,p.x/size.width,p.y/size.height);
+    auto &r=engine->editor;
+    // Project grade-separated paths into screen space before terrain snapping.
+    if(!r.structure()&&(r.selecting()||(r.snapHeight&&(r.snapRoad||r.snapNode)))){
+        float best=11.f;
+        bool below=r.underground||r.level<0;
+        auto project=[&](ca::V v){
+            ca::V d=v-f.eye;
+            float z=ca::dot(d,f.forward);
+            return ca::V{float(size.width*(.5f+.5f*ca::dot(d,f.right)/(z*f.tx))),z,
+                         float(size.height*(.5f-.5f*ca::dot(d,f.up)/(z*f.ty)))};
+        };
+        for(const auto &edge:r.graph.edges){
+            const auto &line=edge.path;
+            for(size_t i=1;i<line.size();i++){
+                float delta=line[i].y-engine->surface.ground(line[i].x,line[i].z);
+                if(delta<-.5f&&!below)continue;
+                if(!r.snapRoad&&!r.selecting()&&i!=1&&i+1!=line.size())continue;
+                auto a=project(line[i-1]),b=project(line[i]);if(a.y<1||b.y<1)continue;
+                ca::V point{float(p.x),0,float(p.y)};
+                float t=ca::road::fraction(point,a,b);
+                float d=ca::road::flat(a+(b-a)*t-point);
+                if((below&&delta<-.5f)||(!below&&delta>.5f))d*=.74f;
+                if(d<best){
+                    best=d;hit=line[i-1]+(line[i]-line[i-1])*t;
+                }
+            }
+        }
+    }
     if(hit)*outPoint=*hit;
     return hit.has_value();
 }
@@ -172,7 +236,7 @@
 }
 -(void)mapTap:(UITapGestureRecognizer*)g{
     if(!editingRoads||g.state!=UIGestureRecognizerStateEnded)return;
-    if(!catalog.hidden||!snaps.hidden){catalog.hidden=snaps.hidden=YES;return;}
+    if(!catalog.hidden||!snaps.hidden||!trajectory.hidden||!tune.hidden){[self closePopups];return;}
     ca::V q;
     if([self terrainPoint:[g locationInView:canvas] result:&q])
         engine->editor.tap(engine->surface,q,[self snapRadius]);
@@ -186,7 +250,10 @@
         r.reset();[self updateRoadUI];return;
     }
     CGPoint point=[g locationInView:canvas];
-    if(g.state==UIGestureRecognizerStateBegan){r.reset();snaps.hidden=catalog.hidden=YES;}
+    if(g.state==UIGestureRecognizerStateBegan){
+        if(!r.carry)r.reset();
+        r.carry=false;[self closePopups];
+    }
     ca::V v;
     if(!CGRectContainsPoint(roadPanel.frame,point)&&[self terrainPoint:point result:&v]){
         bool end=g.state==UIGestureRecognizerStateEnded;
