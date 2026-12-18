@@ -5,9 +5,8 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 app="$out/Payload/CityArchitect.app"
 mkdir -p "$app" dist
-if [[ -d /Applications/Xcode_16.4.app/Contents/Developer && -z "${DEVELOPER_DIR:-}" ]]; then
-    export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
-fi
+sw_vers -productVersion
+uname -m
 xcodebuild -version
 xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall Tests/world.cpp -o "$out/test"
 "$out/test"
