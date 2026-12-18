@@ -23,7 +23,7 @@ cp iOS/Info.plist "$app/"
 plutil -lint "$app/Info.plist"
 sips -z 120 120 iOS/Icon.png --out "$app/Icon60@2x.png" >/dev/null
 sips -z 180 180 iOS/Icon.png --out "$app/Icon60@3x.png" >/dev/null
-xcrun lipo -verify_arch arm64 "$app/CityArchitect"
+xcrun lipo "$app/CityArchitect" -verify_arch arm64
 test -s "$app/default.metallib"
 test -x "$app/CityArchitect"
 ipa="$PWD/dist/City-Architect-0.01-unsigned.ipa"
