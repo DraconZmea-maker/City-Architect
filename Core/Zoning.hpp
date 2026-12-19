@@ -78,8 +78,8 @@ inline bool buildable(const Surface &s,const Plot &p){
 struct Blueprint {
     int model=-1,tone=0,rotation=0;
     uint64_t anchor=0;
-    int recipe=-1,parking=0;
-    bool operator==(Blueprint b)const{return parking==b.parking&&recipe==b.recipe&&model==b.model&&tone==b.tone&&rotation==b.rotation&&anchor==b.anchor;}
+    int recipe=-1,parking=0,plant=-1;
+    bool operator==(Blueprint b)const{return plant==b.plant&&parking==b.parking&&recipe==b.recipe&&model==b.model&&tone==b.tone&&rotation==b.rotation&&anchor==b.anchor;}
 };
 struct Edit {
     vector<pair<uint64_t,Blueprint>> plans;

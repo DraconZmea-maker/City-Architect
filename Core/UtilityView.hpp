@@ -1,0 +1,113 @@
+#pragma once
+#include "Utilities.hpp"
+#include "Mobility.hpp"
+namespace ca::utility {
+inline bool groundLayer(int n){return n>=8&&n<=11;}
+inline bool networkLayer(int n){return n==2||n==4||n==6||n==13;}
+inline void paint(System &u,District &d,array<uint8_t,1024> &map){
+    if(!u.layer||u.painted==u.layer)return;
+    u.painted=u.layer;
+    if(groundLayer(u.layer)){
+        for(int i=0;i<1024;i++){
+            auto &v=u.terrain[i];
+            float x=u.layer==8?v.air:u.layer==9?v.soil:u.layer==10?v.river:v.aquifer/5400;
+            map[i]=uint8_t(clamp(x*255.f,0.f,255.f));
+        }
+    }
+    for(auto &entry:d.lots){
+        auto &b=entry.second;auto &m=b.meter;
+        int n=-1;
+        if(u.layer==1||u.layer==3||u.layer==5)n=int(m.ratio((u.layer-1)/2)*100);
+        if(u.layer==7)n=m.got[1]>0?int(m.quality*100):-2;
+        if(u.layer==12)n=b.design.plant>=0?int(m.wear):-2;
+        if(n!=b.overlay){b.overlay=n;d.dirty.insert(b.tile());}
+    }
+}
+inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,const Surface &s,float time){
+    auto near=[&](V v,float radius=0.f){
+        V delta=v-f.eye;float z=dot(delta,f.forward);
+        return z> -radius&&z<1700+radius&&fabsf(dot(f.right,delta))<z*f.tx+2*radius+35&&fabsf(dot(f.up,delta))<z*f.ty+2*radius+35;
+    };
+    bool underground=u.tool>=0||networkLayer(u.layer);
+    V palette[]={{1,.84f,.12f},{.16f,.66f,1},{1,.35f,.08f},{1,.96f,.45f}};
+    auto segment=[&](V x,V y,float width,V color,int mat){
+        V axis=y-x;float l=road::len(axis);
+        if(l<.01f)return;
+        V right=unit(road::side(axis)),up=unit(cross(axis,right))*(-1.f);
+        a.shapes[city::Block].push_back({vec((x+y)*.5f-up*width*.5f,1),vec(right*width,0),vec(up*width,0),vec(axis,0),vec(color,float(mat))});
+    };
+    auto line=[&](V x,V y,int c,bool overhead,V tint,bool highlight){
+        float dist=road::flat(y-x);
+        if(!near((x+y)*.5f,dist*.5f))return;
+        int n=max(1,int(ceilf(dist/(overhead?36.f:9.f))));
+        V prev{};
+        for(int j=0;j<=n;j++){
+            V v=x+(y-x)*(float(j)/n);
+            v=road::onGround(s,v);
+            V axis=unit(road::horizontal(y-x));a.face(v,axis);
+            if(overhead&&!underground){
+                float height=c==3?12:6;
+                a.part({0,height*.5f,0},{.35f,height,.35f},{.32f,.36f,.42f},9);
+                a.part({0,height-.32f,0},{4,.27f,.32f},{.55f,.6f,.68f},9);
+                v.y+=height;
+            }else{
+                v=v+road::side(axis)*(float(c%3)-1)*1.45f;v.y+=1+c*.27f;
+                if(j==0||j==n){
+                    a.face(v,axis);a.part({0,0,0},{1.6f,.8f,1.6f},tint,19,city::Tube);
+                }
+            }
+            if(j){
+                if(overhead&&!underground){
+                    for(float k:{-1.6f,1.6f})segment(prev+road::side(axis)*k,v+road::side(axis)*k,.09f,{.16f,.19f,.23f},0);
+                }else segment(prev,v,highlight?1.55f:.86f,tint,19);
+            }
+            prev=v;
+        }
+    };
+    for(auto &edge:u.net.arcs){
+        int c=edge.channel;
+        bool overhead=edge.run>=0&&lines[u.runs[edge.run].type].depth<0;
+        if(!underground&&!overhead)continue;
+        if(!underground&&edge.station)continue;
+        if(underground&&u.tool<0&&u.layer!=13&&c%3!=u.layer/2-1)continue;
+        V tint=edge.load()>.95f?V{1,.05f,.04f}:palette[c]*(edge.use>0?1.f:.64f);
+        bool selected=edge.run>=0&&u.selection==edge.run;
+        line(u.net.nodes[edge.a].p,u.net.nodes[edge.b].p,c,overhead,selected?V{1,.05f,.04f}:tint,selected);
+    }
+    if(u.tool>=0&&u.start){
+        a.face(*u.start,{1,0,0});a.part({0,2,0},{2,4,2},{.3f,1,.62f},19,city::Tube);
+        if(u.end)line(*u.start,*u.end,lines[u.tool].channel,false,{.3f,1,.62f},true);
+    }
+    if(underground)return;
+    for(Key k:u.plants){
+        auto &b=d.lots.at(k);auto &m=b.meter;int t=b.design.plant;
+        if(!near(b.center,25))continue;
+        a.face(b.center,b.facing());
+        if(t==Wind){
+            for(int j=0;j<3;j++){
+                float angle=j*2*pi/3+(m.rate>0?time*1.52f:0);
+                a.part({4.3f*sinf(angle),19+4.3f*cosf(angle),-.6f},{.52f,8.6f,.18f},{.94f,.95f,.97f},0,city::Block,pi*.5f,angle);
+            }
+        }
+        if(m.rate<=0)continue;
+        a.part({8,2,-4.45f},{1.1f,.41f,.14f},{1,.74f,.25f},17);
+        if(t<=Nuclear||t==Biomass){
+            for(int i=0;i<4;i++){
+                float h=fmodf(time*2+i*2,8.f),r=1.1f+.15f*h;
+                a.part({(t==Nuclear?5.8f:3.6f)+.36f*h,(t==Nuclear?15:17+t%4)+h,t==Nuclear?3.f:7.f},{r,r*.8f,r},
+                    t==Nuclear?V{.84f,.89f,.91f}:V{.42f,.44f,.47f},0,city::Tube);
+            }
+        }else if(t>=Intake&&t!=Tower&&t!=Tank){
+            a.part({4,2.25f+t%3,3},{4,.15f,.23f},{.91f,.93f,.96f},0,city::Block,time);
+        }
+    }
+    for(Key k:u.alerts){
+        auto &b=d.lots.at(k);
+        if(!near(b.center,25)||road::flat(f.eye-b.center)>340)continue;
+        a.face(b.center,b.back);
+        float h=max(b.height()+3,b.design.plant>=0?24.f:0.f);
+        a.part({0,h,0},{.76f,2.4f,.76f},{1,.35f,.05f},19);
+        a.part({0,h-2,0},{.8f,.8f,.8f},{1,.35f,.05f},19);
+    }
+}
+}

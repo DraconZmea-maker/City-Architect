@@ -63,11 +63,16 @@
     BOOL complete=a.phase==ca::city::Phase::Ready;
     residentList.enabled=complete&&engine->population.places.count(inspected);
     upgradeButton.enabled=complete&&a.level<5&&district.active.size()<district.limit;
+    if(a.design.plant>=0&&complete){
+        utilityKey=inspected;financeTab=26;[self openFinance];return;
+    }
     int stamp=(a.roadUID?0:10000)+int(a.phase)*1000+int(a.progress*100)+100*a.level;
+    if(complete)stamp+=20000*((engine->networks.last+1)%10000);
     if(shownPhase==stamp&&!a.design.parking)return;
     shownPhase=stamp;propertyPanel.hidden=NO;
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     propertyName.text=[NSString stringWithFormat:@"«%@» · %llu",str(ca::city::series[a.style]),(unsigned long long)(inspected%10000)];
+    if(a.design.plant>=0)propertyName.text=str(ca::utility::catalog[a.design.plant].title);
     if(a.design.parking)propertyName.text=str(ca::city::parkingNames[a.design.parking]);
     if(a.production.recipe>=0)propertyName.text=str(ca::trade::recipes[a.production.recipe].title);
     NSString *state=str(ca::city::phases[int(a.phase)]);
@@ -83,6 +88,12 @@
         for(auto &v:engine->trafficSim.agents)if(v.step==ca::traffic::Parked&&v.goal.site==a.key)++present;
         capacity=[NSString stringWithFormat:@"Свободно %d · занято %d · резерв %d",total-assigned,present,assigned-present];
         upgradeButton.enabled=NO;
+    }
+    if(complete&&!a.design.parking){
+        auto &m=a.meter;
+        state=[NSString stringWithFormat:@"%s · ⚡ %.0f%% · 💧 %.0f%% · ◉ %.0f%%",engine->networks.warning(a,engine->population,engine->economy),100*m.ratio(0),100*m.ratio(1),100*m.ratio(2)];
+        propertyFacts.text=[NSString stringWithFormat:@"%@ · ур. %d · %d этаж. · %d м²\n%@\n%@\n⚡ %.1f / %.1f кВт · %lld ₽\n💧 %.2f / %.2f м³/ч · %lld ₽\n◉ %.2f / %.2f м³/ч · %lld ₽\nСостояние %d%% · качество воды %.0f%%",str(ca::city::types[a.kind].title),a.level,a.floors(),a.area(),capacity,state,m.got[0],m.need[0],m.bill[0],m.got[1],m.need[1],m.bill[1],m.got[2],m.need[2],m.bill[2],a.condition,m.got[1]>0?100*m.quality:0];
+        return;
     }
     propertyFacts.text=[NSString stringWithFormat:@"%@\n%@\nУровень %d / 5   ·   Этажей %d\nУчасток %d м²  ·  Подъезд %@\nПроектная вместимость\n%@\nСостояние здания %d%%",
         a.design.parking?@"Городская парковка":str(ca::city::types[a.kind].title),state,a.level,a.floors(),a.area(),access?@"есть":@"⚠ потерян",capacity,a.condition];
@@ -101,5 +112,16 @@
     }];
 }
 -(void)removeSite{
-    engine->district.demolish(engine->zones,inspected);[self dismissProperty];
+    auto &w=*engine;
+    if(w.district.demolish(w.zones,inspected)){
+        for(auto it=w.industry.orders.begin();it!=w.industry.orders.end();){
+            auto job=(it++)->second;
+            if(job.from==inspected||job.to==inspected)w.industry.release(job,false,w.economy,w.population,w.district,w.trafficSim);
+        }
+        w.district.reconcile(w.surface,w.zones,&w.editor.graph);
+        w.trafficSim.updatePorts(w.editor.graph,w.zones,w.district);
+        w.population.sync(w.trafficSim,w.district);w.economy.sync(w.population,w.district,w.trafficSim);
+        w.industry.sync(w.economy,w.trafficSim);
+    }
+    [self dismissProperty];
 }

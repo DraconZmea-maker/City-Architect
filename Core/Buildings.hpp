@@ -1,6 +1,6 @@
 #pragma once
 #include "Zoning.hpp"
-#include "Products.hpp"
+#include "UtilityTypes.hpp"
 
 namespace ca::city {
 using zone::Use;
@@ -45,6 +45,8 @@ struct Site {
     float width=0,depth=0,low=0,base=0,progress=0;
     Phase phase=Phase::Waiting;
     Production production{};
+    utility::Meter meter{};
+    bool blackout=false;
     bool municipal=false,paid=false;
     int overlay=-1;
     int tile()const{return zone::bucket(center,128);}
@@ -54,24 +56,32 @@ struct Site {
     bool office()const{return use==Use::Office||use==Use::HighOffice;}
     bool home()const{return kind<=Rowhouse;}
     int floors()const{
-        if(design.parking)return 1;
+        if(design.parking||design.plant>=0)return 1;
         int n=types[kind].floors;
         if(min(width,depth)<=8&&n>=12)return 10+style+(level-1)/2;
         return n+(n>=3?style+(level-1)/2:0);
     }
     float story()const{return industrial()?5.6f:office()?3.85f:shop()&&use!=Use::Mixed?4.15f:3.15f;}
-    float height()const{return story()*floors();}
+    float height()const{return design.plant==utility::Wind?27:design.plant>=0?18:story()*floors();}
     float span()const{return min(width-1.8f,width*(.72f+.035f*style));}
     float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
-    float setback()const{return -.5f*depth+(depth-length())*.65f;}
+    float setback()const{return design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
     int bays()const{
         if(design.parking)return 7;
-        return !design.rotation&&width>=16&&depth*.5f+setback()>=5.15f&&key==frontageKey?int(width*.37f/2.48f):0;
+        return width>=16&&depth*.5f+setback()>=5.15f&&key==frontageKey?int(width*.37f/2.48f):0;
     }
-    V stall(int j)const{return point((j-3)*2.95f,design.parking==3?-3.85f:.07f,7.f);}
-    V ramp()const{return point(0,.08f,-10.5f);}
+    V facing()const{
+        V dir=back;for(int i=0;i<design.rotation;i++)dir=road::side(dir)*(-1);
+        return dir;
+    }
+    V local(float x,float y,float z)const{
+        V f=facing();return center-road::side(f)*x+f*z+V{0,y,0};
+    }
+    V stall(int j)const{return local((j-3)*2.95f,design.parking==3?-3.85f:.07f,7.f);}
+    V ramp()const{return local(0,.08f,-10.5f);}
     int area()const{return int(land.size())*64;}
     int units(bool residential)const{
+        if(design.plant>=0)return residential?0:utility::catalog[design.plant].jobs;
         if(design.parking)return 0;
         int n=floors();
         if(use==Use::Mixed)n=residential?n-1:1;
@@ -141,7 +151,7 @@ struct District {
     }
     bool fits(const Grid &z,const Site &a)const{
         if(!z.byKey.count(a.key))return false;
-        // A rear parcel needs a continuous approach through the same column.
+        if(a.key!=a.frontageKey)return false;
         for(uint64_t k=a.frontageKey;k<=a.key;k++){
             auto node=z.byKey.find(k);
             if(node==z.byKey.end()||!z.available(node->second)||
@@ -163,6 +173,7 @@ struct District {
     Site allocate(const Surface &s,Grid &z,int first,const unordered_set<uint64_t> &taken,const zone::Blueprint *manual=nullptr)const{
         const Plot &p=z.plots[first];
         Site a;a.key=p.key;a.roadUID=p.roadUID;a.use=p.use;
+        if(p.depth!=1||!p.roadUID)return a;
         a.design=manual?*manual:z.plan(a.key);
         if(a.design.model>=0)a.use=types[a.design.model/4].use;
         uint32_t seed=scramble(uint32_t(p.key>>24)*467u+uint32_t(p.key));
@@ -204,7 +215,7 @@ struct District {
         a.kind=pickKind(a.use,cols,rows,seed>>5);
         a.style=int((seed>>11)%4);
         if(a.design.model>=0){a.kind=Kind(a.design.model/4);a.style=a.design.model%4;}
-        if(a.industrial()&&!a.design.parking){
+        if(a.industrial()&&!a.design.parking&&a.design.plant<0){
             a.production.recipe=a.design.recipe;
             if(a.production.recipe<0){
                 constexpr int defaults[]={23,17,13,trade::stores+6,trade::stores,30};
@@ -214,7 +225,7 @@ struct District {
         a.frontageKey=p.key-uint64_t(p.depth-1);
         a.threshold=a.entrance();
         const Plot &firstRow=z.plots[z.byKey.at(a.frontageKey)];
-        a.streetGate=road::onGround(s,firstRow.center-a.back*4.22f);
+        a.streetGate=road::onGround(s,firstRow.center+p.axis*(a.width*.5f-4)-a.back*4.22f);
         return a;
     }
     // Only an explicit transaction may retire a built property on street edits.
@@ -242,8 +253,21 @@ struct District {
     void retire(Grid &z,uint64_t k){
         auto it=lots.find(k);if(it==lots.end())return;
         int t=it->second.tile();dirty.insert(t);tiles[t].erase(k);
-        for(auto id:it->second.land){z.paint.erase(id);z.plans.erase(id);}
-        lots.erase(it);++generation;
+        auto &a=it->second;
+        unordered_set<uint64_t> cleared(a.land.begin(),a.land.end());
+        z.nearby(a.center,hypotf(a.width,a.depth)*.5f+6,[&](int i){
+            if(zone::overlap(a.bounds(),zone::box(z.plots[i])))cleared.insert(z.plots[i].key);
+        });
+        for(auto id:cleared){
+            z.write(id,Use::Vacant);z.plans.erase(id);
+            if(z.byKey.count(id))z.plots[z.byKey.at(id)].state=State::Unbuilt;
+        }
+        // Old undo records must never repaint a retired parcel.
+        auto prune=[&](auto &v){v.erase(remove_if(v.begin(),v.end(),[&](auto &r){return cleared.count(r.first);}),v.end());};
+        for(auto &stack:{&z.history,&z.future})for(auto &r:*stack){prune(r.previous);prune(r.plans);}
+        active.erase(remove(active.begin(),active.end(),k),active.end());
+        pending.erase(remove(pending.begin(),pending.end(),k),pending.end());
+        lots.erase(it);++generation;++z.revision;
     }
     void reconcile(const Surface &s,Grid &z,const road::Graph *network=nullptr){
         if(seen==z.revision)return;
@@ -273,7 +297,7 @@ struct District {
                             auto &e=*span.edge;V v=span.v,w=span.w;
                             V q=v+(w-v)*road::fraction(a.streetGate,v,w);
                             float score=fabsf(road::flat(a.streetGate-q)-e.frontage())+fabsf(a.streetGate.y-q.y);
-                            if(score<best&&dot(a.center-q,a.back)>0){best=score;a.roadUID=e.uid;}
+                            if(score<best&&dot(a.center-q,unit(road::horizontal(a.center-a.streetGate)))>0){best=score;a.roadUID=e.uid;}
                         }
                     }
                 }
@@ -342,12 +366,7 @@ struct District {
     }
     bool demolish(Grid &z,uint64_t key){
         auto it=lots.find(key);if(it==lots.end()||it->second.phase==Phase::Waiting)return false;
-        auto &a=it->second;
-        active.erase(remove(active.begin(),active.end(),key),active.end());
-        ++generation;a.paid=false;a.municipal=false;a.phase=Phase::Waiting;a.progress=0;a.level=1;a.condition=80;
-        if(a.design.model<0)a.style=(a.style+1+int(rebuilds++%3))%4;
-        a.threshold=a.entrance();
-        pending.push_front(key);demand=-4;mark(z,a);return true;
+        retire(z,key);return true;
     }
     bool upgrade(Grid &z,uint64_t key){
         auto it=lots.find(key);if(it==lots.end()||active.size()>=limit)return false;
@@ -396,26 +415,39 @@ struct Placement {
         last=q;pointed=true;valid=false;preview=sample();preview.center=road::onGround(s,q);
         preview.center.y+=.2f;preview.base=preview.center.y;preview.low=preview.base-.25f;
         int i=z.pick(q);
-        if(i<0){reason=z.reason(s,graph,q);return;}
+        if(i<0){reason="Нет доступа к автомобильной дороге";return;}
         auto &p=z.plots[i];
         if(p.use!=Use::Vacant||p.state!=State::Unbuilt){reason="Участок занят. Сначала сотрите зону";return;}
         int n=plotSize(preview.kind);
+        if(p.depth>n){reason="Нет доступа к автомобильной дороге";return;}
         for(int dy=0;dy<n&&dy<p.depth;dy++)for(int dx=0;dx<n&&dx<=p.column;dx++){
             auto it=z.byKey.find(p.key-dy-dx*16);if(it==z.byKey.end())continue;
             choice.anchor=it->first;
             auto candidate=district.allocate(s,z,it->second,{},&choice);
             if(candidate.land.empty()||find(candidate.land.begin(),candidate.land.end(),p.key)==candidate.land.end())continue;
             preview=std::move(candidate);preview.phase=Phase::Ready;
+            if(!utility::allowed(choice.plant,preview.center,s)){reason="Нужен берег водоёма";return;}
+            if(choice.rotation&&(preview.design.parking||preview.industrial()||preview.bays())){
+                V gate=preview.center-preview.facing()*(preview.depth*.5f);
+                auto near=graph.closest(gate,20,true);
+                if(near.index<0||!zone::accessible(graph.edges[near.index])||
+                   fabsf(road::flat(near.p-gate)-graph.edges[near.index].frontage())>2||
+                   dot(unit(road::horizontal(gate-near.p)),preview.facing())<.85f){
+                    reason="Нет доступа к автомобильной дороге";return;
+                }
+                preview.streetGate=road::onGround(s,gate);preview.roadUID=graph.edges[near.index].uid;
+            }
             valid=true;reason="Можно строить · подтвердите";return;
         }
+        if(p.depth>1){reason="Нет доступа к автомобильной дороге";return;}
         reason=n==3?"Нужны 3 × 3 свободные клетки на ровной земле":n==2?"Нужны 2 × 2 свободные клетки на ровной земле":"Недоступный участок";
     }
     bool commit(Grid &z){
-        if(!valid)return false;
+        if(!valid||!preview.roadUID||preview.key!=preview.frontageKey)return false;
         z.selectTool(zone::Single);z.setUse(preview.use);z.selected=choice;
         for(auto key:preview.land){
             auto i=z.byKey.find(key);
-            if(i==z.byKey.end()||!z.available(i->second)||z.plots[i->second].use!=Use::Vacant){z.clear();z.selected={};return false;}
+            if(i==z.byKey.end()||!z.available(i->second)||z.plots[i->second].state!=State::Unbuilt||z.plots[i->second].use!=Use::Vacant){z.clear();z.selected={};return false;}
             z.choose(i->second);
         }
         bool result=z.apply();z.selected={};valid=false;pointed=false;return result;

@@ -67,7 +67,18 @@ inline void industryTests(const ca::Surface &s){
         assert(!sim.launch(a.gate,trip.to,traffic::Compact,0,person,&trip.path));
         for(int i=0;i<2200&&sim.events.empty();i++)sim.advance(s,.1f,b.center);
         assert(!sim.events.empty()&&sim.agents.front().step==traffic::Parked);
-        sim.events.clear();sim.cancel(person);sim.step(s,.1f,b.center);
+        sim.events.clear();
+        auto &v=sim.agents.front();auto parked=v.goal;auto &lane=sim.net.lanes.at(parked.track);
+        assert(sim.depart(v,parked,{parked.track,lane.length()},{parked.track}));
+        bool backward=false,forward=false;
+        for(int i=0;i<1000&&v.step!=traffic::Travel;i++){
+            V pos=v.p;sim.step(s,.05f,b.center);
+            V moved=road::horizontal(v.p-pos);if(road::flat(moved)<.001f)continue;
+            float alignment=dot(unit(moved),v.heading);assert(fabsf(alignment)>.97f);
+            backward|=alignment<0;forward|=alignment>0;
+        }
+        assert(backward&&forward&&v.step==traffic::Travel);
+        sim.cancel(person);sim.step(s,.1f,b.center);
     }
     auto &mill=e.firms.at(2).goods;
     market.produce(s,2,e,p,d);assert(mill.qty[t::Logs]==4&&mill.qty[t::Board]==12);
@@ -107,7 +118,7 @@ inline void industryTests(const ca::Surface &s){
     market.release(order,false,e,p,d,sim);market.release(order,false,e,p,d,sim);
     assert(!e.escrow&&shop.cash==beforeRefund&&!shop.goods.incoming[t::Milk]&&e.total()==e.initial);
     auto stream=t::snapshot(market,e,sim,p);
-    assert(stream.find("CA-TRADE 9 ")==0&&stream.find("END ")!=string::npos);
+    assert(stream.find("CA-TRADE 10 ")==0&&stream.find("END ")!=string::npos);
     g={};refresh();assert(!d.lots.at(1).roadUID&&p.people[person].work==2&&p.places.at(1).occupied==1);
     printf("Industry | alley protection, depletion, production, local freight, import/export, retail OK | deliveries %d | drift %lld\n",market.totals.delivered,e.total()-e.initial);
 }

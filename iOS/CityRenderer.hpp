@@ -57,6 +57,8 @@ struct CityRenderer {
                 array<size_t,ShapeCount> first{};
                 for(int i=0;i<ShapeCount;i++)first[i]=kit.parts[i].size();
                 kit.build(site,target);
+                if(site.blackout)for(int i=0;i<ShapeCount;i++)
+                    for(size_t j=first[i];j<kit.parts[i].size();j++)kit.parts[i][j].detail.w=-1;
                 if(site.overlay==-1)continue;
                 float v=site.overlay*.01f;
                 V shade=v<0?V{.28f,.33f,.38f}:V{min(1.f,1.84f*(1-v)),min(.90f,1.65f*v)+.06f,.16f};

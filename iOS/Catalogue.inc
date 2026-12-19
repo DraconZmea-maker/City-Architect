@@ -73,24 +73,27 @@
     }
     extraTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(extraPoint:)];
     extraTap.delegate=self;[canvas addGestureRecognizer:extraTap];extraTap.enabled=NO;
-    [self buildFlow];
+    [self buildFlow];[self buildUtilities];
 }
 -(void)layoutExtras:(CGRect)s{
     CGFloat cx=CGRectGetMidX(s),bot=CGRectGetMaxY(s)-6;
-    CGFloat step=MIN(93.,(s.size.width-355)/4);
-    NSArray<UIButton*> *items=@[roadEntry,zoneEntry,buildEntry,flowEntry];
-    for(int i=0;i<4;i++)items[i].frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
+    CGFloat step=MIN(93.,(s.size.width-355)/5);
+    NSArray<UIButton*> *items=@[roadEntry,zoneEntry,buildEntry,flowEntry,utilityEntry];
+    utilityPanel.frame=CGRectMake(cx-302,bot-65,604,65);
+    for(int i=0;i<5;i++)items[i].frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
     distanceText.frame=CGRectMake(s.origin.x+6,bot-47,129,40);
     modelList.frame=CGRectMake(s.origin.x+5,s.origin.y+5,208,s.size.height-10);
     modelDetail.frame=CGRectMake(CGRectGetMaxX(s)-221,CGRectGetMidY(s)-170,216,340);
     galleryHint.frame=CGRectMake(cx-145,bot-29,290,24);placePanel.frame=CGRectMake(cx-272,bot-62,544,62);
-    flowPanel.frame=CGRectMake(cx-304,bot-99,608,99);
+    flowPanel.frame=CGRectMake(cx-304,bot-108,608,108);
     flowSettings.frame=CGRectMake(cx-278,CGRectGetMidY(s)-162,556,324);
 }
 -(void)syncExtra{
     BOOL off=inMenu||!settings.hidden;
     BOOL show=engine->gallery,placeMode=engine->placement.active,flow=engine->trafficMap;
-    BOOL extra=show||placeMode||flow;
+    BOOL wiring=engine->networks.tool>=0;
+    BOOL extra=show||placeMode||flow||wiring;
+    utilityEntry.hidden=off||roadEntry.hidden||extra;utilityPanel.hidden=off||!wiring;
     buildEntry.hidden=flowEntry.hidden=roadEntry.hidden||extra;
     modelList.hidden=modelDetail.hidden=galleryHint.hidden=off||!show;
     placePanel.hidden=off||!placeMode;flowPanel.hidden=off||!flow||!flowSettings.hidden;
@@ -99,14 +102,16 @@
         inspectTap.enabled=NO;
         if(show||!flowSettings.hidden)hud.hidden=timePanel.hidden=YES;
     }
-    extraTap.enabled=!off&&(placeMode||flow)&&flowSettings.hidden;
+    extraTap.enabled=!off&&(placeMode||flow||wiring)&&flowSettings.hidden;
     canvas.userInteractionEnabled=!off&&flowSettings.hidden;
 }
 -(void)closeExtra{
+    engine->networks.tool=-1;engine->networks.resetTool();
     engine->gallery=engine->placement.active=engine->trafficMap=false;
     flowSettings.hidden=YES;[self syncPanels];
 }
 -(void)openLibrary{
+    if(engine->placement.choice.plant>=0)engine->placement.choice={0,0,0,0};
     engine->placement.active=false;engine->gallery=true;[self syncPanels];[self describeModel];
 }
 -(void)filterModels:(UIButton*)sender{
@@ -129,7 +134,7 @@
     modelList.contentSize=CGSizeMake(208,y+6);modelList.contentOffset=CGPointZero;
 }
 -(void)loadModel:(UIButton*)sender{
-    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
+    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.plant=-1;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
     choice.model=idx<1000?idx:(idx%3==0?ca::city::Plant:idx%3==1?ca::city::Factory:ca::city::Works)*4+idx%4;engine->galleryScale=1;[self describeModel];
 }
 -(void)setTone:(UISegmentedControl*)sender{
@@ -165,20 +170,27 @@
 -(void)updatePlacement{
     auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
     placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
-    if(a.choice.parking)payerButton.hidden=YES;
+    if(a.choice.parking||a.choice.plant>=0)payerButton.hidden=YES;
+    if(a.valid&&a.choice.plant==ca::utility::Well&&engine->networks.terrain[ca::utility::cell(a.preview.center)].maxVolume==0){
+        a.valid=false;placeHint.text=@"Нет водоносного слоя";placeHint.textColor=UIColor.systemOrangeColor;
+    }
     if(a.valid){
         auto &bank=engine->economy;auto q=bank.quote(a.preview);
-        if(municipal||a.choice.parking)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
+        if(municipal||a.choice.parking||a.choice.plant>=0)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
         else{
             BOOL ok=engine->district.pressure[ca::city::market(a.preview.use)]&&bank.developers>=q.price;
             placeHint.text=[NSString stringWithFormat:@"Частные средства %lld ₽\n%@",q.price,ok?@"Из казны 0 ₽ · подтвердите":@"Нет спроса или финансирования"];
             if(!ok)placeHint.textColor=UIColor.systemOrangeColor;
         }
     }
+    if(a.valid&&a.choice.plant>=0){
+        auto &spec=ca::utility::catalog[a.choice.plant];auto price=engine->economy.quote(a.preview);
+        placeHint.text=[NSString stringWithFormat:@"%s · %lld ₽\n%d %@ · %lld ₽/мес.",spec.title,price.price,spec.cap,a.choice.plant<10?@"кВт":@"м³/ч",price.upkeep];
+    }
     if(a.valid&&(a.choice.recipe>=0||a.choice.parking)){
         auto &v=a.preview;
         int resource=a.choice.parking?-1:ca::trade::recipes[a.choice.recipe].source;
-        if(v.frontageKey!=v.key||v.design.rotation){
+        if(v.frontageKey!=v.key){
             a.valid=false;placeHint.text=@"Нужен первый ряд с воротами к улице";
         }else if(resource>=0&&!engine->industry.resources.sample(engine->surface,v.center,resource,engine->population.day()).remaining){
             a.valid=false;placeHint.text=[NSString stringWithFormat:@"Нет ресурса · %s",ca::trade::minerals[resource]];
@@ -189,11 +201,11 @@
 }
 -(void)siteAction:(UIButton*)b{
     auto &a=engine->placement;
-    if(b.tag==0){[self openLibrary];return;}
+    if(b.tag==0){if(a.choice.plant>=0){[self closeExtra];[self openUtilities];}else [self openLibrary];return;}
     if(b.tag==3){[self closeExtra];return;}
     if(b.tag==4){
         if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
-        else placeHint.text=(municipal||a.choice.parking)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
+        else placeHint.text=(municipal||a.choice.parking||a.choice.plant>=0)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
         return;
     }
     if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;
@@ -206,6 +218,7 @@
     auto f=engine->camera.frame(engine->surface,size.width/size.height);
     auto q=ca::road::pick(engine->surface,f,p.x/size.width,p.y/size.height,.29f);
     if(!q)return;
+    if(engine->networks.tool>=0){[self tapUtility:*q];return;}
     if(engine->placement.active){
         engine->placement.aim(*q,engine->surface,engine->zones,engine->district,engine->editor.graph);
         [self updatePlacement];

@@ -42,7 +42,7 @@ inline constexpr const char *trucks[]={"Фургон","Бортовой","Тяж
 inline constexpr int payload[]={8,16,26,36,22,20,24,16};
 inline int rigFor(int g,int n){
     if(g==Logs)return 5;
-    if(g==Oil||g==Fuel||g==Chem)return 6;
+    if(g==Oil||g==Fuel||g==Chem||g==NaturalGas)return 6;
     if(g>=Coal&&g<=Clay)return 4;
     if(g==Milk||g==Meat||g==Cheese||g==Sausage)return 7;
     return n<=8?0:n<=16?1:n<=26?2:3;
@@ -154,6 +154,7 @@ struct Industry {
         if(int(a.workers.size())<r.staff){f.state=NoHands;return;}
         if(p.minute<f.next)return;
         if((r.a>=0&&f.available(r.a)<r.unitsA)||(r.b>=0&&f.available(r.b)<r.unitsB)){f.state=NoInput;return;}
+        if(site.meter.reliability<.15f){f.state=NoService;return;}
         int n=r.output;
         Deposit deposit;
         if(r.source>=0){
@@ -178,7 +179,7 @@ struct Industry {
         };
         add(r.product,n);if(bonus)add(r.second,bonus);
         f.produced+=n+bonus;totals.madeCount+=n+bonus;
-        ++f.cycles;f.next=p.minute+r.minutes;f.state=Running;
+        ++f.cycles;f.next=p.minute+int(ceilf(r.minutes/max(.15f,site.meter.reliability)));f.state=Running;
     }
     // Ports at a loading apron can leave in either legal direction. A buyer
     // reserves capacity before any stock is removed from the supplier.

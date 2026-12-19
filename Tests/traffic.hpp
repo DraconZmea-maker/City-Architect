@@ -110,6 +110,13 @@ inline void trafficTests(const ca::Surface &s){
     tr::Actors models;Orbit orbit{-430,300,0,1.24f,226};
     models.collect(sim,orbit.frame(s,2));
     assert(sim.stats.drawCars>0&&sim.stats.drawPeople>0);
+    // Camera frustum and adaptive visibility must not drop an enabled class
+    // completely when drawable size changes on a landscape device.
+    sim.settings.factor=.30f;
+    for(float scale:{.6f,.8f,1.f}){
+        models.collect(sim,orbit.frame(s,roundf(2556*scale)/roundf(1179*scale)));
+        assert(sim.stats.drawCars>0&&sim.stats.drawPeople>0&&sim.agents.size()==count&&net.heat==loads);
+    }
     sim.settings.cars=10;sim.settings.people=sim.settings.parked=0;models.collect(sim,orbit.frame(s,2));
     assert(sim.stats.drawPeople==0&&sim.stats.drawParked==0&&sim.agents.size()==count&&net.heat==loads);
     sim.settings.measure(14);assert(sim.settings.factor<1);

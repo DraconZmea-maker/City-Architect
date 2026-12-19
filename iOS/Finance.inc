@@ -27,7 +27,7 @@
     financePanel=plate();financePanel.hidden=YES;[self.view addSubview:financePanel];
     financeTabs=[UIScrollView new];financeTabs.showsHorizontalScrollIndicator=YES;
     place(financePanel,financeTabs,8,6,571,49);
-    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика"];
+    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Балансы ЖКХ",@"Карта ЖКХ",@"Объект"];
     CGFloat x=0;
     for(int i=0;i<int(titles.count);i++){
         NSString *title=titles[i];CGFloat width=MAX(83.,title.length*10+21);
@@ -95,13 +95,22 @@
 -(void)financeSlider:(UISlider*)sender{
     auto &e=engine->economy;
     int k=int(sender.tag),n=int(lroundf(sender.value));
-    if(k<6)e.tax(k,n);
+    auto &u=engine->networks;
+    if(k>=80&&engine->district.lots.count(utilityKey)){
+        auto &m=engine->district.lots.at(utilityKey).meter;
+        if(k==80)m.funding=n;else m.limit=n;
+    }else if(k>=70&&k<78)u.priority[k-70]=n;
+    else if(k>=62&&k<65)u.subsidy[k-62]=n;
+    else if(k>=50&&k<62)u.tariffs[(k-50)/3][(k-50)%3]=n;
+    else if(k==40)u.importLimit=n;
+    else if(k==41)u.exportLimit=n;
+    else if(k<6)e.tax(k,n);
     else if(k<21)e.funding(k-6,n);
     else if(k<25)e.subsidy(k-21,n);
     else if(k==25){loanSize=n*10000;n=loanSize;}
     else loanMonths=n;
     UILabel *v=(UILabel*)[financeBody viewWithTag:300+k];
-    v.text=[NSString stringWithFormat:@"%d %@",n,k<21?@"%":k==26?@"мес.":@"₽"];
+    v.text=[NSString stringWithFormat:@"%d %@",n,(k>=70&&k<78)?@"":(k==40||k==41)?@"кВт":(k<21||k>=62)?@"%":k==26?@"мес.":@"₽"];
     [self financeForecast];
     if(financeTab==5){
         long long total=e.aid[0]*engine->population.stats.families;
@@ -113,6 +122,7 @@
 }
 -(void)financeAction:(UIButton*)b{
     auto &e=engine->economy;int tag=int(b.tag);
+    if((tag>=60&&tag<90)||(tag>=20&&tag<=25)){engine->networks.layer=0;engine->resourceDay=-1;}
     if(tag==50){
         financeTab=10;[self showFinance];
         for(UIView *v in financeTabs.subviews)if(v.tag==10)[financeTabs scrollRectToVisible:v.frame animated:YES];
@@ -182,7 +192,7 @@
         s.tag=code;s.value=n;s.accessibilityLabel=name;
         [s addTarget:self action:@selector(financeSlider:) forControlEvents:UIControlEventValueChanged];
         place(financeBody,s,225,y,271,40);
-        auto v=label([NSString stringWithFormat:@"%d %@",code==25?n*10000:n,code<21?@"%":code==26?@"мес.":@"₽"],14,UIFontWeightBold,mint());
+        auto v=label([NSString stringWithFormat:@"%d %@",code==25?n*10000:n,(code>=70&&code<78)?@"":(code==40||code==41)?@"кВт":(code<21||code>=62)?@"%":code==26?@"мес.":@"₽"],14,UIFontWeightBold,mint());
         v.tag=300+code;v.textAlignment=NSTextAlignmentRight;place(financeBody,v,500,y,110,40);y+=43;
     };
     auto date=[](int minute){
@@ -214,9 +224,9 @@
         for(int i=0;i<6;i++)slider(str(ca::money::titles[i]),i,e.rates[i],0,30);
     }else if(financeTab==3){
         note(@"Недофинансирование замедляет движение и снижает комфорт городского жилья.");
-        for(int i:{0,14})slider(str(ca::money::services[i]),i+6,e.fund[i],0,150);
+        for(int i:{0,2,3,4,14})slider(str(ca::money::services[i]),i+6,e.fund[i],0,150);
         row(@"Состояние дорог",[NSString stringWithFormat:@"%d%%",e.wear]);
-        for(int i=1;i<14;i++)row(str(ca::money::services[i]),@"Запланировано · 0 ₽");
+        for(int i=1;i<14;i++)if(!e.active(i))row(str(ca::money::services[i]),@"Запланировано · 0 ₽");
     }else if(financeTab==4){
         row(e.cash<0?@"Экстренный кредит":@"Доступно в кредит",[NSString stringWithFormat:@"%lld ₽ · %d%% годовых",e.limit(),e.apr()],YES);
         int cap=int(e.limit()/10000);loanSize=std::min(loanSize,std::max(1,cap)*10000);
@@ -285,6 +295,8 @@
         NSArray *names=@[@"Обычная карта",@"Благосостояние",@"Цена жилья",@"Безработица",@"Активность бизнеса",@"Прибыльность"];
         note(@"Серый — без данных. Выберите здание на карте и нажмите «Отчёт» для отчёта.");
         for(int i=0;i<6;i++){action(names[i],20+i,12+305*(i%2),296);if(i%2)y+=48;}
+    }else if(financeTab>=21){
+#include "UtilityPages.inc"
     }else if(financeTab>=10){
 #include "Production.inc"
     }else{

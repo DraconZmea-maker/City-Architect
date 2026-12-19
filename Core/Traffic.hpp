@@ -268,24 +268,26 @@ struct Network {
                 auto entry=port(e,b.ramp(),false,b.key);int sidewalk=outer(e,true,b.ramp());
                 if(entry.track>=0&&sidewalk>=0)for(int j=0;j<b.bays();j++){
                     entry.space=int(spaces.size());
-                    spaces.push_back({b.stall(j),b.back,entry,0,sidewalk,false,false,false,b.design.parking,b.ramp()});
+                    spaces.push_back({b.stall(j),b.facing(),entry,0,sidewalk,false,false,false,b.design.parking,b.ramp()});
                 }
                 continue;
             }
             float plaza=b.depth*.5f+b.setback();
-            if((b.industrial()||b.shop())&&b.key==b.frontageKey&&!b.design.rotation&&b.width>=16&&plaza>=3.45f){
-                V p=b.point(-b.width*.20f,.055f,b.setback()-plaza*.5f);
+            if((b.industrial()||b.shop())&&b.key==b.frontageKey&&b.width>=16&&plaza>=3.45f){
+                V p=b.local(-b.width*.20f,.055f,b.setback()-plaza*.5f);
                 auto entry=port(e,p,false,b.key);
                 if(entry.track>=0){
                     int sidewalk=outer(e,true,p);entry.space=int(spaces.size());
-                    spaces.push_back({p,b.across,entry,0,sidewalk,false,false,true});
+                    V axis=side(b.facing())*(-1);
+                    if(dot(lanes[entry.track].axis(entry.d),axis)<0)axis=axis*(-1);
+                    spaces.push_back({p,axis,entry,0,sidewalk,false,false,true});
                 }
             }
             if(b.bays()){
                 int n=b.bays();
                 for(int j=0;j<n;j++){
-                    V p=b.point(b.width*.264f+(j+.5f-n*.5f)*2.48f,.06f,b.setback()-plaza*.5f);
-                    bay(e,p,b.back,port(e,p,false,b.key),false);
+                    V p=b.local(b.width*.264f+(j+.5f-n*.5f)*2.48f,.06f,b.setback()-plaza*.5f);
+                    bay(e,p,b.facing(),port(e,p,false,b.key),false);
                 }
             }
         }

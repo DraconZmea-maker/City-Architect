@@ -50,6 +50,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     double noticeEnd;
     size_t lastNotices;
     int noticeStamp,historyPage;
+    UIButton *utilityEntry;
+    UIView *utilityPanel;
+    UILabel *utilityHint;
+    uint64_t utilityKey;
     int resolution;
     float sensitivity;
     BOOL inMenu,displayFPS;
@@ -164,7 +168,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.09",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.10",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
@@ -272,9 +276,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [self closePopups];
     guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
     [self syncExtra];[self closeLife];
-    lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap;
+    lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap||engine->networks.tool>=0;
     financeButton.hidden=lifeBar.hidden;
-    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer);
+    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer&&!engine->networks.layer);
     payerButton.hidden=hide||!engine->placement.active;
     noticeText.hidden=YES;
     [self refreshCensus];[self updateCash];
@@ -291,7 +295,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         world.industry.attach(world.surface,world.population,world.district);
         if(world.editor.graph.edges.empty()){
             world.editor.graph.add(0,ca::road::route(world.surface,{{-2047,0,300},{-610,0,300}},ca::road::Line));
-            world.rebuildStreets();world.target.x=-560;world.target.z=300;world.target.distance=370;
+            world.editor.graph.edges.back().services=7;world.rebuildStreets();world.target.x=-560;world.target.z=300;world.target.distance=370;
         }
     }
     inMenu=NO;[self syncPanels];
@@ -310,7 +314,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)changeHour:(UISlider*)s{engine->clock.hour=s.value;}
 -(void)quality:(UISegmentedControl*)s{
     int value=int(s.selectedSegmentIndex);
-    if(s.tag==0){resolution=value;[self.view setNeedsLayout];}
+    if(s.tag==0){resolution=value;engine->trafficSim.settings.factor=1;[self.view setNeedsLayout];}
     if(s.tag==1)engine->shadows=value;
     if(s.tag==2)engine->mirrors=value;
     [NSUserDefaults.standardUserDefaults setInteger:value forKey:(@[@"scale",@"shadows",@"mirror"])[s.tag]];
@@ -387,6 +391,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
     }
 }
+#include "Utilities.inc"
 #include "Finance.inc"
 #include "Trajectory.inc"
 #include "RoadControls.inc"

@@ -4,11 +4,11 @@
 namespace ca::trade {
 enum Good {Grain,Greens,Meat,Milk,Logs,Oil,Coal,Ore,Rock,Sand,Clay,Board,Flour,Food,Sausage,Cheese,
     Fuel,Plastic,Metal,Brick,Cement,Glass,Chem,Panel,Bread,Drink,Furniture,Clothes,Goods,Electronics,
-    Tools,Parts,Pack,Wire,Textile,Machine,Count};
+    Tools,Parts,Pack,Wire,Textile,Machine,NaturalGas,AtomicFuel,Count};
 inline constexpr const char *names[]={"Зерно","Овощи","Скот","Молоко","Брёвна","Нефть","Уголь","Руда","Камень",
     "Песок","Глина","Доски","Мука","Консервы","Мясо","Сыр","Топливо","Полимеры","Металл","Кирпич","Цемент",
     "Стекло","Реагенты","Панели","Хлеб","Напитки","Мебель","Одежда","Бытовые товары","Электроника","Инструменты",
-    "Автодетали","Упаковка","Провод","Ткань","Механизмы"};
+    "Автодетали","Упаковка","Провод","Ткань","Механизмы","Природный газ","Ядерное топливо"};
 enum Resource {Field,Forest,Crude,Carbon,Iron,Stone,Silica,Earth};
 inline constexpr const char *minerals[]={"Почвы","Лес","Нефть","Уголь","Железо","Камень","Песок","Глина"};
 struct Recipe {
@@ -41,19 +41,19 @@ inline bool edible(int g){return g==Bread||g==Food||g==Cheese||g==Sausage||g==Gr
 inline bool accepts(int recipe,int g){
     switch(recipe-stores){
         case 0:return g<=Clay;
-        case 1:return g>=Panel;
+        case 1:return g>=Panel&&g<=Machine;
         case 2:return edible(g)||g==Flour;
         case 3:return g==Milk||g==Meat||g==Cheese||g==Sausage;
         case 4:return g==Oil||g==Fuel;
         case 5:return g==Grain;
-        case 6:return true;
+        case 6:return g<=Machine;
         default:return false;
     }
 }
-inline int base(int g){return g<=Clay?26:g<=Panel?52:80;}
+inline int base(int g){return g==AtomicFuel?2200:g==NaturalGas?42:g<=Clay?26:g<=Panel?52:80;}
 using Basket=array<int,Count>;
-enum Status {Idle,Running,NoLand,NoHands,NoInput,Full,NoRoad,NoCash,Closed};
-inline constexpr const char *statuses[]={"Ожидание","Выпуск","Нет ресурса","Нет работников","Нужно сырьё","Склад заполнен","Нет подъезда","Нет средств","Закрыто"};
+enum Status {Idle,Running,NoLand,NoHands,NoInput,Full,NoRoad,NoCash,Closed,NoService};
+inline constexpr const char *statuses[]={"Ожидание","Выпуск","Нет ресурса","Нет работников","Нужно сырьё","Склад заполнен","Нет подъезда","Нет средств","Закрыто","Нет коммуникаций"};
 struct Stock {
     Basket qty{},incoming{},reserved{},unitCost{};
     int returnSpace=0;

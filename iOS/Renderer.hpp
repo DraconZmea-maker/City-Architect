@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/Industry.hpp"
+#include "../Core/UtilityView.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -125,8 +125,14 @@ class Renderer {
         if(shadowMap.width!=NSUInteger(size))shadowMap=texture(size,size,true);
         int rw=mirrors?w/(mirrors==1?4:2):1;
         int rh=mirrors?h/(mirrors==1?4:2):1;
-        if(reflection.width!=NSUInteger(rw)||reflection.height!=NSUInteger(rh)){
-            reflection=texture(rw,rh,false);reflectionDepth=texture(rw,rh,true);
+        if(!reflectionDepth||reflection.width!=NSUInteger(rw)||reflection.height!=NSUInteger(rh)){
+            // Keep the last complete pair if a larger drawable temporarily
+            // leaves insufficient private memory for a reflection target.
+            auto color=texture(rw,rh,false);auto depth=texture(rw,rh,true);
+            if(color&&depth){reflection=color;reflectionDepth=depth;}
+            else if(!reflection||!reflectionDepth){
+                reflection=texture(1,1,false);reflectionDepth=texture(1,1,true);
+            }
         }
     }
     static MTLRenderPassDescriptor* pass(id<MTLTexture> depth,id<MTLTexture> color){
@@ -148,7 +154,7 @@ class Renderer {
         u.vp=depthOnly?u.lightVP:camera.projection();
         bool xray=editing&&!mirrored&&!depthOnly&&(editor.underground||editor.level<0);
         u.eye=vec(camera.eye,xray?-1.f:1.f);u.right=vec(camera.right*camera.tx,0);
-        u.up=vec(camera.up*camera.ty,industry.layer==1?1.f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
+        u.up=vec(camera.up*camera.ty,(industry.layer==1||utility::groundLayer(networks.layer))?1.f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
         u.params.y=mirrored?-1:1;
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];
         if(!depthOnly){
@@ -166,7 +172,7 @@ class Renderer {
         if(!xray)land.draw(e);
         [e setRenderPipelineState:(depthOnly?depthTrees:treesPS)];
         [e setVertexBuffer:treeBuffer offset:0 atIndex:2];
-        if(!trafficMap&&!xray&&!placement.active&&(!zoning||depthOnly||mirrored))for(auto g:groups){
+        if(networks.tool<0&&!utility::networkLayer(networks.layer)&&!trafficMap&&!xray&&!placement.active&&(!zoning||depthOnly||mirrored))for(auto g:groups){
             if(!depthOnly){
                 V delta=g.center-camera.eye;
                 float z=dot(delta,camera.forward);
@@ -179,11 +185,11 @@ class Renderer {
         }
         if(!zoning){
             [e setRenderPipelineState:(depthOnly?depthCity:cityPS)];
-            if(!trafficMap&&!xray)blocks.draw(e,camera,depthOnly,shadowExtent,this->camera.focus(surface));
+            if(!trafficMap&&!xray&&networks.tool<0&&!utility::networkLayer(networks.layer))blocks.draw(e,camera,depthOnly,shadowExtent,this->camera.focus(surface));
             if(placement.active&&!depthOnly&&!mirrored)portrait.draw(e,blocks);
-            if(!mirrored){
-                [e setRenderPipelineState:(depthOnly?depthMotion:motionPS)];mobile.draw(e,blocks);
-            }
+        }
+        if(!mirrored){
+            [e setRenderPipelineState:(depthOnly?depthMotion:motionPS)];mobile.draw(e,blocks);
         }
         [e setRenderPipelineState:(depthOnly?depthRoad:roadPS)];
         float status[2]={trafficSim.cycle(),-1.f};
@@ -231,6 +237,7 @@ public:
     traffic::Simulation trafficSim;
     life::Population population;
     trade::Industry industry;
+    utility::System networks;
     array<uint8_t,1024> distribution{};
     int resourceDay=-1,resourceKind=-1;
     const auto &visibleFreight()const{return actors.visibleTrucks;}
@@ -433,6 +440,7 @@ public:
         population.advance(trafficSim,district,elapsed,f.eye);
         economy.tick(population,district,trafficSim);
         industry.tick(surface,economy,population,district,trafficSim);
+        networks.tick(editor.graph,economy,population,district,trafficSim,industry);
         industry.visual(economy,district,trafficSim,population.minute);
         if(industry.layer==1&&(resourceDay!=population.minute/30||resourceKind!=industry.resource)){
             resourceDay=population.minute/30;resourceKind=industry.resource;
@@ -441,7 +449,8 @@ public:
                 distribution[i]=uint8_t(min(255,dep.remaining*255/4000));
             }
         }
-        if(!gallery&&!zoning){
+        utility::paint(networks,district,distribution);
+        if(!gallery){
             actors.collect(trafficSim,f);
             for(auto k:industry.operating){
                 auto it=district.lots.find(k);if(it==district.lots.end())continue;
@@ -450,6 +459,7 @@ public:
                 actors.part({0,.35f,0},{.18f,.68f,.18f},{.35f,.4f,.45f});
                 actors.part({0,.7f,0},{2.1f,.1f,.29f},{.88f,.77f,.4f},0,city::Block,trafficSim.time*2.6f);
             }
+            utility::draw(networks,district,actors,f,surface,trafficSim.time);
             mobile.upload(actors.shapes,dev);
         }
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);

@@ -65,6 +65,7 @@ struct Family {
 };
 struct Address {
     V p{};
+    int utilityStress=0,illnessRisk=0;
     int reserved=0,waiting=0;
     int edge=-1,capacity=0,apartments=0,jobs=0,occupied=0,sector=0,qualification=0;
     bool cafe=false,closed=false;int rent=0;
@@ -158,6 +159,7 @@ struct Population {
     deque<Snapshot> history;
     array<int,11> completed{};
     array<vector<Id>,12> schedule;
+    int servicePenalty=0;
     uint64_t generation=~uint64_t(0),topology=~uint64_t(0);
     int minute=510,speed=1,baseline=0,lastArrival=480,arrived=0,departed=0,births=0,deaths=0;
     int activeCount=0,admission=0,lastCensus=-1;
@@ -279,7 +281,7 @@ struct Population {
             }
             if(places.count(k)){
                 auto &old=places.at(k);
-                a.rent=old.rent;a.closed=old.closed;a.jobs=min(a.jobs,old.jobs);
+                a.utilityStress=old.utilityStress;a.illnessRisk=old.illnessRisk;a.rent=old.rent;a.closed=old.closed;a.jobs=min(a.jobs,old.jobs);
                 a.reserved=old.reserved;a.waiting=old.waiting;a.occupied=old.occupied;a.families=std::move(old.families);a.workers=std::move(old.workers);
             }
             if(a.capacity)homes.push_back(k);
@@ -288,6 +290,10 @@ struct Population {
             streets.push_back(k);next.emplace(k,std::move(a));
         }
         places.swap(next);
+        for(auto it=pending.begin();it!=pending.end();){
+            if(!places.count(it->second.key)){sim.cancel(it->first);it=pending.erase(it);}
+            else ++it;
+        }
         // Only disturbed occupants need reassignment on demolition or disconnection.
         for(auto &item:next){
             auto &a=item.second;
@@ -541,7 +547,7 @@ struct Population {
         if(shops.empty())v[Food]=70;
         else if(p.doing!=Groceries&&p.doing!=Dining)v[Food]=max(18,v[Food]-1);
         // Safety, education and future utility/service hooks stay neutral.
-        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9-families[p.family].stress));
+        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9-families[p.family].stress-places.at(p.home).utilityStress));
     }
     void household(Family &h){
         int total=0;h.income=0;
@@ -569,7 +575,7 @@ struct Population {
             if(age==15)p.education=1;
             if(age==19||age==23)p.education=uint8_t(min(3,p.education+int(seed%3!=0)));
             if(age==65)quit(p);
-            p.health=uint8_t(max(20,100-age/3-int(seed%8)));
+            p.health=uint8_t(max(20,100-age/3-int(seed%8)-places.at(p.home).illnessRisk));
         }
         if(p.moving&&(p.goal==Arrive||p.goal==Depart))return;
         if(age>=105||(age>69&&int(seed%36500)<age-69)){death(p,sim);return;}
@@ -675,7 +681,7 @@ struct Population {
         }
         int n=max(1,s.count);s.average=years/n;s.happy=joy/n;
         s.delta=s.count-baseline;stats=s;
-        int housing=92+min(20,s.vacancies)-min(110,340*s.beds/(n+19))-s.unemployment()/5;
+        int housing=92-servicePenalty+min(20,s.vacancies)-min(110,340*s.beds/(n+19))-s.unemployment()/5;
         int work=18+min(68,2*s.jobless)+min(14,s.count/10);
         auto &d=district.pressure;
         d={pct(housing),pct(housing-8+min(12,s.count/8)),pct(housing-21+min(26,s.count/10)),

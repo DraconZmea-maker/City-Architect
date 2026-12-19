@@ -26,7 +26,12 @@ struct Actors {
         float len=a.length(),w=a.kind==Bike?.57f:a.kind==Lorry?2.31f:a.kind==SUV?1.96f:a.kind==Compact?1.65f:1.81f;
         bool truck=a.kind==Lorry,bike=a.kind==Bike;
         float height=truck?1.18f:bike?.62f:a.kind==Van?1.52f:a.kind==SUV?.98f:.77f;
-        part({0,.23f+height*.5f,0},{w,height,len*.96f},paint);
+        bool semi=a.rig==3&&flat(a.trailer)>.5f;
+        auto trailerFrame=[&](){face(a.p+(a.heading-a.trailer)*2.15f,a.trailer);};
+        if(semi){
+            trailerFrame();part({0,.85f,-len*.14f},{w,.78f,len*.67f},chrome,9);
+            face(a.p,a.heading);part({0,.23f+height*.5f,len*.338f},{w,height,len*.29f},paint);
+        }else part({0,.23f+height*.5f,0},{w,height,len*.96f},paint);
         if(bike){
             part({0,1.12f,0},{.43f,.62f,.35f},rubber,0,city::Block,0,.32f);
             part({0,1.54f,.16f},{.35f,.33f,.37f},paint,0,city::Tube);
@@ -47,7 +52,9 @@ struct Actors {
                 }else{
                     V box=a.rig==7?V{.91f,.98f,1}:a.rig==4?V{.88f,.54f,.15f}:a.rig==3?paint:chrome;
                     float h=a.rig==4?1.15f:a.rig==1?.88f:a.rig==3?2.63f:2.47f;
+                    if(semi)trailerFrame();
                     part({0,1.38f+h*.5f,-len*.14f},{w,h,len*.67f},box,9);
+                    if(semi)face(a.p,a.heading);
                     if(a.rig==7)part({0,3.14f,len*.21f},{1.22f,.57f,.34f},chrome);
                 }
             }
@@ -64,13 +71,16 @@ struct Actors {
             float x=w*.342f;
             if(!parked){
                 part({x*sign,.71f,len*.481f},{w*.212f,.14f,.04f},{1,.938f,.74f},17);
+                if(semi)trailerFrame();
                 part({x*sign,.69f,-len*.481f},{w*.24f,.15f,.043f},{1,.036f,.011f},a.braking?18:17);
+                if(semi)face(a.p,a.heading);
                 if(sign*a.indicator>0&&fmodf(time,.76f)<.38f)
                     for(float end:{-1.f,1.f})part({sign*w*.46f,.79f,end*len*.49f},{.11f,.105f,.047f},{1,.48f,.02f},18);
             }
             if(lod==2)continue;
             for(float end:{-1.f,1.f}){
                 if(bike&&sign<0)continue;
+                if(semi){if(end<0)trailerFrame();else face(a.p,a.heading);}
                 float r=truck?.44f:.31f;
                 float steer=end>0?clamp(a.steering*4,-.48f,.48f):0;
                 V c{bike?0.f:sign*w*.469f,r,len*end*(bike?.355f:.317f)};
@@ -120,10 +130,19 @@ struct Actors {
             face(sp.p,sp.axis);
             for(float t:{-2.92f,2.92f})part({0,.065f,t},{2.28f,.04f,.12f},{.83f,.87f,.88f});
         }
+        // Keep a visible representative of each enabled class when adaptive
+        // thinning would otherwise discard the whole group.
+        bool seen[3]={};
         for(auto &a:sim.agents){
             if(a.step==Done)continue;
             float dist=road::len(a.p-f.eye);bool parked=a.step==Parked;
-            if(!visible(a.p)||!sim.settings.shown(a.id,a.foot,parked,dist))continue;
+            if(!visible(a.p))continue;
+            auto &cfg=sim.settings;
+            int group=a.foot?0:parked?1:2;
+            if(!cfg.shown(a.id,a.foot,parked,dist)){
+                if(seen[group]||dist>(a.foot?cfg.walkRange:cfg.carRange)||!(a.foot?cfg.people:parked?cfg.parked:cfg.cars))continue;
+            }
+            seen[group]=true;
             if(a.freight)visibleTrucks.push_back({a.p+V{0,1.7f,0},a.freight});
             if(a.person&&a.person<0x40000000u&&!parked)visiblePeople.push_back({a.p+V{0,.88f,0},a.person});
             int level=a.foot?sim.settings.humans:sim.settings.vehicles;

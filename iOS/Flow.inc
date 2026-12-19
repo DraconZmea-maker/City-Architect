@@ -1,10 +1,10 @@
 -(void)buildFlow{
     flowPanel=plate();[self.view addSubview:flowPanel];
-    flowStats=label(nil,14,UIFontWeightSemibold,cloud());flowStats.numberOfLines=2;place(flowPanel,flowStats,12,4,472,39);
-    flowHint=label(nil,12,UIFontWeightMedium,mint());place(flowPanel,flowHint,12,69,580,25);
+    flowStats=label(nil,12,UIFontWeightSemibold,cloud());flowStats.numberOfLines=3;place(flowPanel,flowStats,12,4,480,49);
+    flowHint=label(nil,12,UIFontWeightMedium,mint());place(flowPanel,flowHint,12,77,580,25);
     NSArray *titles=@[@"Свободно",@"Умеренно",@"Плотно",@"Пробка"];
     NSArray *colors=@[mint(),UIColor.systemYellowColor,UIColor.systemOrangeColor,UIColor.systemRedColor];
-    for(int i=0;i<4;i++)place(flowPanel,label([@"●  " stringByAppendingString:titles[i]],12,UIFontWeightBold,colors[i]),12+i*116,42,112,26);
+    for(int i=0;i<4;i++)place(flowPanel,label([@"●  " stringByAppendingString:titles[i]],12,UIFontWeightBold,colors[i]),12+i*116,53,112,26);
     place(flowPanel,[self button:nil symbol:@"slider.horizontal.3" action:@selector(trafficSettings) primary:NO],499,9,46,46);
     place(flowPanel,[self button:nil symbol:@"chevron.down" action:@selector(closeExtra) primary:YES],551,9,46,46);
     flowSettings=plate();flowSettings.hidden=YES;[self.view addSubview:flowSettings];
@@ -71,9 +71,9 @@
     [NSUserDefaults.standardUserDefaults setObject:@[@(p.cars),@(p.people),@(p.parked),@(p.carRange),@(p.walkRange),@(p.vehicles),@(p.humans),@(p.animate),@(p.automatic),@(p.mode)] forKey:@"mobility6"];
 }
 -(void)saveFlow{flowSettings.hidden=YES;[self syncPanels];}
--(void)trafficSettings{flowSettings.hidden=NO;[self syncPanels];}
+-(void)trafficSettings{flowSettings.hidden=NO;[self syncPanels];[self.view bringSubviewToFront:flowSettings];}
 -(void)openFlow{
-    engine->trafficMap=true;[self syncPanels];
+    engine->trafficMap=true;[self syncPanels];[self.view bringSubviewToFront:flowPanel];
     flowHint.text=@"Коснитесь перекрёстка для переключения светофоров";
     [self updateFlow];
 }
@@ -82,6 +82,11 @@
     int waiting=0,reserved=0;
     for(auto &n:sim.net.nodes)waiting+=n.waiting;
     for(auto &spot:sim.net.spaces)reserved+=spot.owner!=0;
-    flowStats.text=[NSString stringWithFormat:@"Агентов %d  ·  %.1f км/ч  ·  Ждут на узлах %d  ·  Свободно мест %d/%d\nВ кадре   %d авто   ·   %d пешеходов   ·   %d припарковано",
-       st.moving+st.walking+st.parked+engine->population.distantCars+engine->population.distantWalks,st.kmh,waiting,int(sim.net.spaces.size())-reserved,int(sim.net.spaces.size()),st.drawCars,st.drawPeople,st.drawParked];
+    int trucks=0;float heat=0;
+    for(auto &a:sim.agents)trucks+=a.freight&&a.step!=ca::traffic::Done;
+    for(float v:sim.net.heat)heat+=v;
+    int cars=st.moving+engine->population.distantCars,walks=st.walking+engine->population.distantWalks;
+    flowStats.text=[NSString stringWithFormat:@"Всего %d · едут %d · идут %d · стоят %d · грузовые %d\nВ кадре %d авто + %d пеш. + %d на стоянке · заданий %zu\nСеть %.0f%% · %.1f км/ч · ждут %d · свободно %d/%zu",
+        cars+walks+st.parked,cars,walks,st.parked,trucks,st.drawCars,st.drawPeople,st.drawParked,
+        engine->industry.orders.size(),heat*100/std::max<size_t>(1,sim.net.heat.size()),st.kmh,waiting,int(sim.net.spaces.size())-reserved,sim.net.spaces.size()];
 }

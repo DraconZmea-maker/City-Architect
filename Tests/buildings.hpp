@@ -113,9 +113,12 @@ inline void buildingTests(const ca::Surface &s){
         auto camera=look.frame(s,2);V v=a.point(0,1,a.setback()+a.length()/2)-camera.eye;
         assert(city.pick(camera,.5f+dot(v,camera.right)/(2*dot(v,camera.forward)*camera.tx),
                .5f-dot(v,camera.up)/(2*dot(v,camera.forward)*camera.ty),s)!=0);
-        int style=a.style;assert(city.demolish(z,key)&&a.phase==ct::Phase::Waiting);
+        auto land=a.land;assert(city.demolish(z,key)&&!city.lots.count(key));
+        city.reconcile(s,z,&ed.graph);
         for(int t=0;t<400;t++)city.advance(z,.1f);
-        assert(a.phase==ct::Phase::Ready&&a.style!=style);
+        assert(!city.lots.count(key));
+        for(auto id:land)assert(!z.paint.count(id)&&!z.plans.count(id));
+        paintAll(zn::Use(i));city.reconcile(s,z,&ed.graph);assert(city.lots.count(key));
     }
     city=ct::District{}; // vacant, painted land for grid-only tests below
     uint64_t persistent=z.plots.front().key;

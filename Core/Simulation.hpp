@@ -16,7 +16,8 @@ struct Agent {
     float deferred=0;
     size_t crossing=0;bool onRoad=false;
     Trace connector;
-    V p{},heading{1,0,0};
+    float reverseEnd=0;bool reversing=false;
+    V p{},heading{1,0,0},trailer{};
     float steering=0;
     int track()const{return route[hop];}
     int next()const{return hop+1<route.size()?route[hop+1]:-1;}
@@ -111,7 +112,11 @@ struct Simulation {
         for(auto &a:agents)if(a.step!=Done&&a.goal.space>=0){
             if(a.returning&&a.onward.space>=0){
                 auto &dest=old[a.onward.space];int slot=findSpace(dest.p,dest.dock);
-                if(slot<0){a.step=Done;if(a.freight)deliveries.push_back({a.freight,false});else events.push_back({a.person,false,-1});a.person=0;continue;}
+                if(slot<0){
+                    if(a.freight)deliveries.push_back({a.freight,false});
+                    else if(a.person)events.push_back({a.person,false,-1});
+                    a.step=Done;a.person=a.freight=0;a.goal.space=a.onward.space=-1;continue;
+                }
                 a.onward=net.spaces[slot].entry;net.spaces[slot].owner=a.id;
             }
             auto &b=old[a.goal.space];
@@ -120,6 +125,7 @@ struct Simulation {
                 sp.owner=a.id;a.goal.space=sp.entry.space;break;
             }
             if(a.goal.space<0){
+                if(a.returning&&a.onward.space>=0)net.spaces[a.onward.space].owner=0;
                 if(a.freight)deliveries.push_back({a.freight,false});
                 else if(a.person&&a.step!=Parked)events.push_back({a.person,false,-1});
                 a.person=0;
@@ -172,7 +178,7 @@ struct Simulation {
         }
     }
     void cancel(uint32_t person){
-        for(auto &a:agents)if(a.person==person){
+        for(auto &a:agents)if(a.step!=Done&&a.person==person){
             if(a.returning&&a.onward.space>=0)net.spaces[a.onward.space].owner=0;
             if(a.goal.space>=0)net.spaces[a.goal.space].owner=0;
             a.person=0;a.step=Done;
@@ -226,26 +232,31 @@ struct Simulation {
         auto &sp=net.spaces[a.goal.space];auto &l=net.lanes[a.track()];
         a.connector={};a.distance=0;
         V p=l.pos(a.goal.d),u=l.axis(a.goal.d);
-        if(sp.parking){
-            V middle=sp.gate+sp.axis*10;middle.y=sp.p.y;
-            V end=sp.p-sp.axis*4;
-            vector<V> points{p,p+u*(entering?1.2f:-1.2f),sp.gate,middle,end,sp.p};
-            if(!entering)reverse(points.begin(),points.end());
-            for(size_t i=1;i<points.size();i++){
-                V x=points[i-1],y=points[i];
-                V m=(y-points[i>1?i-2:0])*.28f,n=(points[min(points.size()-1,i+1)]-x)*.28f;
-                for(int k=0;k<=10;k++){
-                    float t=k*.1f,c=1-t;
-                    a.connector.add(x*(c*c*c)+(x+m)*(3*c*c*t)+(y-n)*(3*c*t*t)+y*(t*t*t));
-                }
+        a.reversing=!entering;a.reverseEnd=0;
+        float radius=clamp(a.length()*.72f,1.7f,6.5f);
+        auto curve=[&](V x,V f,V y,V h){
+            float r=min(radius,flat(y-x)*.42f);
+            for(int i=0;i<=24;i++){
+                float t=i/24.f,c=1-t;
+                a.connector.add(x*(c*c*c)+(x+f*r)*(3*t*c*c)+(y-h*r)*(3*t*t*c)+y*(t*t*t));
             }
-            a.step=entering?Entering:Leaving;return;
-        }
-        for(int i=0;i<=16;i++){
-            float t=(entering?i:16-i)/16.f;
-            float c=1-t;float r=min(3.f,flat(sp.p-p)*.38f);
-            V pull=entering?u:u*(-1);
-            a.connector.add(p*(c*c*c)+(p+pull*r)*(3*t*c*c)+(sp.p-sp.axis*r)*(3*t*t*c)+sp.p*(t*t*t));
+        };
+        V join=entering?p:l.pos(max(0.f,a.goal.d-radius));
+        V dir=entering?u:l.axis(max(0.f,a.goal.d-radius));
+        auto leg=[&](V x,V f,V y,V h){
+            if(entering)curve(x,f,y,h);else curve(y,h*(-1),x,f*(-1));
+        };
+        if(sp.parking){
+            V mid=sp.gate+sp.axis*8;mid.y=sp.p.y;
+            if(entering)leg(join,dir,sp.gate,sp.axis);
+            else leg(mid,sp.axis,sp.p,sp.axis);
+            leg(sp.gate,sp.axis,mid,sp.axis);
+            if(entering)leg(mid,sp.axis,sp.p,sp.axis);
+            else leg(join,dir,sp.gate,sp.axis);
+        }else leg(join,dir,sp.p,sp.axis);
+        if(!entering){
+            a.reverseEnd=a.connector.length();
+            curve(join,dir,p,u);
         }
         a.step=entering?Entering:Leaving;
     }
@@ -317,7 +328,12 @@ struct Simulation {
             nearLane[a.next()].push_back(k);return;
         }
         float pace=a.step==Turning?(a.foot?1.45f:min(6.8f,l.limit)):1.65f;
-        a.speed=min(pace,a.speed+dt*2.9f);a.braking=false;
+        float stopAt=a.reversing?a.reverseEnd:a.connector.length();
+        if(a.step!=Turning){
+            float bend=1-dot(a.connector.axis(a.distance),a.connector.axis(min(stopAt,a.distance+1)));
+            pace=min(pace/(1+max(0.f,bend)*a.length()),sqrtf(3.6f*max(0.f,stopAt-a.distance)));
+        }
+        a.braking=a.speed>pace;a.speed=min(pace,a.speed+dt*(a.step==Turning?2.9f:1.55f));
         float delta=a.speed*dt;
         if(a.foot&&a.step==Turning&&a.crossing<a.connector.crossings.size()){
             auto [begin,end]=a.connector.crossings[a.crossing];
@@ -331,16 +347,22 @@ struct Simulation {
                 a.onRoad=false;node.walkers--;a.crossing++;
             }
         }
-        a.distance+=delta;a.travelled+=delta;
-        a.p=a.connector.pos(a.distance);V dir=a.connector.axis(a.distance);
+        float nextD=min(stopAt,a.distance+delta);
+        V nextP=a.connector.pos(nextD),dir=a.connector.axis(nextD);
         if(a.step!=Turning){
-            auto &b=net.spaces[a.goal.space];
-            float ratio=a.distance/max(.1f,a.connector.length());
-            if(a.step==Leaving)ratio=1-ratio;
-            if(b.parking){
-                if(a.step==Leaving&&ratio>.44f)dir=dir*(-1);
-            }else dir=unit(l.axis(a.goal.d)*(1-ratio)+b.axis*ratio);
+            V diff=horizontal(nextP-a.p);
+            if(flat(diff)>.00001f)dir=unit(diff)*(a.reversing?-1.f:1.f);
+            else dir=a.heading;
+            for(auto &other:agents){
+                if(other.id==a.id||other.foot||other.step==Done||fabsf(other.p.y-nextP.y)>2.6f||flat(other.p-nextP)>13)continue;
+                auto box=[](const Agent &v,V p,V h){return zone::Box{p,h,v.length()*.48f,v.kind==Bike?.28f:v.kind==Lorry?1.16f:.92f};};
+                if(zone::overlap(box(a,nextP,dir),box(other,other.p,other.heading))&&flat(other.p-nextP)<flat(other.p-a.p)){
+                    a.speed=0;a.braking=true;return;
+                }
+            }
         }
+        a.travelled+=(nextD-a.distance)*(a.reversing?-1:1);a.distance=nextD;a.p=nextP;
+        if(a.reversing&&a.distance>=stopAt){a.speed=0;a.reversing=false;}
         a.steering=road::det(a.heading,dir);a.heading=dir;
         if(a.distance<a.connector.length())return;
         if(a.step==Turning){
@@ -399,7 +421,18 @@ struct Simulation {
                 a.deferred=dt;continue;
             }
             float elapsed=dt+a.deferred;a.deferred=0;
+            V hitch=a.p+a.heading*2.15f;
+            V tail=flat(a.trailer)>.5f?a.trailer:a.heading;
+            bool articulated=a.rig==3;
             move(int(k),elapsed,s,eye);
+            if(articulated){
+                // Constrain the trailer axle to a fixed drawbar length.
+                auto &truck=agents[k];
+                V newHitch=truck.p+truck.heading*2.15f;
+                V direction=unit(horizontal(newHitch-hitch+tail*5.7f));
+                float yaw=clamp(atan2f(road::det(truck.heading,direction),dot(truck.heading,direction)),-1.15f,1.15f);
+                truck.trailer=truck.heading*cosf(yaw)+side(truck.heading)*sinf(yaw);
+            }
         }
         for(auto &a:agents)if(a.step==Done&&a.freight)deliveries.push_back({a.freight,true});
         for(auto &a:agents)if(a.step==Done&&a.person)events.push_back({a.person,true,-1});

@@ -396,6 +396,7 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
     float direct=saturate(dot(n,f.light.xyz))*visibility(in.world,n,f,shadowTex);
     float3 sky=mix(float3(.135,.19,.32),float3(.55,.61,.68),f.sun.w);
     float3 sun=mix(float3(.1,.15,.25),float3(.82,.71,.57),f.sun.w);
+    if(in.detail.w<0)glow=float3(0);
     float3 c=base*(sky*(.84+.16*n.y)+direct*sun)+glow;
     return float4(haze(c,in.world,f),1);
 }

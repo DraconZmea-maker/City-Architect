@@ -78,6 +78,8 @@ struct Edge {
     uint64_t uid=0;
     uint64_t origin=0; // stable parent for frontage and zoning after a split
     float startStation=0;
+    unsigned services=0;
+    float utilityWear[3]={100,100,100};
     // Offsets from the centre line for later land, utility and transit queries.
     float frontage()const{return types[type].width*.5f;}
     bool transitEligible()const{return type!=walk&&type!=dirt;}
@@ -367,6 +369,7 @@ struct Editor {
     deque<Graph> history;
     Path points,draft;
     Mode mode=Line;
+    unsigned services=7;
     int kind=0,selected=-1;
     bool snapRoad=true,grid=false,angles=false,snapNode=true,snapParallel=false,snapHeight=true;
     bool continuous=false,underground=false,automatic=false,carry=false;
@@ -536,6 +539,15 @@ struct Editor {
         if(!ready())return false;
         Graph next;
         if(!integrate(next,s)){error="Дорога занята или недостаточный просвет";return false;}
+        // Preserve previously laid conduits when a road is split or widened.
+        unordered_map<uint64_t,const Edge*> previous;
+        for(auto &e:graph.edges)previous[e.origin]=&e;
+        for(auto &e:next.edges){
+            if(previous.count(e.origin)){
+                auto &old=*previous.at(e.origin);e.services=old.services;
+                copy_n(old.utilityWear,3,e.utilityWear);
+            }else e.services=e.type<=3?services:0;
+        }
         bool retain=continuous&&!structure()&&!selecting();
         V last=retain?draft.back():V{};
         history.push_back(std::move(graph));

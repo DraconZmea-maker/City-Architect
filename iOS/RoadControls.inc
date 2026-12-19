@@ -137,7 +137,13 @@
             }
             [self updateRoadUI];
         };
-        if(keys.empty()){apply();return;}
+        if(keys.empty()&&r.mode!=ca::road::Remove){apply();return;}
+        if(r.mode==ca::road::Remove&&r.selected>=0){
+            auto &edge=r.graph.edges[r.selected];int affected=0;
+            for(auto &v:engine->district.lots)affected+=v.second.roadUID==edge.uid;
+            NSString *detail=[NSString stringWithFormat:@"Участок и его сети будут удалены. Подключения под угрозой у %d зданий. Независимые линии сохранятся.\n%@ %@ %@",affected,edge.services&1?@"⚡ Кабель":@"",edge.services&2?@"💧 Вода":@"",edge.services&4?@"◉ Стоки":@""];
+            [self confirmMoney:@"Снести дорогу?" detail:detail run:apply];return;
+        }
         NSMutableString *detail=[NSMutableString stringWithString:@"Снос необратим. Затронуты здания"];
         for(auto k:keys){
             auto &b=engine->district.lots.at(k);
@@ -210,6 +216,7 @@
         auto q=bank.quote(r,engine->surface);
         roadQuote.text=[NSString stringWithFormat:@"%.0f м · %.0f° · %lld ₽",r.length,r.structure()?r.rotation*180/ca::pi:r.angle,q.price];
         hint=[self moneyQuote:q];
+        if(bank.pipes(r))hint=[NSString stringWithFormat:@"Сети +%lld ₽ включены · %@",bank.pipes(r),hint];
         if(!bank.afford(q.price))roadHint.textColor=UIColor.systemOrangeColor;
     }
     roadHint.text=hint;
