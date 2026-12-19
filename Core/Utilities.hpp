@@ -72,6 +72,7 @@ struct System {
     }
     static int tier(const Site &s){
         int t=s.design.plant;
+        if(s.design.civic>=0)return 0;
         if(t>=0)return group(t);
         return s.municipal&&!s.units(true)?3:s.units(true)?4:s.shop()?5:s.industrial()?6:7;
     }
@@ -109,7 +110,12 @@ struct System {
                     pay(h.cash,share,h.goods);
                 }
             }else if(e.firms.count(s.key)){
-                auto &f=e.firms.at(s.key);pay(f.cash,total,f.current.care);
+                auto &f=e.firms.at(s.key);
+                if(s.design.civic>=0){
+                    if(e.afford(total))e.transfer(e.cash,f.cash,total,money::PublicCare,s.key);
+                    group=1;
+                }
+                pay(f.cash,total,f.current.care);
             }
         }
     }
@@ -132,6 +138,10 @@ struct System {
             m.need[0]=level*(1+a.occupied*.48f+workers*(s.industrial()?3.1f:1.35f));
             m.need[1]=level*(a.occupied*.009f+workers*.012f+.02f);
             if(t<0){
+                if(s.design.civic>=0){
+                    auto &v=civic::catalog[s.design.civic];
+                    m.need[0]+=v.jobs*.9f+v.fleet*2;m.need[1]+=v.jobs*.018f;
+                }
                 int r=s.production.recipe;
                 if(r>=0&&r<trade::stores){
                     auto &recipe=trade::recipes[r];float activity=market.operating.count(k)?1.f:.12f;

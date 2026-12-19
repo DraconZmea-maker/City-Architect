@@ -1,3 +1,5 @@
+#include "civic.hpp"
+#include "migration.hpp"
 #include "utilities.hpp"
 #include "industry.hpp"
 #include "economy.hpp"
@@ -26,6 +28,7 @@ int main(){
     economyTests(s);
     industryTests(s);
     utilityTests(s);
+    migrationTests(s);civicTests(s);
     float lo=0,hi=0;
     for(auto mesh:{&s.land,&s.water,&s.pine}){
         assert(!mesh->indices.empty()&&mesh->indices.size()%3==0);

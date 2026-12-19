@@ -1,6 +1,7 @@
 #pragma once
 #include "Zoning.hpp"
 #include "UtilityTypes.hpp"
+#include "CivicTypes.hpp"
 
 namespace ca::city {
 using zone::Use;
@@ -56,17 +57,18 @@ struct Site {
     bool office()const{return use==Use::Office||use==Use::HighOffice;}
     bool home()const{return kind<=Rowhouse;}
     int floors()const{
-        if(design.parking||design.plant>=0)return 1;
+        if(design.parking||design.plant>=0||design.civic>=0)return 1;
         int n=types[kind].floors;
         if(min(width,depth)<=8&&n>=12)return 10+style+(level-1)/2;
         return n+(n>=3?style+(level-1)/2:0);
     }
     float story()const{return industrial()?5.6f:office()?3.85f:shop()&&use!=Use::Mixed?4.15f:3.15f;}
-    float height()const{return design.plant==utility::Wind?27:design.plant>=0?18:story()*floors();}
+    float height()const{return design.civic>=0?19:design.plant==utility::Wind?27:design.plant>=0?18:story()*floors();}
     float span()const{return min(width-1.8f,width*(.72f+.035f*style));}
     float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
-    float setback()const{return design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
+    float setback()const{return design.civic>=0?-4.f:design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
     int bays()const{
+        if(design.civic>=0)return 0;
         if(design.parking)return 7;
         return width>=16&&depth*.5f+setback()>=5.15f&&key==frontageKey?int(width*.37f/2.48f):0;
     }
@@ -81,6 +83,7 @@ struct Site {
     V ramp()const{return local(0,.08f,-10.5f);}
     int area()const{return int(land.size())*64;}
     int units(bool residential)const{
+        if(design.civic>=0)return residential?0:civic::catalog[design.civic].jobs;
         if(design.plant>=0)return residential?0:utility::catalog[design.plant].jobs;
         if(design.parking)return 0;
         int n=floors();
@@ -215,7 +218,7 @@ struct District {
         a.kind=pickKind(a.use,cols,rows,seed>>5);
         a.style=int((seed>>11)%4);
         if(a.design.model>=0){a.kind=Kind(a.design.model/4);a.style=a.design.model%4;}
-        if(a.industrial()&&!a.design.parking&&a.design.plant<0){
+        if(a.industrial()&&!a.design.parking&&a.design.plant<0&&a.design.civic<0){
             a.production.recipe=a.design.recipe;
             if(a.production.recipe<0){
                 constexpr int defaults[]={23,17,13,trade::stores+6,trade::stores,30};

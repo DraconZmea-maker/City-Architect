@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import "Renderer.hpp"
 #include <memory>
@@ -44,7 +45,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UIScrollView *financeBody,*financeTabs;
     UILabel *forecastText,*cashDelta,*cashText,*noticeText,*layerText;
     UISegmentedControl *difficulty;
-    uint32_t followTruck;
+    uint32_t followTruck,followUnit;
+    UIButton *servicesEntry;
+    int serviceGroup,callType,callLevel,callState;
+    uint32_t lastCall;
+    uint64_t postKey;
+    AVAudioPlayer *tones[6];
+    double nextTone;
     int financeTab,graphPeriod,loanSize,loanMonths;
     BOOL municipal;
     double noticeEnd;
@@ -168,7 +175,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.10",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.11",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
@@ -278,7 +285,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [self syncExtra];[self closeLife];
     lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap||engine->networks.tool>=0;
     financeButton.hidden=lifeBar.hidden;
-    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer&&!engine->networks.layer);
+    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer&&!engine->networks.layer&&!engine->response.layer);
     payerButton.hidden=hide||!engine->placement.active;
     noticeText.hidden=YES;
     [self refreshCensus];[self updateCash];
@@ -302,7 +309,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 }
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{settings.hidden=YES;[self syncPanels];}
--(void)reset{followTruck=0;following=NO;engine->target=ca::Orbit{};}
+-(void)reset{followTruck=followUnit=0;following=NO;engine->target=ca::Orbit{};}
 -(void)help{[self closeLife];[self dismissProperty];guide.hidden=!guide.hidden;}
 -(void)pause{
     engine->clock.running=!engine->clock.running;
@@ -329,13 +336,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     return a.view==canvas&&b.view==canvas;
 }
 -(void)move:(UIPanGestureRecognizer*)g{
-    followTruck=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    followTruck=followUnit=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(engine->gallery){engine->galleryYaw-=p.x*.013f;return;}
     if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity,p.y*sensitivity,canvas.bounds.size.height);
 }
 -(void)tilt:(UIPanGestureRecognizer*)g{
     if(engine->gallery)return;
-    followTruck=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    followTruck=followUnit=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity;engine->target.limit();}
 }
 -(void)zoom:(UIPinchGestureRecognizer*)g{
@@ -354,7 +361,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)mtkView:(MTKView*)v drawableSizeWillChange:(CGSize)size{}
 -(void)drawInMTKView:(MTKView*)view {
     double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
-    if(followTruck){
+    if(followUnit){
+        bool found=false;
+        for(auto &v:engine->trafficSim.agents)if(v.unit==followUnit){
+            engine->target.x=v.p.x;engine->target.z=v.p.z;engine->target.limit();found=true;break;
+        }
+        if(!found)followUnit=0;
+    }else if(followTruck){
         bool found=false;
         for(auto &v:engine->trafficSim.agents)if(v.freight==followTruck){
             engine->target.x=v.p.x;engine->target.z=v.p.z;engine->target.limit();found=true;break;
@@ -366,6 +379,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     }
     bool running=engine->clock.running;
     if(self.presentedViewController||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
+    if(now>nextTone){nextTone=now+.2;[self ambientAudio];}
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];
@@ -391,6 +405,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
     }
 }
+#include "Services.inc"
 #include "Utilities.inc"
 #include "Finance.inc"
 #include "Trajectory.inc"

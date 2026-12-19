@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/UtilityView.hpp"
+#include "../Core/CivicView.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -238,6 +238,9 @@ public:
     life::Population population;
     trade::Industry industry;
     utility::System networks;
+    civic::Dispatch response;
+    const auto &visibleUnits()const{return actors.visibleUnits;}
+    civic::World civicWorld(){return {population,district,trafficSim,economy,industry,editor.graph};}
     array<uint8_t,1024> distribution{};
     int resourceDay=-1,resourceKind=-1;
     const auto &visibleFreight()const{return actors.visibleTrucks;}
@@ -441,6 +444,8 @@ public:
         economy.tick(population,district,trafficSim);
         industry.tick(surface,economy,population,district,trafficSim);
         networks.tick(editor.graph,economy,population,district,trafficSim,industry);
+        response.tick(civicWorld());
+        trafficSim.showUnits=response.visible;trafficSim.unitAnimations=response.animations;
         industry.visual(economy,district,trafficSim,population.minute);
         if(industry.layer==1&&(resourceDay!=population.minute/30||resourceKind!=industry.resource)){
             resourceDay=population.minute/30;resourceKind=industry.resource;
@@ -450,6 +455,8 @@ public:
             }
         }
         utility::paint(networks,district,distribution);
+        if(networks.layer||industry.layer||economy.layer){response.layer=0;response.painted=0;}
+        else if(response.layer||response.painted>0)civic::paint(response,civicWorld());
         if(!gallery){
             actors.collect(trafficSim,f);
             for(auto k:industry.operating){
@@ -460,6 +467,7 @@ public:
                 actors.part({0,.7f,0},{2.1f,.1f,.29f},{.88f,.77f,.4f},0,city::Block,trafficSim.time*2.6f);
             }
             utility::draw(networks,district,actors,f,surface,trafficSim.time);
+            civic::draw(response,civicWorld(),actors,f);
             mobile.upload(actors.shapes,dev);
         }
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);

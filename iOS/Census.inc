@@ -67,6 +67,7 @@
     auto &sites=engine->district.lots;
     if(!sites.count(key))return @"—";
     const auto &a=sites.at(key);
+    if(a.design.civic>=0)return [NSString stringWithFormat:@"%s №%llu",ca::civic::catalog[a.design.civic].name,(unsigned long long)(key%10000)];
     return [NSString stringWithFormat:@"%@ · %@ %llu",[NSString stringWithUTF8String:ca::city::types[a.kind].title],[NSString stringWithUTF8String:ca::city::series[a.style]],(unsigned long long)(key%10000)];
 }
 -(void)refreshCensus{
@@ -110,6 +111,12 @@
             line(@"Для заселения нужен готовый дом и",true);
             line(@"маршрут от въезда на границе карты.");
         }
+        line(@"Миграция",true);
+        line([NSString stringWithUTF8String:pop.migrationState]);
+        line([NSString stringWithFormat:@"Прибыло семей %d · в пути %zu",pop.arrivedFamilies,pop.pending.size()]);
+        line([NSString stringWithFormat:@"Мест %d · броней квартир %d",s.capacity,s.reserved]);
+        line([NSString stringWithFormat:@"Доступных квартир с въездом %d",s.reachable]);
+        if(pop.canceled)line([NSString stringWithFormat:@"Отмены %d · %s",pop.canceled,pop.lastCancel]);
         line(@"С начала игры",true);
         line([NSString stringWithFormat:@"Прибыло %d    ·    Уехало %d",s.in,s.out]);
         line([NSString stringWithFormat:@"Родилось %d    ·    Умерло %d",s.born,s.died]);
@@ -223,6 +230,11 @@
             line([NSString stringWithFormat:@"%@   →   %@",p.mode==ca::life::Car?@"На машине":@"Пешком",str(ca::life::activity[p.goal])],true);
             line([self addressName:p.target]);
         }else line([NSString stringWithFormat:@"Сейчас   %@",str(ca::life::activity[p.doing])],true);
+        if(p.caseID){
+            line([NSString stringWithFormat:@"Событие №%u · временно не работает",p.caseID],true);
+            line((@[@"Ожидает",@"Вызвана помощь",@"В машине",@"Лечение",@"Задержание",@"Отбывает срок"])[std::clamp(p.care,0,5)]);
+            if(p.institution)line([NSString stringWithFormat:@"Учреждение №%llu",(unsigned long long)(p.institution%10000)]);
+        }
         NSArray *names=@[@"Дом",@"Работа",following?@"Стоп":@"Следить"];
         for(int i=0;i<3;i++){
             UIButton *button=[self button:names[i] symbol:(@[@"house",@"briefcase",@"scope"])[i] action:@selector(focusPerson:) primary:i==2];

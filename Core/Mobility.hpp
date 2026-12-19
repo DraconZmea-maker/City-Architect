@@ -5,7 +5,7 @@ namespace ca::traffic {
 struct Instance {F4 origin,x,y,z,color;};
 struct Actors {
     array<vector<Instance>,city::ShapeCount> shapes;
-    vector<pair<V,uint32_t>> visiblePeople,visibleTrucks;
+    vector<pair<V,uint32_t>> visiblePeople,visibleTrucks,visibleUnits;
     V pivot{},right{},front{},up{0,1,0};
     void face(V p,V d){pivot=p;front=d;right=side(d);}
     void part(V c,V size,V color,int material=0,city::Shape shape=city::Block,float yaw=0,float pitch=0,bool axle=false){
@@ -22,6 +22,7 @@ struct Actors {
         V colors[]={{.77f,.145f,.09f},{.07f,.27f,.46f},{.78f,.8f,.83f},{.185f,.22f,.24f},
             {.24f,.49f,.42f},{.55f,.565f,.52f},{.96f,.92f,.8f},{.4f,.16f,.22f}};
         V paint=a.kind==Taxi?V{.98f,.62f,.04f}:colors[scramble(a.id+73)%8];
+        if(a.unit)paint=a.special<5?V{.13f,.29f,.66f}:a.special<9?V{.95f,.95f,.91f}:a.special<14?V{.93f,.12f,.06f}:a.special<16?V{.95f,.53f,.07f}:a.special<18?V{.13f,.15f,.18f}:V{.26f,.58f,.29f};
         V rubber{.035f,.042f,.05f},glass{.14f,.275f,.36f},chrome{.62f,.68f,.7f};
         float len=a.length(),w=a.kind==Bike?.57f:a.kind==Lorry?2.31f:a.kind==SUV?1.96f:a.kind==Compact?1.65f:1.81f;
         bool truck=a.kind==Lorry,bike=a.kind==Bike;
@@ -50,8 +51,8 @@ struct Actors {
                     for(int j=-1;j<=1;j++)for(int r=0;r<2;r++)
                         part({.61f*j,1.72f+r*.59f,-len*.14f},{.58f,len*.69f,.58f},{.52f,.34f,.16f},0,city::Tube,0,pi/2);
                 }else{
-                    V box=a.rig==7?V{.91f,.98f,1}:a.rig==4?V{.88f,.54f,.15f}:a.rig==3?paint:chrome;
-                    float h=a.rig==4?1.15f:a.rig==1?.88f:a.rig==3?2.63f:2.47f;
+                    V box=a.unit?paint:a.rig==7?V{.91f,.98f,1}:a.rig==4?V{.88f,.54f,.15f}:a.rig==3?paint:chrome;
+                    float h=a.special==15?.24f:a.rig==4?1.15f:a.rig==1?.88f:a.rig==3?2.63f:2.47f;
                     if(semi)trailerFrame();
                     part({0,1.38f+h*.5f,-len*.14f},{w,h,len*.67f},box,9);
                     if(semi)face(a.p,a.heading);
@@ -64,6 +65,23 @@ struct Actors {
                 part({0,.25f+height+h*.5f,z},{w*.883f,h,.123f},paint);
                 part({0,.48f,len*.482f},{w*.67f,.21f,.055f},rubber);
                 part({0,.46f,-len*.483f},{.44f,.16f,.05f},chrome);
+            }
+        }
+        if(a.unit){
+            float roof=truck?2.45f:height+(a.kind==Van?.97f:.86f);
+            V stripe=a.special>=5&&a.special<=8?V{.91f,.08f,.1f}:V{.91f,.91f,.91f};
+            part({0,.74f,0},{w*1.01f,.22f,len*.8f},stripe);
+            if(a.special<14){
+                for(float dx:{-.36f,.36f}){
+                    bool lit=a.urgent&&((sinf(time*21)>0)==(dx>0));
+                    part({dx,roof+.1f,truck?len*.35f:0},{.64f,.18f,.31f},dx>0?V{1,.05f,.015f}:V{.04f,.25f,1},lit?18:0);
+                }
+            }
+            if(a.special>=5&&a.special<9)part({0,roof+.05f,-.5f},{1,.1f,.33f},stripe);
+            if(a.special==10)for(float x:{-.4f,.4f})part({x,3.98f,-.82f},{.16f,.19f,5.3f},chrome);
+            if(a.special==15&&a.loaded){
+                part({0,1.99f,-1},{1.81f,.82f,4.35f},chrome);
+                part({0,2.64f,-1},{1.6f,.63f,2.29f},glass);
             }
         }
         bool parked=a.step==Parked;
@@ -125,7 +143,7 @@ struct Actors {
             return z>0&&fabsf(dot(d,f.right))<z*f.tx+6&&fabsf(dot(d,f.up))<z*f.ty+6;
         };
         // Curb reservations have no geometry. Only a parked vehicle is drawn.
-        visiblePeople.clear();visibleTrucks.clear();
+        visiblePeople.clear();visibleTrucks.clear();visibleUnits.clear();
         for(auto &sp:sim.net.spaces)if(sp.municipal&&visible(sp.p)&&flat(sp.p-f.eye)<300){
             face(sp.p,sp.axis);
             for(float t:{-2.92f,2.92f})part({0,.065f,t},{2.28f,.04f,.12f},{.83f,.87f,.88f});
@@ -136,10 +154,12 @@ struct Actors {
         for(auto &a:sim.agents){
             if(a.step==Done)continue;
             float dist=road::len(a.p-f.eye);bool parked=a.step==Parked;
-            if(!visible(a.p))continue;
+            if(!visible(a.p)||(a.unit&&dist>sim.settings.carRange))continue;
             auto &cfg=sim.settings;
             int group=a.foot?0:parked?1:2;
-            if(!cfg.shown(a.id,a.foot,parked,dist)){
+            if(a.unit&&!sim.showUnits)continue;
+            if(a.unit&&dist<=cfg.carRange)visibleUnits.push_back({a.p+V{0,1.4f,0},a.unit});
+            if(!a.unit&&!cfg.shown(a.id,a.foot,parked,dist)){
                 if(seen[group]||dist>(a.foot?cfg.walkRange:cfg.carRange)||!(a.foot?cfg.people:parked?cfg.parked:cfg.cars))continue;
             }
             seen[group]=true;
@@ -148,7 +168,7 @@ struct Actors {
             int level=a.foot?sim.settings.humans:sim.settings.vehicles;
             int lod=max(2-level,dist>310?2:dist>132?1:0);
             if(a.foot){stat.drawPeople++;person(a,lod,sim.settings.animate,sim.time);}
-            else{if(parked)stat.drawParked++;else stat.drawCars++;automobile(a,lod,sim.time);}
+            else{if(parked)stat.drawParked++;else stat.drawCars++;automobile(a,lod,a.unit&&!sim.unitAnimations?0:sim.time);}
         }
     }
 };

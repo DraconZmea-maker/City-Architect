@@ -4,11 +4,11 @@
 namespace ca::trade {
 enum Good {Grain,Greens,Meat,Milk,Logs,Oil,Coal,Ore,Rock,Sand,Clay,Board,Flour,Food,Sausage,Cheese,
     Fuel,Plastic,Metal,Brick,Cement,Glass,Chem,Panel,Bread,Drink,Furniture,Clothes,Goods,Electronics,
-    Tools,Parts,Pack,Wire,Textile,Machine,NaturalGas,AtomicFuel,Count};
+    Tools,Parts,Pack,Wire,Textile,Machine,NaturalGas,AtomicFuel,MedicineBox,Bandages,MedKit,Count};
 inline constexpr const char *names[]={"Зерно","Овощи","Скот","Молоко","Брёвна","Нефть","Уголь","Руда","Камень",
     "Песок","Глина","Доски","Мука","Консервы","Мясо","Сыр","Топливо","Полимеры","Металл","Кирпич","Цемент",
     "Стекло","Реагенты","Панели","Хлеб","Напитки","Мебель","Одежда","Бытовые товары","Электроника","Инструменты",
-    "Автодетали","Упаковка","Провод","Ткань","Механизмы","Природный газ","Ядерное топливо"};
+    "Автодетали","Упаковка","Провод","Ткань","Механизмы","Природный газ","Ядерное топливо","Медикаменты","Медматериалы","Медтехника"};
 enum Resource {Field,Forest,Crude,Carbon,Iron,Stone,Silica,Earth};
 inline constexpr const char *minerals[]={"Почвы","Лес","Нефть","Уголь","Железо","Камень","Песок","Глина"};
 struct Recipe {
@@ -50,7 +50,7 @@ inline bool accepts(int recipe,int g){
         default:return false;
     }
 }
-inline int base(int g){return g==AtomicFuel?2200:g==NaturalGas?42:g<=Clay?26:g<=Panel?52:80;}
+inline int base(int g){return g==MedKit?510:g==MedicineBox?145:g==AtomicFuel?2200:g==NaturalGas?42:g<=Clay?26:g<=Panel?52:80;}
 using Basket=array<int,Count>;
 enum Status {Idle,Running,NoLand,NoHands,NoInput,Full,NoRoad,NoCash,Closed,NoService};
 inline constexpr const char *statuses[]={"Ожидание","Выпуск","Нет ресурса","Нет работников","Нужно сырьё","Склад заполнен","Нет подъезда","Нет средств","Закрыто","Нет коммуникаций"};

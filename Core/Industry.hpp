@@ -151,7 +151,7 @@ struct Industry {
             return;
         }
         auto &r=recipes[f.recipe];auto &site=d.lots.at(k);
-        if(int(a.workers.size())<r.staff){f.state=NoHands;return;}
+        if(count_if(a.workers.begin(),a.workers.end(),[&](auto id){return !p.people[id].caseID;})<r.staff){f.state=NoHands;return;}
         if(p.minute<f.next)return;
         if((r.a>=0&&f.available(r.a)<r.unitsA)||(r.b>=0&&f.available(r.b)<r.unitsB)){f.state=NoInput;return;}
         if(site.meter.reliability<.15f){f.state=NoService;return;}

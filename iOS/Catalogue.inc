@@ -74,13 +74,15 @@
     extraTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(extraPoint:)];
     extraTap.delegate=self;[canvas addGestureRecognizer:extraTap];extraTap.enabled=NO;
     [self buildFlow];[self buildUtilities];
+    servicesEntry=[self button:@"Службы" symbol:@"cross.case.fill" action:@selector(openServices) primary:YES];
+    [self.view addSubview:servicesEntry];
 }
 -(void)layoutExtras:(CGRect)s{
     CGFloat cx=CGRectGetMidX(s),bot=CGRectGetMaxY(s)-6;
-    CGFloat step=MIN(93.,(s.size.width-355)/5);
-    NSArray<UIButton*> *items=@[roadEntry,zoneEntry,buildEntry,flowEntry,utilityEntry];
+    CGFloat step=MIN(93.,(s.size.width-355)/6);
+    NSArray<UIButton*> *items=@[roadEntry,zoneEntry,buildEntry,flowEntry,utilityEntry,servicesEntry];
     utilityPanel.frame=CGRectMake(cx-302,bot-65,604,65);
-    for(int i=0;i<5;i++)items[i].frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
+    for(int i=0;i<6;i++)items[i].frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
     distanceText.frame=CGRectMake(s.origin.x+6,bot-47,129,40);
     modelList.frame=CGRectMake(s.origin.x+5,s.origin.y+5,208,s.size.height-10);
     modelDetail.frame=CGRectMake(CGRectGetMaxX(s)-221,CGRectGetMidY(s)-170,216,340);
@@ -93,7 +95,7 @@
     BOOL show=engine->gallery,placeMode=engine->placement.active,flow=engine->trafficMap;
     BOOL wiring=engine->networks.tool>=0;
     BOOL extra=show||placeMode||flow||wiring;
-    utilityEntry.hidden=off||roadEntry.hidden||extra;utilityPanel.hidden=off||!wiring;
+    servicesEntry.hidden=utilityEntry.hidden=off||roadEntry.hidden||extra;utilityPanel.hidden=off||!wiring;
     buildEntry.hidden=flowEntry.hidden=roadEntry.hidden||extra;
     modelList.hidden=modelDetail.hidden=galleryHint.hidden=off||!show;
     placePanel.hidden=off||!placeMode;flowPanel.hidden=off||!flow||!flowSettings.hidden;
@@ -111,7 +113,7 @@
     flowSettings.hidden=YES;[self syncPanels];
 }
 -(void)openLibrary{
-    if(engine->placement.choice.plant>=0)engine->placement.choice={0,0,0,0};
+    if(engine->placement.choice.plant>=0||engine->placement.choice.civic>=0)engine->placement.choice={0,0,0,0};
     engine->placement.active=false;engine->gallery=true;[self syncPanels];[self describeModel];
 }
 -(void)filterModels:(UIButton*)sender{
@@ -134,7 +136,7 @@
     modelList.contentSize=CGSizeMake(208,y+6);modelList.contentOffset=CGPointZero;
 }
 -(void)loadModel:(UIButton*)sender{
-    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.plant=-1;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
+    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.civic=choice.plant=-1;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
     choice.model=idx<1000?idx:(idx%3==0?ca::city::Plant:idx%3==1?ca::city::Factory:ca::city::Works)*4+idx%4;engine->galleryScale=1;[self describeModel];
 }
 -(void)setTone:(UISegmentedControl*)sender{
@@ -170,18 +172,22 @@
 -(void)updatePlacement{
     auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
     placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
-    if(a.choice.parking||a.choice.plant>=0)payerButton.hidden=YES;
+    if(a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)payerButton.hidden=YES;
     if(a.valid&&a.choice.plant==ca::utility::Well&&engine->networks.terrain[ca::utility::cell(a.preview.center)].maxVolume==0){
         a.valid=false;placeHint.text=@"Нет водоносного слоя";placeHint.textColor=UIColor.systemOrangeColor;
     }
     if(a.valid){
         auto &bank=engine->economy;auto q=bank.quote(a.preview);
-        if(municipal||a.choice.parking||a.choice.plant>=0)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
+        if(municipal||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
         else{
             BOOL ok=engine->district.pressure[ca::city::market(a.preview.use)]&&bank.developers>=q.price;
             placeHint.text=[NSString stringWithFormat:@"Частные средства %lld ₽\n%@",q.price,ok?@"Из казны 0 ₽ · подтвердите":@"Нет спроса или финансирования"];
             if(!ok)placeHint.textColor=UIColor.systemOrangeColor;
         }
+    }
+    if(a.valid&&a.choice.civic>=0){
+        auto &v=ca::civic::catalog[a.choice.civic];auto q=engine->economy.quote(a.preview);
+        placeHint.text=[NSString stringWithFormat:@"%s · %lld ₽\n%d мест · %d машин · %lld ₽/мес.",v.name,q.price,v.jobs,v.fleet,q.upkeep];
     }
     if(a.valid&&a.choice.plant>=0){
         auto &spec=ca::utility::catalog[a.choice.plant];auto price=engine->economy.quote(a.preview);
@@ -201,11 +207,11 @@
 }
 -(void)siteAction:(UIButton*)b{
     auto &a=engine->placement;
-    if(b.tag==0){if(a.choice.plant>=0){[self closeExtra];[self openUtilities];}else [self openLibrary];return;}
+    if(b.tag==0){if(a.choice.civic>=0){[self closeExtra];[self openServices];}else if(a.choice.plant>=0){[self closeExtra];[self openUtilities];}else [self openLibrary];return;}
     if(b.tag==3){[self closeExtra];return;}
     if(b.tag==4){
         if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
-        else placeHint.text=(municipal||a.choice.parking||a.choice.plant>=0)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
+        else placeHint.text=(municipal||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
         return;
     }
     if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;

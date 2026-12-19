@@ -3,6 +3,19 @@
 namespace ca::traffic {
 enum Step {Travel,Turning,Entering,Parked,Leaving,Done};
 struct Agent {
+    uint32_t unit=0;
+    int special=-1;
+    bool urgent=false,standby=false,disabled=false,loaded=false;
+    V pullOff{};
+    void apron(V end,Step phase,const Track &lane){
+        connector={};step=phase;distance=0;speed=0;reversing=false;
+        V start=p,delta=end-start;
+        V control=phase==Leaving?end-lane.axis(goal.d)*min(3.f,flat(delta)*.35f):start+heading*min(3.f,flat(delta)*.35f);
+        for(int i=0;i<=12;++i){
+            float f=i/12.f;
+            connector.add(start*((1-f)*(1-f))+control*(2*f*(1-f))+end*(f*f));
+        }
+    }
     uint32_t id=0,driverOf=0,person=0;
     uint32_t family=0,freight=0;int passengers=0,rig=-1;
     Port onward;bool returning=false;int kind=0;
@@ -49,7 +62,7 @@ struct Simulation {
         }
         a.goal=start;a.onward=dest;a.route=std::move(path);a.hop=0;a.pause=0;a.returning=true;return true;
     }
-    bool testTraffic=false;
+    bool testTraffic=false,showUnits=true,unitAnimations=true;
     uint64_t topology=0;
     vector<float> background;
     vector<vector<int>> nearLane;
@@ -71,6 +84,16 @@ struct Simulation {
         nearLane.clear();nearLane.resize(net.lanes.size());
         for(auto &a:old){
             if(a.step==Done)continue;
+            if(a.unit){
+                Port from=locate(a.p,false);
+                if(from.track<0)continue;
+                auto dest=locate(a.pullOff,false);
+                auto path=dest.track<0?vector<int>{}:net.route(from,dest);
+                a.previous=-1;a.hop=0;a.distance=from.d;
+                if(path.empty()||a.standby){a.route={from.track};a.goal=from;a.step=Parked;a.standby=true;}
+                else{a.route=std::move(path);a.goal=dest;a.step=Travel;}
+                agents.push_back(std::move(a));continue;
+            }
             if(a.step==Parked&&!a.returning){
                 int slot=findSpace(a.p,a.freight!=0);
                 if(slot>=0){
@@ -88,7 +111,7 @@ struct Simulation {
             }
             if(start.track>=0&&end.track>=0&&launch(start,end,a.kind,a.id,a.person)){
                 auto &next=agents.back();next.family=a.family;next.passengers=a.passengers;
-                next.rig=a.rig;next.freight=a.freight;next.speed=a.speed;
+                next.rig=a.rig;next.freight=a.freight;next.speed=a.speed;next.disabled=a.disabled;
             }else if(a.freight)deliveries.push_back({a.freight,false});
             else if(a.person)events.push_back({a.person,false,-1});
         }
@@ -187,7 +210,7 @@ struct Simulation {
     }
     void index(){
         for(auto &v:nearLane)v.clear();
-        for(auto &n:net.nodes){n.waiting=0;n.walkers=0;n.holder=0;n.delay=0;}
+        for(auto &n:net.nodes){n.waiting=0;n.walkers=0;n.holder=n.priorityUnit=0;n.delay=0;}
         for(int k=0;k<int(agents.size());k++){
             auto &a=agents[k];if(a.step==Done||a.step==Parked)continue;
             auto &lane=net.lanes[a.track()];auto &node=net.nodes[lane.to];
@@ -199,6 +222,7 @@ struct Simulation {
             }
             if(a.previous>=0)nearLane[a.previous].push_back(k);
             if(a.step==Travel&&a.next()>=0&&lane.length()-a.distance<14){
+                if(a.urgent&&green(a.track()))node.priorityUnit=a.id;
                 node.waiting+=a.speed<.7f;
                 if(lane.rule==Rule::Priority&&!a.foot)node.delay=max(node.delay,1.f);
             }
@@ -261,7 +285,7 @@ struct Simulation {
         a.step=entering?Entering:Leaving;
     }
     void move(int k,float dt,const Surface &s,V eye){
-        auto &a=agents[k];if(a.step==Done)return;
+        auto &a=agents[k];if(a.step==Done||a.disabled||a.standby)return;
         auto &l=net.lanes[a.track()];auto &node=net.nodes[l.to];
         if(a.step==Parked){
             if((!testTraffic||a.person||a.family||a.freight)&&!a.returning)return;
@@ -274,11 +298,17 @@ struct Simulation {
             float gap=clearance(a,a.track(),a.distance);
             if(a.previous>=0)gap=min(gap,clearance(a,a.previous,a.distance));
             bool far=flat(a.p-eye)>420;
-            if(gap<23&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0)){
-                for(int target:l.adjacent)if(clearance(a,target,a.distance)>gap+7&&change(k,target))return;
+            bool yielding=false;
+            if(!a.foot&&!a.urgent)for(int other:nearLane[a.track()]){
+                auto &b=agents[other];if(!b.urgent||b.step!=Travel)continue;
+                if(a.distance>b.distance&&a.distance-b.distance<40){yielding=true;break;}
+            }
+            if((gap<23||yielding)&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0)){
+                for(int target:l.adjacent)if((yielding||clearance(a,target,a.distance)>gap+7)&&change(k,target))return;
             }
             float end=a.next()<0?a.goal.d:l.length(),remain=max(0.f,end-a.distance);
             float cap=a.foot?1.06f+.09f*(a.id%9):l.limit;
+            if(yielding&&!l.adjacent.empty())cap*=.62f;
             if(!a.foot&&settings.mode>=2){
                 float bend=fabsf(road::det(l.axis(a.distance),l.axis(min(end,a.distance+10))));
                 cap=min(cap,sqrtf(36.f/max(.014f,bend)));
@@ -291,6 +321,7 @@ struct Simulation {
                 bool open=a.foot||(green(a.track())&&!node.holder&&!node.walkers);
                 if(!a.foot&&node.signal&&remain<a.length()*.5f+.28f&&!node.holder&&!node.walkers)
                     open=true; // already past the stop bar on an earlier green
+                if(!a.foot&&node.priorityUnit&&node.priorityUnit!=a.id&&remain>a.length())open=false;
                 permit=open&&room(a.next(),0,a.length()+buffer,a.id);
                 if(!a.foot&&l.rule==Rule::Yield&&node.delay>0&&a.wait<8)permit=false;
                 if(!permit)allowed=min(allowed,remain-a.length()*.5f-.36f);
@@ -318,7 +349,7 @@ struct Simulation {
             a.steering=road::det(a.heading,heading);a.heading=heading;
             if(end-a.distance>.003f||!permit)return;
             if(a.next()<0){
-                if(a.goal.space>=0)parkingPath(a,true);else{a.step=Done;finished++;}
+                if(a.unit)a.apron(a.pullOff,Entering,l);else if(a.goal.space>=0)parkingPath(a,true);else{a.step=Done;finished++;}
                 return;
             }
             a.connector=net.turn(a.track(),a.next(),s);
@@ -368,6 +399,9 @@ struct Simulation {
         if(a.step==Turning){
             a.hop++;a.step=Travel;a.distance=0;a.indicator=0;
             a.heading=net.lanes[a.track()].axis(0);
+        }else if(a.unit){
+            if(a.step==Entering){a.step=Parked;a.standby=true;a.speed=0;a.urgent=false;}
+            else{a.step=Travel;a.distance=a.goal.d;a.goal=a.onward;a.returning=false;}
         }else if(a.step==Entering){
             auto &b=net.spaces[a.goal.space];a.p=b.p;a.heading=b.axis;a.speed=0;a.step=Parked;
             arrivals++;

@@ -27,7 +27,7 @@
     financePanel=plate();financePanel.hidden=YES;[self.view addSubview:financePanel];
     financeTabs=[UIScrollView new];financeTabs.showsHorizontalScrollIndicator=YES;
     place(financePanel,financeTabs,8,6,571,49);
-    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Балансы ЖКХ",@"Карта ЖКХ",@"Объект"];
+    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Балансы ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение"];
     CGFloat x=0;
     for(int i=0;i<int(titles.count);i++){
         NSString *title=titles[i];CGFloat width=MAX(83.,title.length*10+21);
@@ -61,6 +61,14 @@
     if(!e.notes.empty()&&(!financeButton.hidden)&&(noticeStamp!=e.notes.front().minute||lastNotices!=e.notes.size())){
         auto n=e.notes.front();noticeStamp=n.minute;lastNotices=e.notes.size();
         noticeText.text=[NSString stringWithUTF8String:ca::money::messages[n.code]];noticeEnd=CACurrentMediaTime()+4;
+    }
+    auto &hub=engine->response;
+    if(!financeButton.hidden&&!hub.calls.empty()&&hub.calls.rbegin()->first>lastCall){
+        auto &c=hub.calls.rbegin()->second;lastCall=c.id;
+        if(c.type!=ca::civic::Beat){
+            noticeText.text=[NSString stringWithFormat:@"№%u · %s · %s",c.id,c.name(),c.why?ca::civic::reasons[c.why]:ca::civic::states[c.state]];
+            noticeEnd=CACurrentMediaTime()+4;
+        }
     }
     noticeText.hidden=financeButton.hidden||CACurrentMediaTime()>noticeEnd;
 }
@@ -96,7 +104,8 @@
     auto &e=engine->economy;
     int k=int(sender.tag),n=int(lroundf(sender.value));
     auto &u=engine->networks;
-    if(k>=80&&engine->district.lots.count(utilityKey)){
+    if(k>=90){[self serviceSlider:k value:n];}
+    else if(k>=80&&engine->district.lots.count(utilityKey)){
         auto &m=engine->district.lots.at(utilityKey).meter;
         if(k==80)m.funding=n;else m.limit=n;
     }else if(k>=70&&k<78)u.priority[k-70]=n;
@@ -224,7 +233,7 @@
         for(int i=0;i<6;i++)slider(str(ca::money::titles[i]),i,e.rates[i],0,30);
     }else if(financeTab==3){
         note(@"Недофинансирование замедляет движение и снижает комфорт городского жилья.");
-        for(int i:{0,2,3,4,14})slider(str(ca::money::services[i]),i+6,e.fund[i],0,150);
+        for(int i:{0,2,3,4,5,6,7,8,9,11,14,15,16,17})slider(str(ca::money::services[i]),i<15?i+6:i+100,e.fund[i],0,150);
         row(@"Состояние дорог",[NSString stringWithFormat:@"%d%%",e.wear]);
         for(int i=1;i<14;i++)if(!e.active(i))row(str(ca::money::services[i]),@"Запланировано · 0 ₽");
     }else if(financeTab==4){
@@ -295,6 +304,8 @@
         NSArray *names=@[@"Обычная карта",@"Благосостояние",@"Цена жилья",@"Безработица",@"Активность бизнеса",@"Прибыльность"];
         note(@"Серый — без данных. Выберите здание на карте и нажмите «Отчёт» для отчёта.");
         for(int i=0;i<6;i++){action(names[i],20+i,12+305*(i%2),296);if(i%2)y+=48;}
+    }else if(financeTab>=27){
+#include "ServicePages.inc"
     }else if(financeTab>=21){
 #include "UtilityPages.inc"
     }else if(financeTab>=10){

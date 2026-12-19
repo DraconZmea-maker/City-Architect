@@ -1,0 +1,102 @@
+-(void)openServices{[self utilityPage:27];}
+-(void)serviceSlider:(int)code value:(int)value{
+    auto &s=engine->response;
+    if(code>=110&&code<118)engine->economy.funding(code-100,value);
+    if(code==90)engine->population.migration=value;
+    if(code==91)s.intensity=value;
+    if(code==92)s.patrol=value;
+    if(code==93)s.volume=value;
+    if(code==94)s.sounds=value;
+    if(code==95&&engine->district.lots.count(postKey))engine->district.lots.at(postKey).meter.funding=value;
+    if(code==96&&s.posts.count(postKey)){
+        auto &post=s.posts.at(postKey);post.limit=(post.fleet*value+99)/100;
+    }
+}
+-(void)serviceTap:(UIButton*)btn{
+    auto &s=engine->response;auto &p=engine->population;
+    int k=int(btn.tag);
+    if(k>=1000){
+        auto it=s.calls.find(k-1000);ca::V pos{};bool found=false;
+        if(it!=s.calls.end()){pos=it->second.pos;found=true;}
+        else for(auto &c:s.journal)if(c.id==uint32_t(k-1000)){pos=c.pos;found=true;break;}
+        if(found){[self closeFinance];engine->target.x=pos.x;engine->target.z=pos.z;engine->target.distance=80;engine->target.limit();}
+        return;
+    }
+    if(k>=500){
+        int n=k-500;
+        for(auto &entry:s.posts)if(!n--){postKey=entry.first;[self utilityPage:31];break;}
+        return;
+    }
+    if(k>=400){
+        engine->economy.layer=engine->industry.layer=engine->networks.layer=0;
+        s.layer=k-400;s.painted=-1;engine->economy.paint(p,engine->district);
+        layerText.hidden=!s.layer;
+        layerText.text=[NSString stringWithFormat:@"%s\nКрасный — проблема · зелёный — норма",ca::civic::maps[s.layer]];
+        [self closeFinance];return;
+    }
+    if(k>=300){
+        auto &b=engine->placement.choice;b={};b.civic=k-300;b.model=ca::city::Plant*4+k%4;
+        [self closeFinance];[self placeModel];return;
+    }
+    if(k>=200){serviceGroup=k-200;[self showFinance];return;}
+    if(k>=100){[self utilityPage:k-100];return;}
+    if(k==1)p.arrivalsEnabled=!p.arrivalsEnabled;
+    if(k==2)s.visible=!s.visible;
+    if(k==3)s.effects=!s.effects;
+    if(k==4)s.animations=!s.animations;
+    if(k==5)callType=(callType+1)%(ca::civic::Types+1);
+    if(k==6)callState=(callState+1)%8;
+    if(k==7)callLevel=(callLevel+1)%4;
+    if(k==8&&engine->district.lots.count(postKey)){
+        auto &m=engine->district.lots.at(postKey).meter;m.enabled=!m.enabled;
+    }
+    if(k==9){
+        [self confirmMoney:@"Снести учреждение?" detail:@"Обслуживание прекратится. Экипажи будут сняты с вызовов." run:^{
+            [self closeFinance];self->inspected=self->postKey;[self removeSite];self->postKey=0;self->financeTab=27;
+        }];return;
+    }
+    if(k==10){[self closeFinance];roster=postKey;[self lifeView:2];return;}
+    CGPoint offset=financeBody.contentOffset;[self showFinance];financeBody.contentOffset=offset;
+}
+// Generate short PCM loops locally. Reuse at most one player per sound family.
+-(AVAudioPlayer*)tone:(int)kind{
+    const int n=22050;
+    NSMutableData *data=[NSMutableData dataWithLength:44+2*n];
+    auto bytes=(uint8_t*)data.mutableBytes;
+    auto word=[&](int i,int v){memcpy(bytes+i,&v,4);};
+    memcpy(bytes,"RIFF",4);word(4,36+2*n);memcpy(bytes+8,"WAVEfmt ",8);word(16,16);
+    word(20,65537);word(24,22050);word(28,44100);word(32,1048578);memcpy(bytes+36,"data",4);word(40,2*n);
+    auto samples=(int16_t*)(bytes+44);float phase=0,noise=0;
+    for(int i=0;i<n;++i){
+        float t=float(i)/n;
+        float freq=kind==0?770+225*sinf(12.56637f*t):kind==1?(t<.5f?920:670):kind==2?525+165*sinf(6.283185f*t):kind==3?87:49;
+        phase+=6.283185f*freq/n;
+        noise=.72f*noise+.28f*(float(ca::scramble(i)%2001)/1000-1);
+        float signal=kind<3?sinf(phase)+.16f*sinf(3*phase):kind==5?noise*2:
+            (sinf(phase)+noise)*(kind==3?(i%2205<660?.85f:.11f):.45f);
+        samples[i]=int16_t(6700*signal*std::min({1.f,t*90,(1-t)*90}));
+    }
+    AVAudioPlayer *player=[[AVAudioPlayer alloc] initWithData:data error:nullptr];
+    player.numberOfLoops=-1;return player;
+}
+-(void)ambientAudio{
+    auto &s=engine->response;float level[6]={};
+    auto point=engine->camera.frame(engine->surface,2).eye;
+    auto source=[&](int i,ca::V pos){level[i]=std::max(level[i],1.f-ca::road::len(pos-point)/310.f);};
+    if(engine->clock.running&&engine->population.speed&&!inMenu){
+        for(auto &a:engine->trafficSim.agents)if(a.unit){
+            if(a.urgent)source(a.special<5?0:a.special<9?1:2,a.p);
+            else if(!a.standby)source(4,a.p);
+        }
+        for(auto &it:s.calls){
+            if(it.second.fire>0)source(5,it.second.pos);
+            if(it.second.type==ca::civic::Repair&&it.second.arrived)source(3,it.second.pos);
+        }
+    }
+    for(int i=0;i<6;++i){
+        float gain=level[i]*(i<3?s.volume:s.sounds)*.01f;
+        if(gain<=0){if(tones[i].playing)[tones[i] pause];continue;}
+        if(!tones[i])tones[i]=[self tone:i];
+        tones[i].volume=gain;if(!tones[i].playing)[tones[i] play];
+    }
+}

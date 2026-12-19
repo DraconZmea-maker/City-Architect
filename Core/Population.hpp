@@ -38,6 +38,7 @@ enum Mode:uint8_t {Walking,Car,Cab,Transit};
 struct Citizen {
     Key home=0,work=0,where=0,target=0;
     Id id=0,family=0,relative=0,surname=0;
+    Id caseID=0;int care=0;Key institution=0;
     int birth=0,started=0,until=0,lastDay=-1,lastOut=-1,lastSearch=-1,income=0;
     uint16_t travel=0;
     uint8_t age=0,education=0,health=100,happy=75;
@@ -65,17 +66,19 @@ struct Family {
 };
 struct Address {
     V p{};
-    int utilityStress=0,illnessRisk=0;
+    int utilityStress=0,illnessRisk=0,sanitation=0;
     int reserved=0,waiting=0;
     int edge=-1,capacity=0,apartments=0,jobs=0,occupied=0,sector=0,qualification=0;
     bool cafe=false,closed=false;int rent=0;
     vector<Id> families,workers;
     vector<Port> doors;
     Port gate,landing;
+    Port carGate;
     int freeBeds()const{return int(families.size())+waiting<apartments?capacity-occupied-reserved:0;}
 };
 struct Snapshot {
     int count=0,families=0,average=0,happy=0,workers=0,jobless=0,vacancies=0,homes=0,beds=0;
+    int capacity=0,reserved=0,reachable=0;
     int in=0,out=0,born=0,died=0,delta=0;
     array<int,6> ages{};
     int unemployment()const{return 100*jobless/max(1,workers+jobless);}
@@ -162,7 +165,13 @@ struct Population {
     int servicePenalty=0;
     uint64_t generation=~uint64_t(0),topology=~uint64_t(0);
     int minute=510,speed=1,baseline=0,lastArrival=480,arrived=0,departed=0,births=0,deaths=0;
-    int activeCount=0,admission=0,lastCensus=-1;
+    int activeCount=0,lastCensus=-1;
+    size_t admission=0;
+    int migration=100,arrivedFamilies=0,canceled=0;
+    bool arrivalsEnabled=true;
+    const char *migrationState="Проверка жилья",*lastCancel="Нет";
+    struct Loss {Id person;Key where;};
+    vector<Loss> losses;
     double carry=0;
     Id single=0;
     // Only the lead member needs a vehicle for the household's arrival.
@@ -234,7 +243,7 @@ struct Population {
         Key choice=0;int score=-1000;
         for(int j=0;j<min(24,int(homes.size()));j++){
             Key k=homes[admission++%homes.size()];auto &a=places.at(k);
-            if(k==skip||a.freeBeds()<n||a.gate.track<0)continue;
+            if(k==skip||a.sanitation>=30||a.freeBeds()<n||a.gate.track<0)continue;
             int rank=-min(20,a.freeBeds()-n);
             rank-=a.rent/120;
             if(!a.families.empty())rank+=families[a.families.back()].welfare-75;
@@ -266,7 +275,7 @@ struct Population {
             Address a;a.p=b.streetGate;a.edge=e;a.capacity=b.units(true);a.jobs=b.units(false);
             a.apartments=a.capacity?(b.home()?1:(a.capacity+2)/3):0;
             a.sector=b.shop()?3:city::market(b.use);a.cafe=b.kind==city::Cafe||b.kind==city::Restaurant;
-            a.qualification=b.office()?2:b.industrial()?1:0;
+            a.qualification=b.design.civic>=0?0:b.office()?2:b.industrial()?1:0;
             float best=1e9;
             if(e>=0)for(int i:net.byEdge[e]){
                 auto &l=net.lanes[i];if(l.length()<10)continue;
@@ -277,11 +286,12 @@ struct Population {
                 if(entry.track==i&&port.d<=4)continue;
                 // The directed flood has already proved reachability for every door.
                 float rank=flat(net.lanes[entry.track].pos(0)-a.p)/l.limit;
+                if(!l.foot)a.carGate=entry;
                 if(rank<best){a.gate=entry;a.landing=port;best=rank;}
             }
             if(places.count(k)){
                 auto &old=places.at(k);
-                a.utilityStress=old.utilityStress;a.illnessRisk=old.illnessRisk;a.rent=old.rent;a.closed=old.closed;a.jobs=min(a.jobs,old.jobs);
+                a.sanitation=old.sanitation;a.utilityStress=old.utilityStress;a.illnessRisk=old.illnessRisk;a.rent=old.rent;a.closed=old.closed;a.jobs=min(a.jobs,old.jobs);
                 a.reserved=old.reserved;a.waiting=old.waiting;a.occupied=old.occupied;a.families=std::move(old.families);a.workers=std::move(old.workers);
             }
             if(a.capacity)homes.push_back(k);
@@ -291,7 +301,8 @@ struct Population {
         }
         places.swap(next);
         for(auto it=pending.begin();it!=pending.end();){
-            if(!places.count(it->second.key)){sim.cancel(it->first);it=pending.erase(it);}
+            if(!places.count(it->second.key)){sim.cancel(it->first);it=pending.erase(it);++canceled;lastCancel="Дом снесён";}
+            else if(places.at(it->second.key).gate.track<0){auto id=it++->first;admit(id,false,-1,sim);lastCancel="Отключён въезд";}
             else ++it;
         }
         // Only disturbed occupants need reassignment on demolition or disconnection.
@@ -346,7 +357,7 @@ struct Population {
         h.members[h.count++]=p.id;people.push_back(p);++activeCount;
         schedule[p.id%schedule.size()].push_back(p.id);return p.id;
     }
-    struct Incoming {Key key;int kind,size;Id seed,car;};
+    struct Incoming {Key key;int kind,size;Id seed,car;int started=0,progress=0;float distance=0;};
     unordered_map<Id,Incoming> pending;
     Id ticket=0x80000000u;
     struct Boarding {Id car;Port exit,target;vector<int> path;};
@@ -372,39 +383,60 @@ struct Population {
         return false;
     }
     void immigrate(Simulation &sim){
-        if(homes.empty()||hour()<360||hour()>1260||sim.agents.size()>=1200)return;
-        int attraction=clamp(14+attractionBias-stats.happy/20-min(4,stats.vacancies)-min(3,int(shops.size())),3,25);
-        if(minute-lastArrival<attraction)return;
-        Id seed=scramble(ticket*31);
+        // Walking in from the boundary can take more than a day. Expire
+        // stalled tickets separately from slow but progressing passengers.
+        if(minute%15==0&&!pending.empty()){
+            for(auto &v:sim.agents)if(v.step!=traffic::Done&&v.step!=traffic::Parked&&pending.count(v.person)){
+                auto &r=pending.at(v.person);
+                if(fabsf(v.travelled-r.distance)>.5f){r.progress=minute;r.distance=v.travelled;}
+            }
+            vector<Id> expired;
+            for(auto &it:pending)if(minute-it.second.progress>=240||minute-it.second.started>=20160)expired.push_back(it.first);
+            for(auto id:expired){admit(id,false,-1,sim);lastCancel="Нет продвижения или истёк срок";}
+        }
+        if(!arrivalsEnabled){migrationState="Прибытие отключено";return;}
+        if(homes.empty()){migrationState="Нет готового жилья";return;}
+        if(!stats.homes){migrationState=pending.empty()?"Нет свободных квартир":"Квартиры забронированы";return;}
+        if(!stats.reachable){migrationState="Нет пути от границы";return;}
+        if(hour()<300||hour()>1380){migrationState="Ночной перерыв";return;}
+        int delay=clamp(7+attractionBias+servicePenalty/9-stats.happy/24-min(2,stats.vacancies)-min(1,int(shops.size())),2,24);
+        if(minute-lastArrival<max(1,(delay*100+ migration/2)/clamp(migration,25,300))){
+            migrationState=delay>=10?"Сдерживают тарифы, налоги или ЖКХ":"Идёт заселение";return;
+        }
+        // Advance the seed on failures as well. A blocked entrance or
+        // unsuitable parking bay must not freeze every subsequent family.
+        Id head=ticket++;Id seed=scramble(head*31);
         int kind=int(seed%6);int size[]={1,2,3,5,1,2};
         Key k=vacancy(size[kind]);
         if(!k){kind=0;k=vacancy(1);}
-        if(!k)return;
-        auto &a=places.at(k);
-        Id head=ticket;auto journey=toBay(sim,a.gate,a);
-        bool autoTrip=seed%4&&journey;
-        if(autoTrip){
+        if(!k){migrationState="Идёт подбор доступной квартиры";return;}
+        auto &a=places.at(k);bool autoTrip=false;
+        if(seed%4&&a.carGate.track>=0){
+            auto journey=toBay(sim,a.carGate,a);
             constexpr int models[]={traffic::Compact,traffic::Hatch,traffic::Sedan,traffic::SUV,traffic::Wagon};
             int model=size[kind]>=4?traffic::Wagon:models[(seed/8)%5];
-            if(!sim.launch(a.gate,journey.to,model,0,head,&journey.path))return;
-        }else{
-            bool found=false;
-            for(auto door:a.doors)if(sim.net.lanes[door.track].foot&&routes.source[door.track]>=0&&
-                sim.launch({routes.source[door.track],0},door,0,0,head)){found=true;break;}
-            if(!found)return;
+            if(journey)autoTrip=sim.launch(a.carGate,journey.to,model,0,head,&journey.path);
         }
-        ++ticket;lastArrival=minute;a.reserved+=size[kind];++a.waiting;
+        if(!autoTrip){
+            bool found=false;
+            for(auto door:a.doors)if(sim.net.lanes[door.track].foot&&routes.source[door.track]>=0){
+                auto j=routes.plan(sim.net,{routes.source[door.track],0},door);
+                if(j&&sim.launch(j.from,j.to,0,0,head,&j.path)){found=true;break;}
+            }
+            if(!found){migrationState="Въезд занят или нет пешего пути";return;}
+        }
+        migrationState="Семьи в пути";lastArrival=minute;a.reserved+=size[kind];++a.waiting;
         sim.agents.back().passengers=size[kind];
-        pending[head]={k,kind,size[kind],seed,autoTrip?sim.agents.back().id:0};
+        pending[head]={k,kind,size[kind],seed,autoTrip?sim.agents.back().id:0,minute,minute};
     }
     void admit(Id head,bool ok,int space,Simulation &sim){
         auto it=pending.find(head);if(it==pending.end())return;
-        auto [k,kind,n,seed,car]=it->second;
+        auto [k,kind,n,seed,car,started,progress,distance]=it->second;
         if(!places.count(k)){pending.erase(it);sim.cancel(head);return;}
         auto &a=places.at(k);
         if(ok&&space>=0&&space<int(sim.net.spaces.size())&&walkLink(sim,head,a.edge,sim.net.spaces[space].p,a.p))return;
         pending.erase(it);a.reserved-=n;--a.waiting;
-        if(!ok||a.doors.empty()){sim.cancel(head);return;}
+        if(!ok||a.doors.empty()||a.capacity-a.occupied<n||int(a.families.size())>=a.apartments){sim.cancel(head);++canceled;lastCancel="Потерян маршрут или квартира";return;}
         Id id=Id(families.size());
         Family family;family.id=id;family.home=k;family.couple=kind>=1&&kind<=3;
         family.cars=car?1:0;
@@ -416,7 +448,7 @@ struct Population {
             auto &p=people[member];p.lastDay=day();
             p.where=k;++completed[Arrive];
         }
-        settle(h,k);arrived+=h.count;
+        settle(h,k);arrived+=h.count;++arrivedFamilies;
         if(car)for(auto &v:sim.agents)if(v.id==car){v.person=h.members[0];v.family=id;v.passengers=0;}
     }
     int vehicle(const Citizen &p)const{
@@ -547,7 +579,7 @@ struct Population {
         if(shops.empty())v[Food]=70;
         else if(p.doing!=Groceries&&p.doing!=Dining)v[Food]=max(18,v[Food]-1);
         // Safety, education and future utility/service hooks stay neutral.
-        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9-families[p.family].stress-places.at(p.home).utilityStress));
+        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9-families[p.family].stress-places.at(p.home).utilityStress-a.sanitation));
     }
     void household(Family &h){
         int total=0;h.income=0;
@@ -558,6 +590,7 @@ struct Population {
     }
     void death(Citizen &p,Simulation &sim){
         auto &h=families[p.family];auto &a=places.at(h.home);
+        losses.push_back({p.id,p.where?p.where:p.home});
         stop(p,sim);quit(p);--a.occupied;--activeCount;++deaths;
         if(p.relation==Married){
             h.couple=false;
@@ -577,6 +610,7 @@ struct Population {
             if(age==65)quit(p);
             p.health=uint8_t(max(20,100-age/3-int(seed%8)-places.at(p.home).illnessRisk));
         }
+        if(p.caseID)return;
         if(p.moving&&(p.goal==Arrive||p.goal==Depart))return;
         if(age>=105||(age>69&&int(seed%36500)<age-69)){death(p,sim);return;}
         if(p.moving||p.where!=p.home)return;
@@ -613,7 +647,7 @@ struct Population {
         household(h);
         if(h.stress<32&&(h.welfare>=77||int(seed%500)>=77-h.welfare))return;
         for(int j=0;j<h.count;j++){
-            auto &q=people[h.members[j]];if(q.moving||q.where!=q.home)return;
+            auto &q=people[h.members[j]];if(q.caseID||q.moving||q.where!=q.home)return;
         }
         Key k=vacancy(h.count,h.home);
         if(!k||seed%4==0||(h.stress>=32&&places.at(k).rent>=a.rent)){exitCity(h,sim);return;}
@@ -627,6 +661,7 @@ struct Population {
         if(people[id].lastDay!=day())daily(id,sim);
         if(!alive(id))return;
         auto &p=people[id];
+        if(p.caseID)return;
         if(p.moving){if(minute-p.started>90)p.delayed=true;return;}
         if(p.where&&!places.count(p.where)){stop(p,sim);return;}
         if(!p.work&&p.eligible()&&minute-p.lastSearch>=60){
@@ -674,7 +709,8 @@ struct Population {
         for(auto &item:places){
             auto &a=item.second;
             s.families+=int(a.families.size());
-            int rooms=max(0,min(a.apartments-int(a.families.size()),a.capacity-a.occupied));
+            int rooms=max(0,min(a.apartments-int(a.families.size())-a.waiting,a.capacity-a.occupied-a.reserved));
+            s.capacity+=a.capacity;s.reserved+=a.waiting;if(a.gate.track>=0&&a.sanitation<30)s.reachable+=rooms;
             s.homes+=rooms;s.beds+=a.freeBeds();
             int vacancies=a.jobs-int(a.workers.size());s.vacancies+=vacancies;
             free[a.sector]+=vacancies;

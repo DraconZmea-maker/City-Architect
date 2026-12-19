@@ -39,6 +39,20 @@
         CGFloat dy=(.5-.5*ca::dot(rel,camera.up)/(z*camera.ty))*size.height-p.y;
         CGFloat dist=hypot(dx,dy);if(dist<best){freight=pair.second;best=dist;}
     }
+    uint32_t unit=0;
+    for(auto &pair:engine->visibleUnits()){
+        auto rel=pair.first-camera.eye;float z=ca::dot(rel,camera.forward);if(z<=0)continue;
+        CGFloat dx=(.5+.5*ca::dot(rel,camera.right)/(z*camera.tx))*size.width-p.x;
+        CGFloat dy=(.5-.5*ca::dot(rel,camera.up)/(z*camera.ty))*size.height-p.y;
+        CGFloat dist=hypot(dx,dy);if(dist<best){unit=pair.second;best=dist;}
+    }
+    auto &srv=engine->response;
+    if(unit&&srv.units.count(unit)&&srv.posts.count(srv.units.at(unit).base)){
+        auto v=srv.units.at(unit);auto &post=srv.posts.at(v.base);
+        NSString *title=[NSString stringWithFormat:@"%s №%u",ca::civic::vehicles[v.model],unit];
+        NSString *msg=[NSString stringWithFormat:@"%s · %s\nВызов №%u · цель №%llu\nСостояние %.0f%% · в пути ещё ~%d мин.",ca::civic::catalog[post.type].name,ca::civic::stages[v.stage],v.call,(unsigned long long)(v.target%10000),v.condition,std::max(0,v.due-engine->population.minute)];
+        [self confirmMoney:title detail:msg run:^{self->followTruck=0;self->followUnit=unit;self->engine->target.distance=65;}];return;
+    }
     if(freight&&engine->industry.orders.count(freight)){
         auto job=engine->industry.orders.at(freight);
         auto address=[](uint64_t key){return key?[NSString stringWithFormat:@"№%llu",(unsigned long long)(key%10000)]:@"Внешний рынок";};
@@ -63,6 +77,9 @@
     BOOL complete=a.phase==ca::city::Phase::Ready;
     residentList.enabled=complete&&engine->population.places.count(inspected);
     upgradeButton.enabled=complete&&a.level<5&&district.active.size()<district.limit;
+    if(a.design.civic>=0&&complete){
+        postKey=inspected;[self utilityPage:31];return;
+    }
     if(a.design.plant>=0&&complete){
         utilityKey=inspected;financeTab=26;[self openFinance];return;
     }
@@ -72,6 +89,7 @@
     shownPhase=stamp;propertyPanel.hidden=NO;
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     propertyName.text=[NSString stringWithFormat:@"«%@» · %llu",str(ca::city::series[a.style]),(unsigned long long)(inspected%10000)];
+    if(a.design.civic>=0)propertyName.text=str(ca::civic::catalog[a.design.civic].name);
     if(a.design.plant>=0)propertyName.text=str(ca::utility::catalog[a.design.plant].title);
     if(a.design.parking)propertyName.text=str(ca::city::parkingNames[a.design.parking]);
     if(a.production.recipe>=0)propertyName.text=str(ca::trade::recipes[a.production.recipe].title);

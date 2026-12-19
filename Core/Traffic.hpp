@@ -57,7 +57,7 @@ struct Trace {
 };
 struct Track:Trace {
     int edge=0,lane=0,from=0,to=0,phase=0;
-    float baseLimit=0,limit=0,offset=0;
+    float baseLimit=0,limit=0,offset=0,condition=100;
     bool foot=false;
     Rule rule=Rule::Open;
     vector<int> next,adjacent;
@@ -70,7 +70,7 @@ struct Junction {
     vector<Arm> arms;
     bool signal=false;
     int waiting=0,walkers=0;
-    uint32_t holder=0;
+    uint32_t holder=0,priorityUnit=0;
     float delay=0;
 };
 struct Network {

@@ -98,6 +98,7 @@ struct Kit {
             }
             return;
         }
+#include "CivicModels.inc"
 #include "UtilityModels.inc"
         if(a.design.parking){
             float y=a.design.parking==3?-3.92f:0;
