@@ -89,7 +89,20 @@ inline void zoningTests(const ca::Surface &s){
                 float angle=atan2f(rd::det(u,w),dot(rd::horizontal(u),rd::horizontal(w)));
                 assert(angle>-.0001f);sweep+=angle;
             }
-            assert(fabs(sweep-2*pi)<.001);
+            if(node.edges.size()==2&&network.edges[node.edges[0]].type!=network.edges[node.edges[1]].type&&
+                dot(network.direction(j,node.edges[0]),network.direction(j,node.edges[1]))<-.12f){
+                // A loft has no centre fan. Both cross sections must be welded to its ends.
+                assert(!m.indices.empty());
+                for(int id:node.edges){
+                    auto &e=network.edges[id];auto v=m.trimmed(network,id);
+                    if(e.to==j)reverse(v.begin(),v.end());
+                    auto axis=rd::side(unit(rd::horizontal(v[1]-v[0])));
+                    for(float dir:{-1.f,1.f}){
+                        V q=m.roadPoint(v[0],axis*(dir*e.frontage()),.16f);
+                        assert(any_of(m.vertices.begin(),m.vertices.end(),[&](auto &item){return rd::len(item.p-q)<.001f;}));
+                    }
+                }
+            }else assert(fabs(sweep-2*pi)<.001);
             for(int id:node.edges){
                 auto &e=network.edges[id];
                 assert(rd::len((e.from==j?e.path.front():e.path.back())-node.p)<.0001f);

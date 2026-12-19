@@ -42,8 +42,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UIButton *financeButton,*payerButton;
     UIView *financePanel,*financeShade;
     UIScrollView *financeBody,*financeTabs;
-    UILabel *forecastText,*cashText,*noticeText,*layerText;
+    UILabel *forecastText,*cashDelta,*cashText,*noticeText,*layerText;
     UISegmentedControl *difficulty;
+    uint32_t followTruck;
     int financeTab,graphPeriod,loanSize,loanMonths;
     BOOL municipal;
     double noticeEnd;
@@ -107,7 +108,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     c.baseForegroundColor=primary?ink():cloud();
     c.cornerStyle=UIButtonConfigurationCornerStyleMedium;
     c.title=title;c.image=[UIImage systemImageNamed:symbol];c.imagePadding=title.length?9:0;
-    c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;
+    c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;b.titleLabel.numberOfLines=1;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;
     [b addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];return b;
 }
 -(void)viewDidLoad {
@@ -163,7 +164,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.08",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.09",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
@@ -273,7 +274,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [self syncExtra];[self closeLife];
     lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap;
     financeButton.hidden=lifeBar.hidden;
-    layerText.hidden=lifeBar.hidden||!engine->economy.layer;
+    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer);
     payerButton.hidden=hide||!engine->placement.active;
     noticeText.hidden=YES;
     [self refreshCensus];[self updateCash];
@@ -286,12 +287,18 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(!e.begun){
         e.begin(ca::money::Difficulty(difficulty.selectedSegmentIndex));
         e.attach(engine->population,engine->district);difficulty.enabled=NO;
+        auto &world=*engine;
+        world.industry.attach(world.surface,world.population,world.district);
+        if(world.editor.graph.edges.empty()){
+            world.editor.graph.add(0,ca::road::route(world.surface,{{-2047,0,300},{-610,0,300}},ca::road::Line));
+            world.rebuildStreets();world.target.x=-560;world.target.z=300;world.target.distance=370;
+        }
     }
     inMenu=NO;[self syncPanels];
 }
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{settings.hidden=YES;[self syncPanels];}
--(void)reset{following=NO;engine->target=ca::Orbit{};}
+-(void)reset{followTruck=0;following=NO;engine->target=ca::Orbit{};}
 -(void)help{[self closeLife];[self dismissProperty];guide.hidden=!guide.hidden;}
 -(void)pause{
     engine->clock.running=!engine->clock.running;
@@ -318,13 +325,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     return a.view==canvas&&b.view==canvas;
 }
 -(void)move:(UIPanGestureRecognizer*)g{
-    following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    followTruck=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(engine->gallery){engine->galleryYaw-=p.x*.013f;return;}
     if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity,p.y*sensitivity,canvas.bounds.size.height);
 }
 -(void)tilt:(UIPanGestureRecognizer*)g{
     if(engine->gallery)return;
-    following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    followTruck=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity;engine->target.limit();}
 }
 -(void)zoom:(UIPinchGestureRecognizer*)g{
@@ -343,12 +350,18 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)mtkView:(MTKView*)v drawableSizeWillChange:(CGSize)size{}
 -(void)drawInMTKView:(MTKView*)view {
     double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
-    if(following&&engine->population.alive(personKey)){
+    if(followTruck){
+        bool found=false;
+        for(auto &v:engine->trafficSim.agents)if(v.freight==followTruck){
+            engine->target.x=v.p.x;engine->target.z=v.p.z;engine->target.limit();found=true;break;
+        }
+        if(!found)followTruck=0;
+    }else if(following&&engine->population.alive(personKey)){
         auto q=engine->population.location(personKey,engine->trafficSim);
         engine->target.x=q.x;engine->target.z=q.z;engine->target.limit();
     }
     bool running=engine->clock.running;
-    if(inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
+    if(self.presentedViewController||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];

@@ -41,7 +41,7 @@ struct Citizen {
     int birth=0,started=0,until=0,lastDay=-1,lastOut=-1,lastSearch=-1,income=0;
     uint16_t travel=0;
     uint8_t age=0,education=0,health=100,happy=75;
-    bool female=false,moving=false,hasCar=false,delayed=false;
+    bool female=false,moving=false,hasCar=false,delayed=false,rode=false;
     Status relation=Solo;
     Mode preferred=Walking,mode=Walking;
     Activity doing=Home,goal=Home;
@@ -65,12 +65,13 @@ struct Family {
 };
 struct Address {
     V p{};
+    int reserved=0,waiting=0;
     int edge=-1,capacity=0,apartments=0,jobs=0,occupied=0,sector=0,qualification=0;
     bool cafe=false,closed=false;int rent=0;
     vector<Id> families,workers;
     vector<Port> doors;
     Port gate,landing;
-    int freeBeds()const{return int(families.size())<apartments?capacity-occupied:0;}
+    int freeBeds()const{return int(families.size())+waiting<apartments?capacity-occupied-reserved:0;}
 };
 struct Snapshot {
     int count=0,families=0,average=0,happy=0,workers=0,jobless=0,vacancies=0,homes=0,beds=0;
@@ -92,8 +93,7 @@ struct RouteIndex {
         cache.clear();source.assign(net.lanes.size(),-1);
         deque<int> q;
         for(int i=0;i<int(source.size());i++){
-            auto &l=net.lanes[i];
-            if(l.length()>10&&net.nodes[l.from].arms.size()==1){
+            if(any_of(net.inbound.begin(),net.inbound.end(),[&](Port p){return p.track==i;})){
                 q.push_back(i);source[i]=i;
             }
         }
@@ -151,6 +151,8 @@ struct Population {
     int attractionBias=0;
     array<int,6> marketBias{};
     function<bool(Id)> affordable;
+    function<void(Id,bool)> purchaseReceipt;
+    static constexpr Id purchaseTag=0x40000000u;
     RouteIndex routes;
     Snapshot stats;
     deque<Snapshot> history;
@@ -164,7 +166,7 @@ struct Population {
     // Only the lead member needs a vehicle for the household's arrival.
     Id travellingAs(Id id)const{
         auto &p=people[id];auto &h=families[p.family];
-        return p.moving&&p.goal==Arrive&&h.count?h.members[0]:id;
+        return p.moving&&(p.goal==Arrive||p.goal==Depart)&&h.count?h.members[0]:id;
     }
     double elapsed(double dt,bool running)const{return running?dt*speed:0;}
     int day()const{return minute/1440;}
@@ -187,9 +189,35 @@ struct Population {
         p.work=0;p.income=0;
     }
     void stop(Citizen &p,Simulation &sim){
-        sim.cancel(p.id);
+        sim.cancel(p.id);p.rode=false;
         if(p.hasCar){--families[p.family].away;p.hasCar=false;}
         p.moving=false;p.target=0;p.where=p.home;p.doing=p.goal=Home;
+    }
+    bool exitCity(Family &h,Simulation &sim){
+        if(!h.count||!places.count(h.home))return false;
+        auto &a=places.at(h.home);Id driver=h.members[0];
+        auto departing=[&](bool drive){
+            for(int i=0;i<h.count;i++){
+                auto &q=people[h.members[i]];q.moving=true;q.started=minute;
+                q.mode=drive?Car:Walking;q.goal=Depart;q.target=0;
+            }
+            return true;
+        };
+        for(auto &v:sim.agents)if(v.family==h.id&&v.step==traffic::Parked&&!v.returning&&flat(v.p-a.p)<82){
+            for(auto x:a.doors)if(!sim.net.lanes[x.track].foot){
+                auto &slot=sim.net.spaces[v.goal.space];
+                x.space=v.goal.space;x.d=sim.net.lanes[x.track].project(slot.parking?slot.gate:v.p);
+                for(auto end:sim.net.outbound){
+                    auto trip=routes.plan(sim.net,x,end);
+                    if(trip&&sim.depart(v,x,end,std::move(trip.path))){
+                        v.person=driver;v.passengers=h.count;return departing(true);
+                    }
+                }
+            }
+        }
+        for(auto door:a.doors)if(sim.net.lanes[door.track].foot)
+            for(auto end:sim.net.outbound)if(sim.launch(door,end,0,0,driver))return departing(false);
+        return false;
     }
     void leave(Family &h,Simulation &sim){
         release(h);
@@ -222,39 +250,41 @@ struct Population {
             distant.clear();distantCars=distantWalks=0;
         }
         generation=district.generation;topology=sim.topology;
+        for(auto &pair:boarding)for(auto &v:sim.agents)if(v.id==pair.second.car)v.driverOf=0;
+        for(auto &pair:boarding)if(alive(pair.first))stop(people[pair.first],sim);
+        boarding.clear();
         homes.clear();shops.clear();employers.clear();streets.clear();opportunities.clear();
         parking.assign(net.byEdge.size(),{});
         for(size_t i=0;i<net.spaces.size();i++)parking[net.lanes[net.spaces[i].entry.track].edge].push_back(int(i));
         unordered_map<Key,Address> next;
         for(auto &item:district.lots){
             const Site &b=item.second;Key k=b.key;
-            if((b.phase!=city::Phase::Ready&&!(b.level>1&&places.count(k)))||!net.lookup.count(b.roadUID))continue;
-            int e=net.lookup.at(b.roadUID);
+            if((b.phase!=city::Phase::Ready&&!(b.level>1&&places.count(k))))continue;
+            int e=net.lookup.count(b.roadUID)?net.lookup.at(b.roadUID):-1;
             Address a;a.p=b.streetGate;a.edge=e;a.capacity=b.units(true);a.jobs=b.units(false);
             a.apartments=a.capacity?(b.home()?1:(a.capacity+2)/3):0;
             a.sector=b.shop()?3:city::market(b.use);a.cafe=b.kind==city::Cafe||b.kind==city::Restaurant;
             a.qualification=b.office()?2:b.industrial()?1:0;
             float best=1e9;
-            for(int i:net.byEdge[e]){
+            if(e>=0)for(int i:net.byEdge[e]){
                 auto &l=net.lanes[i];if(l.length()<10)continue;
                 Port port{i,clamp(l.project(a.p),3.6f,l.length()-3.6f),k};
                 a.doors.push_back(port);
                 if(routes.source[i]<0)continue;
-                Port entry{routes.source[i],1};
+                Port entry{routes.source[i],0};
                 if(entry.track==i&&port.d<=4)continue;
                 // The directed flood has already proved reachability for every door.
-                float rank=flat(net.lanes[entry.track].pos(1)-a.p)/l.limit;
+                float rank=flat(net.lanes[entry.track].pos(0)-a.p)/l.limit;
                 if(rank<best){a.gate=entry;a.landing=port;best=rank;}
             }
-            if(a.doors.empty())continue;
             if(places.count(k)){
                 auto &old=places.at(k);
                 a.rent=old.rent;a.closed=old.closed;a.jobs=min(a.jobs,old.jobs);
-                a.occupied=old.occupied;a.families=std::move(old.families);a.workers=std::move(old.workers);
+                a.reserved=old.reserved;a.waiting=old.waiting;a.occupied=old.occupied;a.families=std::move(old.families);a.workers=std::move(old.workers);
             }
             if(a.capacity)homes.push_back(k);
-            if(b.shop())shops.push_back(k);
-            if(a.jobs){employers.push_back(k);opportunities[tile(a.p)].push_back(k);}
+            if(b.shop()&&!a.doors.empty())shops.push_back(k);
+            if(a.jobs&&!a.doors.empty()){employers.push_back(k);opportunities[tile(a.p)].push_back(k);}
             streets.push_back(k);next.emplace(k,std::move(a));
         }
         places.swap(next);
@@ -271,7 +301,7 @@ struct Population {
         }
         if(changed||any_of(next.begin(),next.end(),[&](auto &it){return !places.count(it.first);})){
             for(auto &p:people)if(p.id){
-                if(p.work&&!connected(p,p.work,net))quit(p);
+                if(p.work&&!places.count(p.work))quit(p);
                 if((p.where&&!places.count(p.where))||(p.target&&!places.count(p.target)))stop(p,sim);
             }
         }
@@ -310,30 +340,78 @@ struct Population {
         h.members[h.count++]=p.id;people.push_back(p);++activeCount;
         schedule[p.id%schedule.size()].push_back(p.id);return p.id;
     }
+    struct Incoming {Key key;int kind,size;Id seed,car;};
+    unordered_map<Id,Incoming> pending;
+    Id ticket=0x80000000u;
+    struct Boarding {Id car;Port exit,target;vector<int> path;};
+    unordered_map<Id,Boarding> boarding;
+    Journey toBay(Simulation &sim,Port origin,const Address &b){
+        Journey best;if(b.edge<0)return best;
+        float score=1e9;
+        for(int i:parking[b.edge]){
+            auto &bay=sim.net.spaces[i];float dist=flat(bay.p-b.p);
+            if(bay.owner||bay.dock||dist>80)continue;
+            auto j=routes.plan(sim.net,origin,bay.entry);
+            if(j&&dist+j.seconds<score){score=dist+j.seconds;best=std::move(j);}
+        }
+        return best;
+    }
+    bool walkLink(Simulation &sim,Id id,int edge,V from,V to){
+        if(edge<0||flat(from-to)<=3)return false;
+        for(int k:sim.net.byEdge[edge]){
+            auto &l=sim.net.lanes[k];if(!l.foot)continue;
+            Port a{k,l.project(from)},b{k,l.project(to)};
+            if(b.d>a.d+3&&sim.launch(a,b,0,0,id)){++sim.walkTrips;return true;}
+        }
+        return false;
+    }
     void immigrate(Simulation &sim){
         if(homes.empty()||hour()<360||hour()>1260||sim.agents.size()>=1200)return;
         int attraction=clamp(14+attractionBias-stats.happy/20-min(4,stats.vacancies)-min(3,int(shops.size())),3,25);
         if(minute-lastArrival<attraction)return;
-        Id id=Id(families.size()),seed=scramble(id*31);
+        Id seed=scramble(ticket*31);
         int kind=int(seed%6);int size[]={1,2,3,5,1,2};
         Key k=vacancy(size[kind]);
         if(!k){kind=0;k=vacancy(1);}
         if(!k)return;
         auto &a=places.at(k);
-        bool ped=sim.net.lanes[a.gate.track].foot;
-        Id head=Id(people.size());
-        if(!sim.launch(a.gate,a.landing,traffic::Van,0,head))return;
+        Id head=ticket;auto journey=toBay(sim,a.gate,a);
+        bool autoTrip=seed%4&&journey;
+        if(autoTrip){
+            constexpr int models[]={traffic::Compact,traffic::Hatch,traffic::Sedan,traffic::SUV,traffic::Wagon};
+            int model=size[kind]>=4?traffic::Wagon:models[(seed/8)%5];
+            if(!sim.launch(a.gate,journey.to,model,0,head,&journey.path))return;
+        }else{
+            bool found=false;
+            for(auto door:a.doors)if(sim.net.lanes[door.track].foot&&routes.source[door.track]>=0&&
+                sim.launch({routes.source[door.track],0},door,0,0,head)){found=true;break;}
+            if(!found)return;
+        }
+        ++ticket;lastArrival=minute;a.reserved+=size[kind];++a.waiting;
+        sim.agents.back().passengers=size[kind];
+        pending[head]={k,kind,size[kind],seed,autoTrip?sim.agents.back().id:0};
+    }
+    void admit(Id head,bool ok,int space,Simulation &sim){
+        auto it=pending.find(head);if(it==pending.end())return;
+        auto [k,kind,n,seed,car]=it->second;
+        if(!places.count(k)){pending.erase(it);sim.cancel(head);return;}
+        auto &a=places.at(k);
+        if(ok&&space>=0&&space<int(sim.net.spaces.size())&&walkLink(sim,head,a.edge,sim.net.spaces[space].p,a.p))return;
+        pending.erase(it);a.reserved-=n;--a.waiting;
+        if(!ok||a.doors.empty()){sim.cancel(head);return;}
+        Id id=Id(families.size());
         Family family;family.id=id;family.home=k;family.couple=kind>=1&&kind<=3;
-        family.cars=seed%4?1+(kind==3&&seed%5==0):0;
+        family.cars=car?1:0;
         families.push_back(family);auto &h=families.back();
-        for(int j=0;j<size[kind];j++){
+        for(int j=0;j<n;j++){
             int age=j>=2?4+int((seed+j*5)%13):kind==4?66+int(seed%17):kind==0||kind==5?19+int((seed+j)%33):32+int(seed%15)-j*2;
             Id member=create(h,age,j==1||((j!=0||!h.couple)&&scramble(seed+j)%2),
                              j>=2?Child:h.couple?Married:kind==5?Sharing:Solo);
             auto &p=people[member];p.lastDay=day();
-            p.where=0;p.target=k;p.goal=Arrive;p.moving=true;p.started=minute;p.mode=ped?Walking:Car;
+            p.where=k;++completed[Arrive];
         }
-        settle(h,k);arrived+=h.count;lastArrival=minute;
+        settle(h,k);arrived+=h.count;
+        if(car)for(auto &v:sim.agents)if(v.id==car){v.person=h.members[0];v.family=id;v.passengers=0;}
     }
     int vehicle(const Citizen &p)const{
         const int models[]={traffic::Compact,traffic::Sedan,traffic::Hatch,traffic::Wagon,traffic::SUV,traffic::Pickup,traffic::Bike};
@@ -349,95 +427,86 @@ struct Population {
         auto &net=sim.net;auto &a=places.at(p.where);auto &b=places.at(dest);
         Family &h=families[p.family];
         auto walk=routes.best(net,a,b,true);
-        Journey drive;
-        bool available=p.age>=18&&(p.hasCar||(p.where==p.home&&h.away<h.cars));
-        if(available&&goal!=Stroll)drive=routes.best(net,a,b,false);
-        bool car=drive&&(p.hasCar||drive.seconds+(p.preferred==Car?24:95)<walk.seconds);
-        if(!car&&!walk)return false;
-        if(dest!=p.home&&!routes.best(net,b,places.at(p.home),true)&&
-           (!car||!routes.best(net,b,places.at(p.home),false)))return false;
-        Journey route=car?drive:walk;
-        int model=car?vehicle(p):0;
-        bool far=flat(eye-a.p)>650&&flat(eye-b.p)>650;
-        bool batch=(far&&sim.agents.size()>220)||sim.agents.size()>=1200;
-        if(batch){
-            if(p.hasCar)sim.cancel(p.id);
-            int finish=minute+max(1,int(ceilf(route.seconds*2)));
-            distant.push_back({p.id,std::move(route),finish,!car});
-        }else{
-            // Prefer parking near a valid destination and walk the remaining distance.
-            if(car&&dest!=p.home&&traffic::body(model)<4.96f){
-                float best=48;
-                for(int j:parking[b.edge]){
-                    auto &bay=net.spaces[j];float d=flat(bay.p-b.p);
-                    if(bay.owner||d>=best||bay.entry.track!=drive.to.track)continue;
-                    auto via=routes.plan(net,drive.from,bay.entry);
-                    if(!via)continue;
-                    if(d>9){
-                        auto &side=net.lanes[bay.sidewalk];
-                        Port gate{bay.sidewalk,side.project(bay.p)};
-                        if(side.project(b.p)<gate.d+3)continue;
-                    }
-                    best=d;route=std::move(via);
+        if(a.edge<0||b.edge<0)return false;
+        if(p.age>=18&&h.cars>h.away&&goal!=Stroll){
+            for(auto &park:sim.agents){
+                if(park.family!=h.id||park.step!=traffic::Parked||park.returning||park.driverOf||flat(park.p-a.p)>82)continue;
+                Journey drive;Port exit;
+                for(auto x:a.doors)if(!net.lanes[x.track].foot){
+                    auto &slot=net.spaces[park.goal.space];
+                    x.d=net.lanes[x.track].project(slot.parking?slot.gate:park.p);x.space=park.goal.space;
+                    auto plan=toBay(sim,x,b);
+                    if(plan.seconds<drive.seconds){drive=std::move(plan);exit=x;}
                 }
-            }
-            bool resumed=false;
-            if(p.hasCar){
-                for(auto &park:sim.agents)if(park.person==p.id&&park.step==traffic::Parked){
-                    Port start=park.goal;auto back=routes.plan(net,start,route.to);
-                    if(car&&!back&&route.to.space<0){
-                        // Leaving in the reverse direction needs the opposite carriageway.
-                        auto &lane=net.lanes[route.from.track];
-                        Port exit{route.from.track,lane.project(park.p),0,start.space};
-                        back=routes.plan(net,exit,route.to);
-                        if(back){park.goal=exit;park.distance=exit.d;}
-                    }
-                    if(car&&back&&route.to.space<0){
-                        park.returning=true;park.pause=0;park.onward=route.to;
-                        park.route=std::move(back.path);park.hop=0;resumed=true;
-                    }else{
-                        net.spaces[start.space].owner=0;park.person=0;park.step=traffic::Done;
-                    }
-                    break;
+                if(!drive||drive.seconds+(p.preferred==Car?18:90)>walk.seconds)continue;
+                Id car=park.id;V pos=park.p;park.driverOf=p.id;
+                bool boardingNow=walkLink(sim,p.id,a.edge,a.p,pos);
+                if(boardingNow)boarding[p.id]={car,exit,drive.to,std::move(drive.path)};
+                else{
+                    if(!sim.depart(park,exit,drive.to,std::move(drive.path))){park.driverOf=0;continue;}
+                    park.person=p.id;park.passengers=1;park.driverOf=0;
                 }
+                p.mode=boardingNow?Walking:Car;p.hasCar=true;++h.away;
+                p.goal=goal;p.started=minute;p.delayed=false;p.target=dest;p.moving=true;return true;
             }
-            if(!resumed&&!sim.launch(route.from,route.to,model,0,p.id,&route.path))return false;
         }
-        if(car&&!p.hasCar){++h.away;p.hasCar=true;}
-        p.mode=car?Car:Walking;p.goal=goal;p.started=minute;p.delayed=false;
+        if(!walk)return false;
+        if(dest!=p.home&&!routes.best(net,b,places.at(p.home),true))return false;
+        if((flat(eye-a.p)>650&&flat(eye-b.p)>650&&sim.agents.size()>220)||sim.agents.size()>=1200){
+            int finish=minute+max(1,int(ceilf(walk.seconds*2)));
+            distant.push_back({p.id,std::move(walk),finish,true});
+        }else if(!sim.launch(walk.from,walk.to,0,0,p.id,&walk.path))return false;
+        p.mode=Walking;p.goal=goal;p.started=minute;p.delayed=false;
         p.target=dest;p.moving=true;
         return true;
     }
     void finish(Id id,bool ok,int space,Simulation &sim){
+        if(id>=0x80000000u){admit(id,ok,space,sim);return;}
+        if(id>=purchaseTag){
+            Id family=id-purchaseTag;
+            bool valid=ok&&space>=0&&family<families.size()&&families[family].count>0;
+            if(valid){
+                auto &h=families[family];++h.cars;
+                for(auto &v:sim.agents)if(v.person==id){
+                    v.person=h.members[0];v.family=family;v.passengers=0;
+                }
+            }else sim.cancel(id);
+            if(purchaseReceipt)purchaseReceipt(family,valid);
+            return;
+        }
         if(!alive(id))return;
         auto &p=people[id];
         if(!p.moving)return;
-        if(p.goal==Arrive){
+        if(p.goal==Depart){
             auto &h=families[p.family];
-            if(!ok||!places.count(p.target)){leave(h,sim);return;}
-            for(int i=0;i<h.count;i++){
-                auto &member=people[h.members[i]];
-                member.moving=false;member.where=h.home;member.target=0;
-                member.doing=member.goal=Home;member.travel=uint16_t(min(1440,minute-member.started));
-                ++completed[Arrive];
-            }
+            if(ok)leave(h,sim);
+            else for(int i=0;i<h.count;i++)stop(people[h.members[i]],sim);
             return;
+        }
+        if(boarding.count(id)){
+            auto job=std::move(boarding.at(id));boarding.erase(id);
+            for(auto &v:sim.agents)if(v.id==job.car){
+                v.driverOf=0;
+                if(ok&&sim.depart(v,job.exit,job.target,std::move(job.path))){
+                    v.person=id;v.passengers=1;p.mode=Car;return;
+                }
+            }
+            stop(p,sim);return;
         }
         if(!ok||!places.count(p.target)){stop(p,sim);return;}
         if(space>=0&&space<int(sim.net.spaces.size())){
-            auto &bay=sim.net.spaces[space];auto &lane=sim.net.lanes[bay.sidewalk];
-            Port a{bay.sidewalk,lane.project(bay.p)},b{bay.sidewalk,lane.project(places.at(p.target).p),p.target};
-            if(b.d>a.d+3&&sim.launch(a,b,0,0,p.id)){
-                ++sim.walkTrips;p.mode=Walking;return;
-            }
+            auto &b=places.at(p.target);
+            if(p.hasCar){--families[p.family].away;p.hasCar=false;p.rode=true;}
+            for(auto &v:sim.agents)if(v.person==id&&v.step==traffic::Parked)v.passengers=0;
+            if(walkLink(sim,id,b.edge,sim.net.spaces[space].p,b.p)){p.mode=Walking;return;}
         }
         p.moving=false;p.where=p.target;p.target=0;p.doing=p.goal;
         p.travel=uint16_t(min(1440,minute-p.started));++completed[p.doing];
         p.until=minute+35+int(scramble(id+day())%68);
-        if(p.where==p.home&&p.hasCar){--families[p.family].away;p.hasCar=false;}
+        bool drove=p.hasCar||p.rode;p.rode=false;if(p.hasCar){--families[p.family].away;p.hasCar=false;}
         if(economic){
-            if(p.doing==Groceries||p.doing==Dining||p.hasCar||p.mode==Car)
-                receipts.push_back({id,p.where,p.doing,p.hasCar||p.mode==Car});
+            if(p.doing==Groceries||p.doing==Dining||drove||p.mode==Car)
+                receipts.push_back({id,p.where,p.doing,drove||p.mode==Car});
         }else if(p.doing==Groceries||p.doing==Dining)p.needs[Food]=100;
     }
     void aggregate(Simulation &sim){
@@ -502,7 +571,7 @@ struct Population {
             if(age==65)quit(p);
             p.health=uint8_t(max(20,100-age/3-int(seed%8)));
         }
-        if(p.moving&&p.goal==Arrive)return;
+        if(p.moving&&(p.goal==Arrive||p.goal==Depart))return;
         if(age>=105||(age>69&&int(seed%36500)<age-69)){death(p,sim);return;}
         if(p.moving||p.where!=p.home)return;
         auto &h=families[p.family];auto &a=places.at(h.home);
@@ -523,7 +592,8 @@ struct Population {
                    abs(int(other.age)-age)<16&&connected(other,p.home,sim.net)){
                     release(old);old.count=0;quit(other);other.family=h.id;other.home=other.where=p.home;
                     h.members[h.count++]=single;h.couple=true;++a.occupied;
-                    other.relation=p.relation=Married;h.cars+=old.cars;single=0;return;
+                    for(auto &v:sim.agents)if(v.family==old.id)v.family=h.id;
+                    other.relation=p.relation=Married;h.cars+=old.cars;old.cars=0;single=0;return;
                 }
             }
             if(p.relation==Solo)single=id;
@@ -540,7 +610,7 @@ struct Population {
             auto &q=people[h.members[j]];if(q.moving||q.where!=q.home)return;
         }
         Key k=vacancy(h.count,h.home);
-        if(!k||seed%4==0||(h.stress>=32&&places.at(k).rent>=a.rent)){leave(h,sim);return;}
+        if(!k||seed%4==0||(h.stress>=32&&places.at(k).rent>=a.rent)){exitCity(h,sim);return;}
         release(h);settle(h,k);
         for(int j=0;j<h.count;j++){
             auto &q=people[h.members[j]];quit(q);q.where=k;q.doing=Relocate;

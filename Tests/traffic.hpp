@@ -6,6 +6,7 @@
 #include <chrono>
 // Synthetic saturation input is restricted to the regression executable.
 struct StressTraffic:ca::traffic::Simulation {
+    StressTraffic(){testTraffic=true;}
     void inject(){
         using namespace ca;
         using namespace ca::traffic;
@@ -120,7 +121,8 @@ inline void trafficTests(const ca::Surface &s){
         for(int lod=0;lod<3;lod++){tr::Actors draw;draw.automobile(a,lod,3);assert(draw.shapes[0].size()>1);}
     }
     assert(e.undo(s));grid.rebuild(s,g);district.reconcile(s,grid);sim.rebuild(s,g,grid,district);
-    assert(!sim.reroute.empty());
+    assert(!sim.agents.empty());
+    for(auto &a:sim.agents){assert(!a.route.empty());for(int t:a.route)assert(t>=0&&t<int(net.lanes.size()));}
     for(int i=0;i<400;i++)sim.step(s,.1f,p(0,0));
     for(auto &a:sim.agents)for(int track:a.route)assert(net.lanes[track].edge<int(g.edges.size()));
     rd::Graph one;one.add(3,rd::route(s,{p(0,0),p(85,0)},rd::Line));

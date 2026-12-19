@@ -70,7 +70,7 @@ float3 haze(float3 c,float3 p,constant Frame& f){
     return mix(c,horizon(f),amount*.91);
 }
 fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
-                           depth2d<float> shadowTex [[texture(0)]],texture2d<float> mouths [[texture(2)]]) {
+                           depth2d<float> shadowTex [[texture(0)]],texture2d<float> mouths [[texture(2)]],constant uchar* deposits [[buffer(4)]]) {
     constexpr sampler cut(coord::normalized,address::clamp_to_edge,filter::linear);
     if(in.land>.5&&mouths.sample(cut,in.world.xz/4096+.5).r>.54)discard_fragment();
     if(f.params.y<0 && in.world.y<-.05)discard_fragment();
@@ -80,6 +80,11 @@ fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]]
     float3 direct=mix(float3(.125,.188,.26),mix(float3(1,.52,.27),float3(.72,.655,.52),
                        smoothstep(.06,.62,f.sun.y)),f.sun.w);
     float3 c=in.tint*(ambient*(.84+.16*n.y)+direct*lit);
+    if(f.up.w>0 && in.land>.5){
+        uint2 cellIndex=uint2(clamp((in.world.xz+2048.0f)/128.0f,float2(0.0f),float2(31.0f)));
+        float v=float(deposits[cellIndex.x+32*cellIndex.y])/255.0;
+        c=mix(c*.44,mix(float3(.12,.46,.54),float3(1,.75,.13),v),v>0?.76:0.);
+    }
     if(f.forward.w>0&&in.land>.5){
         float2 gridDist=abs(fract(in.world.xz/8+.5)-.5)*8;
         float2 footprint=max(fwidth(in.world.xz),float2(.03));

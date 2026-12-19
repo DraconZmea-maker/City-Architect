@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/Economy.hpp"
+#include "../Core/Industry.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -148,7 +148,7 @@ class Renderer {
         u.vp=depthOnly?u.lightVP:camera.projection();
         bool xray=editing&&!mirrored&&!depthOnly&&(editor.underground||editor.level<0);
         u.eye=vec(camera.eye,xray?-1.f:1.f);u.right=vec(camera.right*camera.tx,0);
-        u.up=vec(camera.up*camera.ty,0);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
+        u.up=vec(camera.up*camera.ty,industry.layer==1?1.f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
         u.params.y=mirrored?-1:1;
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];
         if(!depthOnly){
@@ -157,6 +157,7 @@ class Renderer {
             [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [e setFragmentTexture:shadowMap atIndex:0];
             [e setFragmentTexture:portalMask atIndex:2];
+            [e setFragmentBytes:distribution.data() length:distribution.size() atIndex:4];
         }else{
             [e setDepthBias:1.0 slopeScale:1.7 clamp:.001];
         }
@@ -192,12 +193,15 @@ class Renderer {
         }
         for(auto &item:streets){
             if(!depthOnly&&!mirrored&&superseded.count(item.first))continue;
-            if(trafficMap&&!depthOnly){
+            if((trafficMap||industry.layer==5||industry.layer==6||industry.layer==8)&&!depthOnly){
                 auto &net=trafficSim.net;
                 auto &b=item.second;
                 status[1]=0;
                 if(b.junction&&net.junctionMap.count(b.ident))status[1]=min(1.f,net.nodes[net.junctionMap.at(b.ident)].waiting/6.f);
-                if(!b.junction&&net.lookup.count(b.ident))status[1]=net.heat[net.lookup.at(b.ident)];
+                if(!b.junction&&net.lookup.count(b.ident)){
+                    auto i=net.lookup.at(b.ident);
+                    status[1]=trafficMap?net.heat[i]:i<int(industry.freightHeat.size())?industry.freightHeat[i]:0;
+                }
                 [e setFragmentBytes:status length:sizeof(status) atIndex:3];
             }
             item.second.draw(e,camera,depthOnly);
@@ -226,6 +230,10 @@ public:
     city::District district;
     traffic::Simulation trafficSim;
     life::Population population;
+    trade::Industry industry;
+    array<uint8_t,1024> distribution{};
+    int resourceDay=-1,resourceKind=-1;
+    const auto &visibleFreight()const{return actors.visibleTrucks;}
     money::Economy economy;
     city::Placement placement;
     bool gallery=false,trafficMap=false;
@@ -305,7 +313,7 @@ public:
             return;
         }
         zones.rebuild(surface,editor.graph);
-        district.reconcile(surface,zones);
+        district.reconcile(surface,zones,&editor.graph);
         trafficSim.rebuild(surface,editor.graph,zones,district);
         economy.roadsChanged(editor.graph,surface);
         updatePortals();reloadForest();
@@ -424,8 +432,25 @@ public:
         if(elapsed>0)trafficSim.advance(surface,float(elapsed),f.eye);
         population.advance(trafficSim,district,elapsed,f.eye);
         economy.tick(population,district,trafficSim);
+        industry.tick(surface,economy,population,district,trafficSim);
+        industry.visual(economy,district,trafficSim,population.minute);
+        if(industry.layer==1&&(resourceDay!=population.minute/30||resourceKind!=industry.resource)){
+            resourceDay=population.minute/30;resourceKind=industry.resource;
+            for(int i=0;i<1024;i++){
+                auto dep=industry.resources.sample(surface,trade::Resources::center(i),resourceKind,population.day());
+                distribution[i]=uint8_t(min(255,dep.remaining*255/4000));
+            }
+        }
         if(!gallery&&!zoning){
-            actors.collect(trafficSim,f);mobile.upload(actors.shapes,dev);
+            actors.collect(trafficSim,f);
+            for(auto k:industry.operating){
+                auto it=district.lots.find(k);if(it==district.lots.end())continue;
+                auto &b=it->second;if(road::flat(f.eye-b.center)>350)continue;
+                actors.face(b.point(0,b.height()+2,0),b.back);
+                actors.part({0,.35f,0},{.18f,.68f,.18f},{.35f,.4f,.45f});
+                actors.part({0,.7f,0},{2.1f,.1f,.29f},{.88f,.77f,.4f},0,city::Block,trafficSim.time*2.6f);
+            }
+            mobile.upload(actors.shapes,dev);
         }
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);
         shadowExtent=extent;

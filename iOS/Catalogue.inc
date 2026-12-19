@@ -14,10 +14,12 @@
     modelList=[UIScrollView new];modelList.backgroundColor=ink();modelList.layer.cornerRadius=16;
     modelList.showsVerticalScrollIndicator=YES;modelList.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:modelList];
-    NSArray *sections=@[@"Частные дома",@"Коттеджи",@"Таунхаусы",@"Многоквартирные",@"Высотное жильё",@"Небоскрёбы",@"Магазины и кафе",@"Торговые центры",@"Промышленность",@"Склады",@"Офисы",@"Смешанные"];
+    NSArray *sections=@[@"Частные дома",@"Коттеджи",@"Таунхаусы",@"Многоквартирные",@"Высотное жильё",@"Небоскрёбы",@"Магазины и кафе",@"Торговые центры",@"Промышленность",@"Склады",@"Офисы",@"Смешанные",@"Парковки"];
     const int group[]={0,0,1,2,3,3,4,5,3,6,6,6,6,7,7,8,8,8,9,9,8,10,10,10,10,5,11};
     static_assert(sizeof(group)/sizeof(*group)==ca::city::Count);
-    CGFloat y=7;modelItems=[NSMutableArray array];
+    CGFloat y=50;modelItems=[NSMutableArray array];
+    UIButton *filter=[self button:@"Все категории" symbol:@"line.3.horizontal.decrease.circle" action:@selector(filterModels:) primary:NO];
+    filter.tag=500;place(modelList,filter,7,5,194,41);
     for(int c=0;c<12;c++){
         place(modelList,label(sections[c],15,UIFontWeightBold,mint()),12,y,185,29);y+=32;
         for(int kind=0;kind<ca::city::Count;kind++)if(group[kind]==c){
@@ -33,16 +35,30 @@
             }
         }
     }
+    for(int i=0;i<ca::trade::plants;i++){
+        if(i==0||i==11||i==23||i==ca::trade::stores){
+            NSString *section=i==0?@"Добыча":i==11?@"Переработка":i==23?@"Изделия":@"Хранение";
+            place(modelList,label(section,15,UIFontWeightBold,mint()),12,y,185,29);y+=32;
+        }
+        NSString *name=[NSString stringWithUTF8String:ca::trade::recipes[i].title];
+        UIButton *b=[self button:name symbol:@"shippingbox" action:@selector(loadModel:) primary:NO];
+        b.tag=1000+i;[modelItems addObject:b];place(modelList,b,7,y,194,43);y+=46;
+    }
+    place(modelList,label(@"Парковки",15,UIFontWeightBold,mint()),12,y,185,29);y+=32;
+    for(int i=1;i<=3;i++){
+        auto name=[NSString stringWithUTF8String:ca::city::parkingNames[i]];
+        auto b=[self button:name symbol:@"parkingsign.circle" action:@selector(loadModel:) primary:NO];
+        b.tag=2000+i;[modelItems addObject:b];place(modelList,b,7,y,194,43);y+=46;
+    }
     modelList.contentSize=CGSizeMake(208,y+6);
     modelDetail=plate();[self.view addSubview:modelDetail];
     modelTitle=label(nil,17,UIFontWeightBold,mint());modelTitle.numberOfLines=2;
     place(modelDetail,modelTitle,11,4,155,48);
     place(modelDetail,[self button:nil symbol:@"xmark" action:@selector(closeExtra) primary:NO],166,5,42,42);
-    modelInfo=label(nil,14,UIFontWeightMedium,cloud());modelInfo.numberOfLines=6;place(modelDetail,modelInfo,11,50,196,106);
+    modelInfo=label(nil,12,UIFontWeightMedium,cloud());modelInfo.numberOfLines=10;place(modelDetail,modelInfo,11,48,196,149);
     toneControl=[[UISegmentedControl alloc] initWithItems:@[@"База",@"Кирп.",@"Свет.",@"Син.",@"Сер."]];
     toneControl.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;toneControl.selectedSegmentIndex=0;
-    [toneControl addTarget:self action:@selector(setTone:) forControlEvents:UIControlEventValueChanged];place(modelDetail,toneControl,7,159,202,34);
-    place(modelDetail,[self button:@"Автовыбор" symbol:@"shuffle" action:@selector(autoLots) primary:NO],7,199,202,40);
+    [toneControl addTarget:self action:@selector(setTone:) forControlEvents:UIControlEventValueChanged];place(modelDetail,toneControl,7,201,202,34);
     place(modelDetail,[self button:@"По зоне" symbol:@"square.grid.3x3.fill" action:@selector(paintModel) primary:NO],7,244,202,40);
     place(modelDetail,[self button:@"Вручную" symbol:@"hand.tap.fill" action:@selector(placeModel) primary:YES],7,289,202,43);
     galleryHint=label(@"Поворот пальцем · Масштаб двумя",13,UIFontWeightMedium,cloud());
@@ -93,8 +109,28 @@
 -(void)openLibrary{
     engine->placement.active=false;engine->gallery=true;[self syncPanels];[self describeModel];
 }
+-(void)filterModels:(UIButton*)sender{
+    NSArray *names=@[@"Все категории",@"Жильё",@"Торговля",@"Промышленность",@"Офисы",@"Смешанные",@"Парковки"];
+    int filter=(int(sender.tag)-500+1)%7;sender.tag=500+filter;
+    UIButtonConfiguration *c=sender.configuration;c.title=names[filter];sender.configuration=c;
+    CGFloat y=50;
+    for(UIView *v in modelList.subviews){
+        if(v==sender)continue;
+        if([v isKindOfClass:UILabel.class]){
+            v.hidden=filter!=0;if(v.hidden)continue;
+        }else if([v isKindOfClass:UIButton.class]){
+            int kind=v.tag>=1000?ca::city::Plant:int(v.tag/4);
+            auto use=ca::city::types[kind].use;
+            int category=v.tag>=2000?6:1+int(ca::zone::catalog[int(use)].sector);
+            v.hidden=filter&&filter!=category;if(v.hidden)continue;
+        }else continue;
+        CGRect r=v.frame;r.origin.y=y;v.frame=r;y+=r.size.height+3;
+    }
+    modelList.contentSize=CGSizeMake(208,y+6);modelList.contentOffset=CGPointZero;
+}
 -(void)loadModel:(UIButton*)sender{
-    engine->placement.choice.model=int(sender.tag);engine->galleryScale=1;[self describeModel];
+    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
+    choice.model=idx<1000?idx:(idx%3==0?ca::city::Plant:idx%3==1?ca::city::Factory:ca::city::Works)*4+idx%4;engine->galleryScale=1;[self describeModel];
 }
 -(void)setTone:(UISegmentedControl*)sender{
     engine->placement.choice.tone=int(sender.selectedSegmentIndex);[self describeModel];
@@ -103,16 +139,18 @@
     auto a=engine->placement.sample();engine->refreshPreview();
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     modelTitle.text=[NSString stringWithFormat:@"%@ «%@»",str(ca::city::types[a.kind].title),str(ca::city::series[a.style])];
-    NSString *capacity=a.units(true)?[NSString stringWithFormat:@"Жильё до %d чел.",a.units(true)]:@"";
+    if(a.design.parking)modelTitle.text=str(ca::city::parkingNames[a.design.parking]);
+    if(a.design.recipe>=0)modelTitle.text=str(ca::trade::recipes[a.design.recipe].title);
+    NSString *capacity=a.units(true)?[NSString stringWithFormat:@"%d кв. · до %d чел.",a.home()?1:(a.units(true)+2)/3,a.units(true)]:@"";
     if(a.units(false))capacity=[capacity stringByAppendingFormat:@"%@До %d рабочих мест",capacity.length?@"\n":@"",a.units(false)];
-    modelInfo.text=[NSString stringWithFormat:@"%@\n%d × %d м  ·  %d этаж.\nУровень 1 / 5\n%@",str(ca::zone::catalog[int(a.use)].name),int(a.width),int(a.depth),a.floors(),capacity];
-    for(UIButton *b in modelItems)b.backgroundColor=b.tag==a.design.model?[mint() colorWithAlphaComponent:.24]:UIColor.clearColor;
+    modelInfo.text=[NSString stringWithFormat:@"%@\n%d × %d м  ·  %d этаж.\nУровень 1 / 5\n%@",a.design.parking?@"Городская парковка":str(ca::zone::catalog[int(a.use)].name),int(a.width),int(a.depth),a.floors(),capacity];
+    auto quote=engine->economy.quote(a);
+    modelInfo.text=[modelInfo.text stringByAppendingFormat:@"\n%lld ₽ · %lld ₽/мес.\nПарковка на участке · %d",quote.price,quote.upkeep,a.bays()];
+    for(UIButton *b in modelItems)b.backgroundColor=b.tag==(a.design.parking?2000+a.design.parking:a.design.recipe>=0?1000+a.design.recipe:a.design.model)?[mint() colorWithAlphaComponent:.24]:UIColor.clearColor;
     toneControl.selectedSegmentIndex=a.design.tone;
 }
--(void)autoLots{
-    engine->zones.selected={};[self closeExtra];[self toggleZones];
-}
 -(void)paintModel{
+    if(engine->placement.choice.parking){[self placeModel];return;}
     auto &z=engine->zones;z.selectTool(ca::zone::Single);
     z.setUse(engine->placement.sample().use);z.selected=engine->placement.choice;
     z.selected.rotation=0;z.selected.anchor=0;
@@ -127,14 +165,25 @@
 -(void)updatePlacement{
     auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
     placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
+    if(a.choice.parking)payerButton.hidden=YES;
     if(a.valid){
         auto &bank=engine->economy;auto q=bank.quote(a.preview);
-        if(municipal)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
+        if(municipal||a.choice.parking)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
         else{
             BOOL ok=engine->district.pressure[ca::city::market(a.preview.use)]&&bank.developers>=q.price;
             placeHint.text=[NSString stringWithFormat:@"Частные средства %lld ₽\n%@",q.price,ok?@"Из казны 0 ₽ · подтвердите":@"Нет спроса или финансирования"];
             if(!ok)placeHint.textColor=UIColor.systemOrangeColor;
         }
+    }
+    if(a.valid&&(a.choice.recipe>=0||a.choice.parking)){
+        auto &v=a.preview;
+        int resource=a.choice.parking?-1:ca::trade::recipes[a.choice.recipe].source;
+        if(v.frontageKey!=v.key||v.design.rotation){
+            a.valid=false;placeHint.text=@"Нужен первый ряд с воротами к улице";
+        }else if(resource>=0&&!engine->industry.resources.sample(engine->surface,v.center,resource,engine->population.day()).remaining){
+            a.valid=false;placeHint.text=[NSString stringWithFormat:@"Нет ресурса · %s",ca::trade::minerals[resource]];
+        }
+        if(!a.valid)placeHint.textColor=UIColor.systemOrangeColor;
     }
     placeConfirm.enabled=a.valid;engine->refreshPreview();
 }
@@ -144,7 +193,7 @@
     if(b.tag==3){[self closeExtra];return;}
     if(b.tag==4){
         if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
-        else placeHint.text=municipal?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
+        else placeHint.text=(municipal||a.choice.parking)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
         return;
     }
     if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;

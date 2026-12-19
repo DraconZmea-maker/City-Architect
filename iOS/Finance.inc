@@ -5,12 +5,15 @@
     difficulty.accessibilityLabel=@"Сложность экономики";
     place(menu,difficulty,12,149,278,34);
     place(menu,label(@"5 млн ₽       1 млн ₽       500 тыс. ₽      ∞",12,UIFontWeightBold,mint()),23,184,258,21);
-    financeButton=[self button:nil symbol:@"chart.bar.fill" action:@selector(openFinance) primary:NO];
+    financeButton=[UIButton buttonWithType:UIButtonTypeCustom];
+    [financeButton addTarget:self action:@selector(openFinance) forControlEvents:UIControlEventTouchUpInside];
     financeButton.backgroundColor=ink();financeButton.layer.cornerRadius=15;
     financeButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     financeButton.accessibilityLabel=@"Экономика";[self.view addSubview:financeButton];
-    cashText=label(nil,13,UIFontWeightSemibold,mint());cashText.numberOfLines=2;
-    place(financeButton,cashText,36,3,161,47);
+    place(financeButton,label(@"Экономика",14,UIFontWeightBold,cloud()),9,4,87,22);
+    cashText=label(nil,13,UIFontWeightSemibold,mint());cashText.textAlignment=NSTextAlignmentRight;
+    cashDelta=label(nil,12,UIFontWeightMedium,cloud());
+    place(financeButton,cashText,98,4,95,22);place(financeButton,cashDelta,9,26,184,21);
     noticeText=label(nil,13,UIFontWeightBold,UIColor.systemOrangeColor);
     layerText=label(nil,13,UIFontWeightBold,cloud());layerText.numberOfLines=2;
     for(UILabel *l in @[noticeText,layerText]){
@@ -24,9 +27,9 @@
     financePanel=plate();financePanel.hidden=YES;[self.view addSubview:financePanel];
     financeTabs=[UIScrollView new];financeTabs.showsHorizontalScrollIndicator=YES;
     place(financePanel,financeTabs,8,6,571,49);
-    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События"];
+    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика"];
     CGFloat x=0;
-    for(int i=0;i<10;i++){
+    for(int i=0;i<int(titles.count);i++){
         NSString *title=titles[i];CGFloat width=MAX(83.,title.length*10+21);
         UIButton *b=[self button:title symbol:@"circle.fill" action:@selector(selectFinance:) primary:NO];
         UIButtonConfiguration *cfg=b.configuration;cfg.image=nil;b.configuration=cfg;
@@ -53,7 +56,7 @@
     auto &e=engine->economy;
     if(!e.begun)return;
     NSString *amount=e.unlimited()?@"∞":[NSString stringWithFormat:@"%lld ₽",e.cash];
-    cashText.text=[NSString stringWithFormat:@"Экономика · %@\n%+lld ₽ за месяц",amount,e.month.change()];
+    cashText.text=amount;cashDelta.text=[NSString stringWithFormat:@"%+lld ₽ за месяц",e.month.change()];
     cashText.textColor=e.cash<0&&!e.unlimited()?UIColor.systemOrangeColor:mint();
     if(!e.notes.empty()&&(!financeButton.hidden)&&(noticeStamp!=e.notes.front().minute||lastNotices!=e.notes.size())){
         auto n=e.notes.front();noticeStamp=n.minute;lastNotices=e.notes.size();
@@ -110,7 +113,17 @@
 }
 -(void)financeAction:(UIButton*)b{
     auto &e=engine->economy;int tag=int(b.tag);
-    if(tag==1){
+    if(tag==50){
+        financeTab=10;[self showFinance];
+        for(UIView *v in financeTabs.subviews)if(v.tag==10)[financeTabs scrollRectToVisible:v.frame animated:YES];
+    }else if(tag>=60&&tag<90){
+        auto &w=engine->industry;e.layer=0;e.paint(engine->population,engine->district);
+        w.layer=tag>=80?1:tag-60;if(tag>=80)w.resource=tag-80;
+        w.visualMinute=-1;layerText.hidden=NO;
+        layerText.text=[NSString stringWithFormat:@"%@\n%@",b.configuration.title,
+            w.layer==1?@"Жёлтый — богатый участок":w.layer==8?@"Экспорт красный · импорт жёлтый":@"Карта производства"];
+        [self closeFinance];
+    }else if(tag==1){
         if(loanSize>e.limit()){forecastText.text=@"Сумма превышает кредитный лимит";return;}
         NSString *detail=[NSString stringWithFormat:@"%d мес. · %d%% годовых · первый платёж %d ₽",loanMonths,e.apr(),(loanSize+loanMonths-1)/loanMonths+(loanSize*e.apr()+1199)/1200];
         [self confirmMoney:[NSString stringWithFormat:@"Получить %d ₽?",loanSize] detail:detail run:^{
@@ -133,7 +146,7 @@
         }];
     }else if(tag>=40){historyPage=MAX(0,historyPage+(tag==40?-1:1));[self showFinance];}
     else if(tag>=20){
-        e.layer=tag-20;e.paint(engine->population,engine->district);
+        engine->industry.layer=0;e.layer=tag-20;e.paint(engine->population,engine->district);
         layerText.hidden=!e.layer;
         layerText.text=[NSString stringWithFormat:@"%@\nКрасный — хуже · зелёный — лучше",b.configuration.title];
         if(e.layer==2)layerText.text=@"Цена жилья\nКрасный — дешевле · зелёный — дороже";
@@ -178,6 +191,7 @@
     };
     auto &m=e.month;
     if(financeTab==0){
+        action(@"Производство, ресурсы и торговля",50,12,598);y+=47;
         row(@"Казна",e.unlimited()?@"Песочница · ∞":[NSString stringWithFormat:@"%lld ₽",e.cash],YES);
         rub(@"Доходы с начала месяца",m.revenue);rub(@"Расходы с начала месяца",m.expense);
         rub(m.result()<0?@"Дефицит":@"Профицит",m.result());
@@ -271,6 +285,8 @@
         NSArray *names=@[@"Обычная карта",@"Благосостояние",@"Цена жилья",@"Безработица",@"Активность бизнеса",@"Прибыльность"];
         note(@"Серый — без данных. Выберите здание на карте и нажмите «Отчёт» для отчёта.");
         for(int i=0;i<6;i++){action(names[i],20+i,12+305*(i%2),296);if(i%2)y+=48;}
+    }else if(financeTab>=10){
+#include "Production.inc"
     }else{
         if(e.notes.empty())note(@"Экономических уведомлений пока нет.");
         for(auto n:e.notes)row(str(ca::money::messages[n.code]),date(n.minute));

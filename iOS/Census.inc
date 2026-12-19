@@ -108,7 +108,7 @@
         line([NSString stringWithFormat:@"Торговля %d%%   Пром. %d%%   Офисы %d%%",d[3],d[4],d[5]]);
         if(!s.count){
             line(@"Для заселения нужен готовый дом и",true);
-            line(@"маршрут от открытого конца дороги.");
+            line(@"маршрут от въезда на границе карты.");
         }
         line(@"С начала игры",true);
         line([NSString stringWithFormat:@"Прибыло %d    ·    Уехало %d",s.in,s.out]);
@@ -148,8 +148,9 @@
             for(auto key:a.families){
                 auto &h=pop.families[key];for(int j=0;j<h.count;j++)joy+=pop.people[h.members[j]].happy;
             }
-            int vacant=std::max(0,std::min(a.capacity-a.occupied,a.apartments-int(a.families.size())));
+            int vacant=std::max(0,std::min(a.freeBeds(),a.apartments-int(a.families.size())-a.waiting));
             line([NSString stringWithFormat:@"Жителей %d / %d   ·   Семей %d",a.occupied,a.capacity,int(a.families.size())],true);
+            if(a.waiting)line([NSString stringWithFormat:@"В пути семей · %d",a.waiting]);
             line([NSString stringWithFormat:@"Свободно квартир %d   ·   Счастье %d%%",vacant,joy/std::max(1,a.occupied)]);
         }
         if(a.jobs){
@@ -163,6 +164,26 @@
         }
         if(bank.firms.count(roster)){
             auto &firm=bank.firms.at(roster);auto &c=firm.current;
+            auto &inv=firm.goods;
+            if(inv.recipe>=0){
+                auto &r=ca::trade::recipes[inv.recipe];
+                line([NSString stringWithFormat:@"%s · %s",r.title,ca::trade::statuses[inv.state]],true);
+                if(r.product>=0){
+                    line([NSString stringWithFormat:@"%s · до %d за %d мин. · выпущено %d",ca::trade::names[r.product],r.output,r.minutes,inv.produced]);
+                    if(r.source>=0)line([NSString stringWithFormat:@"Участок · %s",ca::trade::minerals[r.source]]);
+                    if(r.a>=0)line([NSString stringWithFormat:@"Вход · %s × %d",ca::trade::names[r.a],r.unitsA]);
+                    if(r.b>=0)line([NSString stringWithFormat:@"Вход · %s × %d",ca::trade::names[r.b],r.unitsB]);
+                }
+            }
+            if(inv.recipe>=0||engine->district.lots.at(roster).shop()){
+                line([NSString stringWithFormat:@"Запас %d / %d · %s",inv.used(),inv.limit,ca::trade::statuses[inv.state]]);
+                for(int g=0;g<ca::trade::Count;g++)if(inv.qty[g]||inv.incoming[g])
+                    line([NSString stringWithFormat:@"%s · %d   в пути %d   резерв %d",ca::trade::names[g],inv.qty[g],inv.incoming[g],inv.reserved[g]]);
+                for(auto &pair:engine->industry.orders){
+                    auto &j=pair.second;if(j.from!=roster&&j.to!=roster)continue;
+                    line([NSString stringWithFormat:@"№%u · %s × %d · %s",j.id,ca::trade::names[j.good],j.n,ca::trade::stages[j.phase]]);
+                }
+            }
             NSString *state=a.closed?(firm.failed?@"Банкротство":@"Приостановлено"):c.profit()<0?@"Убыток":@"Открыто";
             line([NSString stringWithFormat:@"%@   ·   Счёт %lld ₽",state,firm.cash],true);
             line([NSString stringWithFormat:@"Выручка %lld ₽   ·   Расходы %lld ₽",c.sales,c.cost()]);

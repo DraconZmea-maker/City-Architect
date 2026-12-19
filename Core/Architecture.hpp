@@ -98,6 +98,32 @@ struct Kit {
             }
             return;
         }
+        if(a.design.parking){
+            float y=a.design.parking==3?-3.92f:0;
+            add(0,y,0,23.6f,.04f,23.6f,coal,Concrete);
+            for(int i=0;i<=7;i++){
+                float x=(i-3.5f)*2.95f;
+                add(x,y+.04f,7,.1f,.015f,5.7f,white);
+                if(a.design.parking!=1)add(x,y+.04f,7,.16f,2.9f,6.2f,gray,Sheet);
+            }
+            if(a.design.parking==2){
+                add(0,0,10.2f,21,.1f+2.9f,.23f,iron,Sheet);
+                add(0,2.95f,7,21.4f,.26f,6.95f,tint,Roof);
+                add(0,2.62f,3.6f,21,.4f,.14f,accent);
+            }
+            if(a.design.parking==3){
+                for(float side:{-1.f,1.f})add(side*3,0,-6.5f,.33f,3.5f,10,gray,Concrete);
+                add(0,3.4f,-6.5f,6.55f,.35f,10.2f,iron,Roof);
+                add(0,2.76f,-11.4f,6.2f,.65f,.12f,accent,Sign);
+                for(int i=0;i<42;i++)add(0,-.1f-i*.095f,-10.4f+i*.25f,5.5f,.12f,.27f,gray,Concrete);
+            }
+            add(-4,0,-10,.18f,3,.18f,iron);
+            add(-4,2.65f,-10,1.4f,1.4f,.1f,{.12f,.31f,.76f},Sign);
+            add(-4.22f,2.85f,-10.08f,.14f,.94f,.11f,white);
+            for(float h:{3.25f,3.67f})add(-3.99f,h,-10.08f,.58f,.13f,.11f,white);
+            add(-3.73f,3.25f,-10.08f,.13f,.5f,.11f,white);
+            return;
+        }
         // Ground access is always on negative local Z. Preserve a margin on both sides.
         float plaza=depth*.5f+front;
         if(lod==0){
@@ -173,6 +199,25 @@ struct Kit {
                 }
             }
         }else if(a.industrial()){
+            int code=a.production.recipe;
+            if(code>=0&&width>=16){
+                int towers=1+(code/3)%3;
+                V band=trims[(code/2)%4];
+                for(int j=0;j<towers;j++){
+                    float x=w*(.02f-.13f*j),radius=1.15f+.24f*(code%3);
+                    float rise=2.2f+float((code+j)%6);
+                    add(x,h+1,z-l*.29f,radius,rise,radius,code<4?amber:white,Sheet,code%3?Tube:Block);
+                    add(x,h+rise+.4f,z-l*.29f,radius+.08f,.35f,radius+.08f,band,Solid,code%3?Tube:Block);
+                }
+                if(code==5||code==7||code==6){
+                    for(float side:{-.09f,.09f})add(w*side,h,z, .31f,10,.31f,iron);
+                    for(int r=0;r<6;r++)add(0,h+r*1.9f,z,w*.23f,.25f,.37f,amber);
+                }
+                if(code<4)for(int i=0;i<5;i++)add((i-2)*w*.17f,.04f,front-1.4f,w*.14f,.15f,1.16f,{.37f,.59f,.18f},Lawn);
+                add(0,h*.74f,front-.09f,w,.6f,.14f,band,Sheet);
+                add(-width*.2f,.036f,front-plaza*.5f,width*.48f,.04f,plaza-.3f,coal,Concrete);
+                for(float t:{-.42f,-.01f})add(width*t,.08f,front-plaza*.5f,.13f,.02f,plaza-.46f,amber);
+            }
             int bays=a.kind==Factory?3:a.kind==Hangar?1:2;
             for(int i=0;i<bays;i++)add((float(i+.5f)/bays-.5f)*w,h,z,w/bays,variant==2?.38f:1.42f,l+.12f,iron,Roof,variant==2?Block:Gable);
             if(lod<2){

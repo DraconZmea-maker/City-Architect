@@ -96,7 +96,7 @@ struct Graph {
         return (uint64_t(lroundf((p.x+2048)*32))<<40)|(uint64_t(lroundf((p.z+2048)*32))<<20)|uint64_t(lroundf((p.y+128)*32));
     }
     bool eligible(int j)const{
-        if(j<0||j>=int(nodes.size())||nodes[j].edges.size()<3)return false;
+        if(j<0||j>=int(nodes.size())||nodes[j].edges.size()<3||spur(j)>=0)return false;
         for(int k:nodes[j].edges)if(edges[k].ring||types[edges[k].type].express)return false;
         return true;
     }
@@ -139,9 +139,21 @@ struct Graph {
         const auto &e=edges[id];auto &p=e.path;
         return unit(horizontal(e.from==j?p[1]-p[0]:p[p.size()-2]-p.back()));
     }
+    // A path ending on a pavement is a foot connection, not a motor junction.
+    int spur(int j)const{
+        auto &v=nodes[j].edges;if(v.size()!=3)return -1;
+        int path=-1,a=-1,b=-1;
+        for(int k:v){
+            if(edges[k].type==walk)path=k;
+            else if(a<0)a=k;else b=k;
+        }
+        if(path<0||b<0||edges[a].type!=edges[b].type||edges[a].type>3||
+           dot(direction(j,a),direction(j,b))>-.97f)return -1;
+        return path;
+    }
     Rule rule(int j,int id)const{
         auto &n=nodes[j];
-        if(n.edges.size()<3)return Rule::Open;
+        if(n.edges.size()<3||spur(j)>=0)return Rule::Open;
         bool round=false,express=false;float widest=0;
         for(int k:n.edges){
             round|=edges[k].ring;express|=types[edges[k].type].express;

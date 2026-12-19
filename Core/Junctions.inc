@@ -7,12 +7,20 @@
         int other=e.from==node?e.to:e.from;
         float cap=length*(g.nodes[other].edges.size()>1?.48f:.88f);
         V d=g.direction(node,id);
+        int spur=g.spur(node);
+        if(spur>=0){
+            if(spur!=id)return min(cap,.35f);
+            int main=n.edges[0]==id?n.edges[1]:n.edges[0];
+            return min(cap,g.edges[main].frontage()/max(.25f,fabsf(det(d,g.direction(node,main))))+1.2f);
+        }
         float result=n.edges.size()==2?1.5f:4.f;
         for(int adj:n.edges)if(adj!=id){
             V v=g.direction(node,adj);
             float c=clamp(dot(d,v),-1.f,1.f);
             float sn=max(.045f,fabsf(det(d,v)));
             float meeting=(g.edges[adj].frontage()+e.frontage()*c)/sn;
+            if(n.edges.size()==2&&c<-.12f&&e.type!=g.edges[adj].type)
+                result=max(result,5.f+2.4f*fabsf(e.frontage()-g.edges[adj].frontage())+sn*e.frontage());
             if(c<-.985f)meeting=1.25f*fabsf(e.frontage()-g.edges[adj].frontage());
             result=max(result,meeting+(n.edges.size()>2?3.4f:1.2f));
         }
@@ -63,6 +71,52 @@
         for(auto p:{a,b,c,d})vert(p,n,p.x,p.z,m);
         quad(j,j+1,j+2,j+3);
     }
+    // Loft two trimmed cross sections along a tangent-continuous centreline.
+    void transition(const Graph &g,Arm a,Arm b){
+        auto &x=types[g.edges[a.id].type];auto &y=types[g.edges[b.id].type];
+        float span=flat(a.p-b.p);int count=clamp(int(ceilf(span/1.1f)),2,96);
+        V h=a.p-a.d*(span*.34f),k=b.p-b.d*(span*.34f);
+        auto point=[&](float t){
+            float u=1-t;V p=a.p*(u*u*u)+h*(3*u*u*t)+k*(3*u*t*t)+b.p*(t*t*t);
+            float height=mix(a.p.y-onGround(s,a.p).y,b.p.y-onGround(s,b.p).y,t);
+            p.y=mix(onGround(s,p).y+height,p.y,smooth(.08f,.9f,fabsf(height)));
+            return p;
+        };
+        for(int sign:{-1,1}){
+            array<V,18> prev{};
+            for(int i=0;i<=count;i++){
+                float t=float(i)/count,v=smooth(0,1,t);
+                V p=i==0?a.p:i==count?b.p:point(t);
+                V n=side(unit(horizontal(point(t+.001f)-point(t-.001f))));
+                if(!i)n=a.n*(-1);
+                if(i==count)n=b.n;
+                n=n*float(sign);
+                float w=mix(a.w,b.w,v),drive=w-mix(x.side,y.side,v);
+                float lift=mix(a.foot?.16f:x.express?-.035f:0.f,b.foot?.16f:y.express?-.035f:0.f,v);
+                auto q=[&](float r,float z){return roadPoint(p,n*r,z);};
+                array<V,18> row{};
+                for(int m=0;m<=12;m++)row[m]=q(drive*m/12,0);
+                row[13]=q(drive,lift);row[14]=q(drive+.22f,lift);row[15]=q(w,lift);row[16]=q(w,-.32f);
+                if(i)for(int m=0;m<16;m++)
+                    tile(prev[m],row[m],prev[m+1],row[m+1],m<12?Hub:m==14?(lift>0?Slab:Verge):Kerb);
+                if(i&&x.lanes&&y.lanes){
+                    for(int lane=0;lane<min((x.lanes+1)/2,(y.lanes+1)/2);lane++){
+                        if(lane&&i%7>=4)continue;
+                        auto stripe=[&](float edge,float delta){return q(edge+delta,.018f);};
+                        int index=lane;
+                        float left=x.median*.5f+(a.w-x.side-x.median*.5f)*index/max(1,x.lanes/2);
+                        float right=y.median*.5f+(b.w-y.side-y.median*.5f)*index/max(1,y.lanes/2);
+                        float r=mix(left,right,v),z=mix(left,right,smooth(0,1,float(i-1)/count));
+                        V off=unit(prev[12]-prev[0]);
+                        V start=prev[0]+off*z+V{0,.018f,0};
+                        start.y=roadPoint(prev[0]-V{0,.145f+previewLift(),0},off*z,.018f).y;
+                        tile(start,start+off*.11f,stripe(r,0),stripe(r,.11f),Paint);
+                    }
+                }
+                prev=row;
+            }
+        }
+    }
     void junction(const Graph &g,int j){
         const auto &node=g.nodes[j];if(node.edges.size()<2)return;
         size_t first=indices.size();vector<Arm> arms;
@@ -76,6 +130,24 @@
         }
         setup(g.edges[primary].type,ghost);
         sort(arms.begin(),arms.end(),[](const Arm&a,const Arm&b){return a.az<b.az;});
+        int spur=g.spur(j);
+        if(spur>=0){
+            Arm path=arms[0];vector<Arm> through;
+            for(auto a:arms){if(a.id==spur)path=a;else through.push_back(a);}
+            transition(g,through[0],through[1]);
+            V axis=through[0].d;
+            auto lip=[&](float offset){
+                V q=path.p+path.n*offset;
+                float t=(fabsf(det(axis,q-node.p))-through[0].w)/max(.25f,fabsf(det(axis,path.d)));
+                return roadPoint(onGround(s,q-path.d*t),{},.16f);
+            };
+            tile(roadPoint(path.p,path.n*path.w,0),roadPoint(path.p,path.n*(-path.w),0),lip(path.w),lip(-path.w),Slab);
+            finish(first);return;
+        }
+        if(arms.size()==2&&dot(arms[0].d,arms[1].d)<-.12f&&
+           g.edges[arms[0].id].type!=g.edges[arms[1].id].type){
+            transition(g,arms[0],arms[1]);finish(first);return;
+        }
         V center=floorPoint(node.p,0);
         int rings=1;
         for(const auto &a:arms)rings=max(rings,int(ceilf((flat(a.p-center)+a.w)/1.5f)));

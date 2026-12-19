@@ -80,6 +80,7 @@ inline void buildingTests(const ca::Surface &s){
     };
     ct::District city;
     for(int i=1;i<=11;i++){
+        city=ct::District{}; // each catalogue family has a separate initial city
         paintAll(zn::Use(i));city.reconcile(s,z);assert(!city.lots.empty());
         validate(city,ed.graph);
         auto key=city.pending.front();
@@ -116,6 +117,7 @@ inline void buildingTests(const ca::Surface &s){
         for(int t=0;t<400;t++)city.advance(z,.1f);
         assert(a.phase==ct::Phase::Ready&&a.style!=style);
     }
+    city=ct::District{}; // vacant, painted land for grid-only tests below
     uint64_t persistent=z.plots.front().key;
     line(p(0,-80),p(0,80));z.rebuild(s,ed.graph);city.reconcile(s,z);
     assert(z.byKey.count(persistent)&&z.plots[z.byKey.at(persistent)].use==zn::Use::Mixed);

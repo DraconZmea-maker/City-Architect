@@ -127,11 +127,23 @@
     }else if(i==7){if(engine->economy.undo(r,engine->surface))engine->rebuildStreets();}
     else if(i==8)r.reset();
     else if(i==9){
-        if(engine->economy.build(r,engine->surface)){
-            engine->rebuildStreets();
-            UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-            [feedback impactOccurred];
+        auto keys=engine->district.conflicts(r);
+        void (^apply)(void)=^{
+            auto &world=*self->engine;
+            if(world.economy.build(world.editor,world.surface)){
+                for(auto k:keys)world.district.retire(world.zones,k);
+                world.rebuildStreets();
+                [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+            }
+            [self updateRoadUI];
+        };
+        if(keys.empty()){apply();return;}
+        NSMutableString *detail=[NSMutableString stringWithString:@"Снос необратим. Затронуты здания"];
+        for(auto k:keys){
+            auto &b=engine->district.lots.at(k);
+            [detail appendFormat:@"\n%s «%s» №%llu",ca::city::types[b.kind].title,ca::city::series[b.style],(unsigned long long)(k%10000)];
         }
+        [self confirmMoney:@"Снести и построить дорогу?" detail:detail run:apply];
     }else if(i==10){[self toggleRoads];return;}
     [self updateRoadUI];
 }

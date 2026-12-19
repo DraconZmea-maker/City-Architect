@@ -63,7 +63,8 @@ struct Track:Trace {
     vector<int> next,adjacent;
 };
 struct Port {int track=-1;float d=0;uint64_t site=0;int space=-1;};
-struct Space {V p,axis;Port entry;uint32_t owner=0;int sidewalk=-1;bool curb=false,municipal=false;};
+struct Space {V p,axis;Port entry;uint32_t owner=0;int sidewalk=-1;bool curb=false,municipal=false,dock=false;
+    int parking=0;V gate{};};
 struct Arm {int edge;V center,out;float width,walk;};
 struct Junction {
     vector<Arm> arms;
@@ -77,7 +78,8 @@ struct Network {
     vector<Junction> nodes;
     vector<vector<int>> byEdge;
     unordered_map<uint64_t,int> lookup;
-    vector<Port> entries,walks;
+    vector<Port> entries,walks,inbound,outbound;
+    unordered_set<int> spurs;
     vector<Space> spaces;
     vector<float> load,heat;
     unordered_map<uint64_t,int> junctionMap;
@@ -93,6 +95,7 @@ struct Network {
                 bool forward=end==edge.from;V q=forward?p.front():p.back();
                 V axis=unit(horizontal((forward?p[1]:p[p.size()-2])-q));
                 nodes[end].arms.push_back({e,q,axis,edge.frontage(),edge.type<=3?k.side:0});
+                if(g.spur(end)>=0)spurs.insert(end);
                 nodes[end].signal|=g.rule(end,e)==Rule::Signal;
                 junctionMap[g.junctionKey(end)]=end;
             }
@@ -107,6 +110,11 @@ struct Network {
                 if(a.length()<.10f)continue;
                 int idx=int(lanes.size());byEdge[e].push_back(idx);
                 if(a.length()>10){
+                    auto border=[&](int node){
+                        V q=g.nodes[node].p;return g.nodes[node].edges.size()==1&&max(fabsf(q.x),fabsf(q.z))>=Surface::half-12;
+                    };
+                    if(border(a.from))inbound.push_back({idx,0});
+                    if(border(a.to))outbound.push_back({idx,a.length()});
                     auto &ports=l.foot?walks:entries;
                     if(g.nodes[a.from].edges.size()==1)ports.push_back({idx,2});
                     if(g.nodes[a.to].edges.size()==1)ports.push_back({idx,a.length()-2});
@@ -123,10 +131,24 @@ struct Network {
                 auto &b=lanes[k];if(b.from!=a.to||a.foot!=b.foot||a.edge==b.edge)continue;
                 // No U turns, no reversing into one-way lanes, no walk links through express roads.
                 if(dot(a.axis(a.length()),b.axis(0))<-.965f)continue;
-                if(a.foot){
+                if(spurs.count(a.to)){
+                    if(a.foot&&flat(a.p.back()-b.p.front())>8)continue;
+                    if(!a.foot&&flat(a.p.back()-b.p.front())>1.8f)continue;
+                }else if(a.foot){
                     bool blocked=false;
                     for(int between:corners(i,k))if(nodes[a.to].arms[between].walk<=0)blocked=true;
                     if(blocked)continue;
+                }
+                if(!a.foot&&g.nodes[a.to].edges.size()==2&&g.edges[a.edge].type!=g.edges[b.edge].type){
+                    int inCount=0,outCount=0,inRank=0,outRank=0;
+                    for(int id:byEdge[a.edge])if(!lanes[id].foot&&lanes[id].to==a.to){
+                        ++inCount;inRank+=fabsf(lanes[id].offset)<fabsf(a.offset);
+                    }
+                    for(int id:byEdge[b.edge])if(!lanes[id].foot&&lanes[id].from==b.from){
+                        ++outCount;outRank+=fabsf(lanes[id].offset)<fabsf(b.offset);
+                    }
+                    if(!road::types[g.edges[a.edge].type].oneWay&&!road::types[g.edges[b.edge].type].oneWay&&
+                       (inCount>=outCount?min(inRank,outCount-1)!=outRank:min(outRank,inCount-1)!=inRank))continue;
                 }
                 a.next.push_back(k);
             }
@@ -140,6 +162,7 @@ struct Network {
     vector<int> corners(int i,int k)const{
         auto &a=lanes[i];auto &b=lanes[k];auto &arms=nodes[a.to].arms;
         vector<int> out;
+        if(spurs.count(a.to))return out;
         for(int j=0;j<int(arms.size());j++)if(arms[j].edge==a.edge){
             for(int step=1;step<int(arms.size());step++){
                 int m=(j+int(arms.size())-step)%int(arms.size());
@@ -241,22 +264,62 @@ struct Network {
             if(b.phase!=city::Phase::Ready||!lookup.count(b.roadUID))continue;
             int e=lookup.at(b.roadUID);
             port(e,b.streetGate,true,b.key);port(e,b.streetGate,false,b.key);
+            if(b.design.parking){
+                auto entry=port(e,b.ramp(),false,b.key);int sidewalk=outer(e,true,b.ramp());
+                if(entry.track>=0&&sidewalk>=0)for(int j=0;j<b.bays();j++){
+                    entry.space=int(spaces.size());
+                    spaces.push_back({b.stall(j),b.back,entry,0,sidewalk,false,false,false,b.design.parking,b.ramp()});
+                }
+                continue;
+            }
             float plaza=b.depth*.5f+b.setback();
-            if(!b.design.rotation&&b.width>=16&&plaza>=5.15f&&b.key==b.frontageKey){
-                int n=int(b.width*.37f/2.48f);
+            if((b.industrial()||b.shop())&&b.key==b.frontageKey&&!b.design.rotation&&b.width>=16&&plaza>=3.45f){
+                V p=b.point(-b.width*.20f,.055f,b.setback()-plaza*.5f);
+                auto entry=port(e,p,false,b.key);
+                if(entry.track>=0){
+                    int sidewalk=outer(e,true,p);entry.space=int(spaces.size());
+                    spaces.push_back({p,b.across,entry,0,sidewalk,false,false,true});
+                }
+            }
+            if(b.bays()){
+                int n=b.bays();
                 for(int j=0;j<n;j++){
                     V p=b.point(b.width*.264f+(j+.5f-n*.5f)*2.48f,.06f,b.setback()-plaza*.5f);
                     bay(e,p,b.back,port(e,p,false,b.key),false);
                 }
             }
         }
+        // Small corner shops use a designated off-street receiving bay
+        // on vacant frontage. Never create a road-centre loading point.
+        unordered_set<uint64_t> served;
+        for(auto &sp:spaces)if(sp.dock)served.insert(sp.entry.site);
+        unordered_map<int,vector<const city::Site*>> missing;
+        for(auto &item:city.lots){
+            auto &b=item.second;
+            if(b.phase!=city::Phase::Ready||b.design.parking||served.count(b.key)||
+               !lookup.count(b.roadUID)||(!b.shop()&&!b.industrial()))continue;
+            missing[lookup.at(b.roadUID)].push_back(&b);
+        }
         for(auto &p:grid.plots){
-            if(p.depth!=1||p.use!=zone::Use::Vacant||!p.access||p.column%3!=1||!lookup.count(p.roadUID))continue;
+            if(p.depth!=1||p.state!=zone::State::Unbuilt||p.use!=zone::Use::Vacant||!p.access||p.column%3!=1||!lookup.count(p.roadUID))continue;
             int e=lookup.at(p.roadUID);if(g.edges[e].type>3)continue;
             V q=p.center-side(p.axis)*(p.bank?2.52f:-2.52f);
             int i=outer(e,false,q);if(i<0)continue;
             float d=lanes[i].project(q);
             if(fabsf(q.y-lanes[i].pos(d).y)>.55f)continue;
+            const city::Site *receiver=nullptr;float best=44;
+            if(missing.count(e))for(auto b:missing.at(e)){
+                float range=flat(b->streetGate-q);
+                if(!served.count(b->key)&&range<best&&dot(b->back,q-lanes[i].pos(d))>0){best=range;receiver=b;}
+            }
+            if(receiver){
+                int sidewalk=outer(e,true,p.center);
+                if(sidewalk>=0){
+                    Port link{i,d,receiver->key,int(spaces.size())};
+                    spaces.push_back({p.center+V{0,.08f,0},lanes[i].axis(d),link,0,sidewalk,false,false,true});
+                    served.insert(receiver->key);continue;
+                }
+            }
             bay(e,q,lanes[i].axis(d),{i,d},true);
         }
     }

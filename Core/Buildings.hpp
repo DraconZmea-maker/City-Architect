@@ -1,5 +1,6 @@
 #pragma once
 #include "Zoning.hpp"
+#include "Products.hpp"
 
 namespace ca::city {
 using zone::Use;
@@ -11,6 +12,7 @@ inline constexpr const char *phases[]={"Ожидает застройки","По
 enum Kind {Bungalow,Family,Cottage,Rowhouse,LowFlat,Apartment,HighFlat,Condo,Economy,
            Store,Market,Cafe,Restaurant,Mall,Gallery,Workshop,Plant,Factory,Warehouse,Hangar,Works,
            Studio,Business,Campus,HighOffice,GlassTower,Hybrid,Count};
+inline constexpr const char *parkingNames[]={"","Стоянка «Площадь»","Гаражи «Створ»","Подземный «Ярус»"};
 struct Design {Use use;const char *title;int floors;};
 inline constexpr Design types[]={
     {Use::House,"Одноэтажный дом",1},{Use::House,"Двухэтажный дом",2},{Use::House,"Коттедж",2},
@@ -52,6 +54,7 @@ struct Site {
     bool office()const{return use==Use::Office||use==Use::HighOffice;}
     bool home()const{return kind<=Rowhouse;}
     int floors()const{
+        if(design.parking)return 1;
         int n=types[kind].floors;
         if(min(width,depth)<=8&&n>=12)return 10+style+(level-1)/2;
         return n+(n>=3?style+(level-1)/2:0);
@@ -61,8 +64,15 @@ struct Site {
     float span()const{return min(width-1.8f,width*(.72f+.035f*style));}
     float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
     float setback()const{return -.5f*depth+(depth-length())*.65f;}
+    int bays()const{
+        if(design.parking)return 7;
+        return !design.rotation&&width>=16&&depth*.5f+setback()>=5.15f&&key==frontageKey?int(width*.37f/2.48f):0;
+    }
+    V stall(int j)const{return point((j-3)*2.95f,design.parking==3?-3.85f:.07f,7.f);}
+    V ramp()const{return point(0,.08f,-10.5f);}
     int area()const{return int(land.size())*64;}
     int units(bool residential)const{
+        if(design.parking)return 0;
         int n=floors();
         if(use==Use::Mixed)n=residential?n-1:1;
         else if((kind<=Economy)!=residential)return 0;
@@ -120,6 +130,7 @@ struct District {
     vector<uint64_t> active;
     float demand=0;
     function<bool(Site&)> finance;
+    function<int(const Site&)> specialization;
     static constexpr size_t limit=12;
     uint32_t rebuilds=0;
     void mark(Grid &grid,const Site &a){
@@ -193,21 +204,90 @@ struct District {
         a.kind=pickKind(a.use,cols,rows,seed>>5);
         a.style=int((seed>>11)%4);
         if(a.design.model>=0){a.kind=Kind(a.design.model/4);a.style=a.design.model%4;}
+        if(a.industrial()&&!a.design.parking){
+            a.production.recipe=a.design.recipe;
+            if(a.production.recipe<0){
+                constexpr int defaults[]={23,17,13,trade::stores+6,trade::stores,30};
+                a.production.recipe=defaults[a.kind-Workshop];
+            }
+        }
         a.frontageKey=p.key-uint64_t(p.depth-1);
         a.threshold=a.entrance();
         const Plot &firstRow=z.plots[z.byKey.at(a.frontageKey)];
         a.streetGate=road::onGround(s,firstRow.center-a.back*4.22f);
         return a;
     }
-    void reconcile(const Surface &s,Grid &z){
+    // Only an explicit transaction may retire a built property on street edits.
+    vector<uint64_t> conflicts(const road::Editor &r)const{
+        vector<uint64_t> result;
+        for(auto &it:lots){
+            auto &b=it.second;if(b.phase==Phase::Waiting&&!b.paid)continue;
+            V dir=b.back;for(int j=0;j<b.design.rotation;j++)dir=road::side(dir)*(-1);
+            zone::Box footprint{b.center+dir*(b.setback()+b.length()*.5f),road::side(dir),b.span()*.5f,b.length()*.5f};
+            auto intersects=[&](const road::Path &path,int kind){
+                for(size_t i=1;i<path.size();i++){
+                    V q=(path[i]+path[i-1])*.5f,d=road::horizontal(path[i]-path[i-1]);
+                    if(q.y<b.low-3||q.y>b.base+b.height()+3)continue;
+                    if(zone::overlap(footprint,{q,unit(d),road::flat(d)*.5f,road::types[kind].width*.5f}))return true;
+                }
+                return false;
+            };
+            if(r.mode==road::Remove)continue;
+            bool hit=r.links.empty()&&intersects(r.draft,r.kind);
+            for(auto &l:r.links)hit|=intersects(l.path,l.type);
+            if(hit)result.push_back(b.key);
+        }
+        return result;
+    }
+    void retire(Grid &z,uint64_t k){
+        auto it=lots.find(k);if(it==lots.end())return;
+        int t=it->second.tile();dirty.insert(t);tiles[t].erase(k);
+        for(auto id:it->second.land){z.paint.erase(id);z.plans.erase(id);}
+        lots.erase(it);++generation;
+    }
+    void reconcile(const Surface &s,Grid &z,const road::Graph *network=nullptr){
         if(seen==z.revision)return;
         seen=z.revision;
         ++generation;
         unordered_set<uint64_t> taken;
         for(auto &p:z.plots)p.state=State::Unbuilt;
+        // Index road samples once per network edit, not once per existing property.
+        struct Span {const road::Edge *edge;V v,w;};
+        unordered_map<int,vector<Span>> streets;
+        if(network)for(auto &e:network->edges)if(zone::accessible(e)){
+            for(size_t i=1;i<e.path.size();i++){
+                V v=e.path[i-1],w=e.path[i];
+                int n=max(1,int(ceilf(road::flat(w-v)/12)));
+                for(int j=0;j<n;j++)streets[zone::bucket(v+(w-v)*((j+.5f)/n),64)].push_back({&e,v,w});
+            }
+        }
+        for(auto &entry:lots){
+            Site &a=entry.second;
+            if(a.phase!=Phase::Waiting||a.paid){
+                if(network){
+                    a.roadUID=0;float best=6;
+                    int bucket=zone::bucket(a.streetGate,64);
+                    for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
+                        auto found=streets.find(bucket+dz*64+dx);if(found==streets.end())continue;
+                        for(auto &span:found->second){
+                            auto &e=*span.edge;V v=span.v,w=span.w;
+                            V q=v+(w-v)*road::fraction(a.streetGate,v,w);
+                            float score=fabsf(road::flat(a.streetGate-q)-e.frontage())+fabsf(a.streetGate.y-q.y);
+                            if(score<best&&dot(a.center-q,a.back)>0){best=score;a.roadUID=e.uid;}
+                        }
+                    }
+                }
+                for(auto k:a.land)taken.insert(k);
+                z.nearby(a.center,hypotf(a.width,a.depth)*.5f+6,[&](int i){
+                    auto &p=z.plots[i];if(!zone::overlap(a.bounds(),zone::box(p)))return;
+                    taken.insert(p.key);p.state=a.state();
+                });
+            }
+        }
         for(auto it=lots.begin();it!=lots.end();){
-            Site &a=it->second;
-            if(!fits(z,a)){
+            auto &a=it->second;
+            if(a.phase!=Phase::Waiting||a.paid){++it;continue;}
+            if(any_of(a.land.begin(),a.land.end(),[&](auto k){return taken.count(k);})||!fits(z,a)){
                 dirty.insert(a.tile());tiles[a.tile()].erase(a.key);
                 it=lots.erase(it);continue;
             }
@@ -229,6 +309,7 @@ struct District {
                 if(other->second.kind==a.kind&&a.style==other->second.style)a.style=(a.style+1)%4;
                 break;
             }
+            if(a.industrial()&&a.design.model<0&&specialization)a.production.recipe=specialization(a);
             a.threshold=a.entrance();
             for(auto key:a.land){taken.insert(key);z.plots[z.byKey.at(key)].state=State::Planned;}
             pending.push_back(a.key);tiles[a.tile()].insert(a.key);lots.emplace(p.key,std::move(a));
@@ -243,7 +324,7 @@ struct District {
             for(size_t n=min<size_t>(48,pending.size());n>0;--n){
                 auto key=pending.front();pending.pop_front();
                 Site &a=lots.at(key);int group=market(a.use);
-                if((!a.paid&&(!a.design.anchor||finance)&&(pressure[group]==0||credit[group]<1))||(!a.paid&&finance&&!finance(a))){
+                if(!a.roadUID||(!a.paid&&(!a.design.anchor||finance)&&(pressure[group]==0||credit[group]<1))||(!a.paid&&finance&&!finance(a))){
                     pending.push_back(key);continue;
                 }
                 credit[group]=0;a.phase=Phase::SiteWork;active.push_back(key);mark(z,a);demand=0;
@@ -307,7 +388,7 @@ struct Placement {
     const char *reason="Коснитесь земли у улицы";
     Site sample()const{
         Site a;a.kind=Kind(choice.model/4);a.style=choice.model%4;a.use=types[a.kind].use;
-        a.design=choice;a.width=a.depth=plotSize(a.kind)*8;
+        a.design=choice;a.production.recipe=choice.recipe;a.width=a.depth=plotSize(a.kind)*8;
         a.phase=Phase::Ready;a.across={1,0,0};a.back={0,0,1};a.low=-.1f;
         return a;
     }

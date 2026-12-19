@@ -68,6 +68,7 @@ inline void economyTests(const ca::Surface &surface){
     e.sync(p,d,sim);assert(e.facilities()>0&&e.total()==e.initial);
     assert(e.improveParking(sim.net)&&!e.improveParking(sim.net));
     auto &f=e.firms.at(shop);auto initial=f.cash;
+    e.firms.at(shop).goods.qty[trade::Bread]=1;
     auto &familyBook=e.budgets[1];auto wallet=familyBook.cash;
     p.receipts.push_back({person,shop,life::Groceries,false});
     e.tick(p,d,sim);assert(f.current.sales==wallet-familyBook.cash&&f.current.sales>0);

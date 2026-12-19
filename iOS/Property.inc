@@ -32,6 +32,25 @@
         CGFloat dy=(.5-.5*ca::dot(rel,camera.up)/(depth*camera.ty))*size.height-p.y;
         CGFloat dist=hypot(dx,dy);if(dist<best){best=dist;hit=pair.second;}
     }
+    uint32_t freight=0;
+    for(auto &pair:engine->visibleFreight()){
+        auto rel=pair.first-camera.eye;float z=ca::dot(rel,camera.forward);if(z<=0)continue;
+        CGFloat dx=(.5+.5*ca::dot(rel,camera.right)/(z*camera.tx))*size.width-p.x;
+        CGFloat dy=(.5-.5*ca::dot(rel,camera.up)/(z*camera.ty))*size.height-p.y;
+        CGFloat dist=hypot(dx,dy);if(dist<best){freight=pair.second;best=dist;}
+    }
+    if(freight&&engine->industry.orders.count(freight)){
+        auto job=engine->industry.orders.at(freight);
+        auto address=[](uint64_t key){return key?[NSString stringWithFormat:@"№%llu",(unsigned long long)(key%10000)]:@"Внешний рынок";};
+        NSString *title=[NSString stringWithFormat:@"%s · рейс %u",ca::trade::trucks[job.rig],freight];
+        NSString *msg=[NSString stringWithFormat:@"%@ → %@\n%s · %d / %d ед.\n%s · прогноз %d мин.\nПеревозка %lld ₽",address(job.from),address(job.to),ca::trade::names[job.good],job.phase==ca::trade::Load?0:job.n,ca::trade::payload[job.rig],ca::trade::stages[job.phase],std::max(0,job.eta-engine->population.minute),job.fee];
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Следить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+            self->followTruck=freight;self->engine->target.distance=65;
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];return;
+    }
     if(hit&&engine->population.alive(hit)){[self showPerson:hit];return;}
     inspected=engine->district.pick(camera,p.x/size.width,p.y/size.height,engine->surface);
     shownPhase=-1;[self refreshProperty];
@@ -44,19 +63,29 @@
     BOOL complete=a.phase==ca::city::Phase::Ready;
     residentList.enabled=complete&&engine->population.places.count(inspected);
     upgradeButton.enabled=complete&&a.level<5&&district.active.size()<district.limit;
-    int stamp=int(a.phase)*1000+int(a.progress*100)+100*a.level;
-    if(shownPhase==stamp)return;
+    int stamp=(a.roadUID?0:10000)+int(a.phase)*1000+int(a.progress*100)+100*a.level;
+    if(shownPhase==stamp&&!a.design.parking)return;
     shownPhase=stamp;propertyPanel.hidden=NO;
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     propertyName.text=[NSString stringWithFormat:@"«%@» · %llu",str(ca::city::series[a.style]),(unsigned long long)(inspected%10000)];
+    if(a.design.parking)propertyName.text=str(ca::city::parkingNames[a.design.parking]);
+    if(a.production.recipe>=0)propertyName.text=str(ca::trade::recipes[a.production.recipe].title);
     NSString *state=str(ca::city::phases[int(a.phase)]);
     if(!complete)state=[NSString stringWithFormat:@"%@ · %d%%",state,int(a.progress*100)];
     NSString *capacity=a.units(true)?[NSString stringWithFormat:@"Жильё до %d чел.",a.units(true)]:@"";
     if(a.units(false))capacity=[capacity stringByAppendingFormat:@"%@%d раб. мест",capacity.length?@" · ":@"До ",a.units(false)];
-    auto cell=engine->zones.byKey.find(a.key);
-    BOOL access=cell!=engine->zones.byKey.end()&&engine->zones.available(cell->second);
+    BOOL access=a.roadUID!=0;
+    if(a.design.parking){
+        int total=0,assigned=0,present=0;
+        for(auto &slot:engine->trafficSim.net.spaces)if(slot.entry.site==a.key){
+            ++total;assigned+=slot.owner!=0;
+        }
+        for(auto &v:engine->trafficSim.agents)if(v.step==ca::traffic::Parked&&v.goal.site==a.key)++present;
+        capacity=[NSString stringWithFormat:@"Свободно %d · занято %d · резерв %d",total-assigned,present,assigned-present];
+        upgradeButton.enabled=NO;
+    }
     propertyFacts.text=[NSString stringWithFormat:@"%@\n%@\nУровень %d / 5   ·   Этажей %d\nУчасток %d м²  ·  Подъезд %@\nПроектная вместимость\n%@\nСостояние здания %d%%",
-        str(ca::city::types[a.kind].title),state,a.level,a.floors(),a.area(),access?@"есть":@"нет",capacity,a.condition];
+        a.design.parking?@"Городская парковка":str(ca::city::types[a.kind].title),state,a.level,a.floors(),a.area(),access?@"есть":@"⚠ потерян",capacity,a.condition];
 }
 -(void)upgradeSite{
     if(!engine->district.lots.count(inspected))return;

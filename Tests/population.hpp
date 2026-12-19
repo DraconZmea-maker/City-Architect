@@ -41,7 +41,7 @@ inline void populationTests(const ca::Surface &s){
         sim.advance(s,float(dt),eye);pop.advance(sim,district,dt,eye);
     };
     auto rebuild=[&](){
-        grid.rebuild(s,graph);district.reconcile(s,grid);sim.rebuild(s,graph,grid,district);
+        grid.rebuild(s,graph);district.reconcile(s,grid,&graph);sim.rebuild(s,graph,grid,district);
     };
     rebuild();for(int i=0;i<100;i++)frame(.1);
     assert(sim.agents.empty()&&!pop.stats.count);
@@ -71,16 +71,22 @@ inline void populationTests(const ca::Surface &s){
         assert(grid.apply());
     }
     district.reconcile(s,grid);
+    for(int i=0;i<450;i++)frame(.1);
+    assert(pop.activeCount==0&&sim.agents.empty());
+    graph.add(0,road::route(s,{{-2047,0,300},point(-180,0)},road::Line));
+    rebuild();
     int queue=0,walk=0,cars=0;
     bool selected=false;
     for(int i=0;i<16800;i++){
         frame(.1);
         if(i%10==0){
+            for(auto &family:pop.families)assert(family.away>=0&&family.away<=family.cars);
             queue=max(queue,sim.stats.queued);walk=max(walk,sim.stats.walking);cars=max(cars,sim.stats.moving);
-            for(auto &v:sim.agents)assert(pop.alive(v.person));
+            for(auto &v:sim.agents)if(v.step!=traffic::Done)assert(pop.alive(v.person)||pop.pending.count(v.person));
             visible.collect(sim,orbit.frame(s,2));
             for(auto &item:visible.visiblePeople){
                 assert(!pop.people[item.second].name().empty());
+                if(!pop.alive(item.second))continue;
                 assert(road::flat(pop.location(item.second,sim)-item.first)<.1f);selected=true;
             }
         }
@@ -106,6 +112,11 @@ inline void populationTests(const ca::Surface &s){
     assert(housed==st.count&&working==st.workers&&!pop.history.empty());
     int before=pop.minute;frame(0);assert(pop.minute==before);
     assert(calendar(0).year==2026&&calendar(0).day==5&&ageAt(0,364)==0&&ageAt(0,365)==1);
+    int previous=pop.activeCount;
     assert(editor.undo(s));rebuild();frame(.1);frame(.1);
-    assert(!pop.activeCount&&!pop.stats.count&&pop.departed>0&&sim.agents.empty());
+    assert(pop.activeCount==previous&&pop.stats.count==previous&&sim.agents.empty());
+    for(auto &b:district.lots)assert(!b.second.roadUID);
+    vector<Key> ids;for(auto &b:district.lots)ids.push_back(b.first);
+    for(auto id:ids)district.retire(grid,id);
+    frame(.1);assert(!pop.activeCount&&!pop.stats.count&&pop.departed>=previous);
 }

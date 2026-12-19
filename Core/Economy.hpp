@@ -55,8 +55,7 @@ struct Firm {
     Accounts current,last;
     int losses=0,wins=0,reopen=-1,capacity=0;
     bool failed=false;
-    // Reserved quantities for the later logistics model. No simulated freight yet.
-    int stock=0,ordered=0;
+    trade::Stock goods;
 };
 struct Estate {
     Money value=0,rent=0;
@@ -223,6 +222,7 @@ struct Treasury {
     Money facilities()const{return publicCost*fund[14]/10000;}
     Quote quote(const Site &a)const{
         Money n=Money(a.width*a.depth)*(a.industrial()?430:a.office()?625:500)*(a.floors()+2)*factor()/300;
+        if(a.design.parking)n=Money(a.width*a.depth)*factor()*(1<<a.design.parking);
         return {n,n*fund[14]/10000};
     }
     void upkeep(){
@@ -248,6 +248,8 @@ struct Treasury {
     }
 };
 struct Economy: Treasury {
+    Money escrow=0;
+    unordered_set<Id> purchasing;
     vector<Pay> personal;
     vector<Household> budgets;
     unordered_map<Key,Firm> firms;
@@ -264,6 +266,10 @@ struct Economy: Treasury {
     int previousLayer=0;
     void attach(Population &pop,District &district){
         pop.economic=true;
+        pop.purchaseReceipt=[this](Id family,bool delivered){
+            if(!purchasing.erase(family))return;
+            transfer(escrow,delivered?external:budgets.at(family).cash,9500,delivered?Purchase:Refund,family);
+        };
         pop.affordable=[this,&pop](Id id){
             auto h=pop.people[id].family;
             return h<budgets.size()&&budgets[h].cash>=75;
@@ -276,6 +282,7 @@ struct Economy: Treasury {
     }
     bool place(city::Placement &a,zone::Grid &z,District &d,const Surface &s,bool municipal){
         if(!a.valid)return false;
+        if(a.preview.design.parking)municipal=true;
         auto cost=quote(a.preview).price;
         if(municipal&&!afford(cost)){notify(Broke);return false;}
         if(!municipal&&(!d.pressure[city::market(a.preview.use)]||developers<cost))return false;
@@ -339,6 +346,8 @@ struct Economy: Treasury {
             auto [it,fresh]=firms.try_emplace(key);Firm &f=it->second;
             if(fresh){
                 transfer(external,f.cash,40000+min(500,jobs)*5000,Capital,key);
+                f.goods.recipe=b.production.recipe;
+                f.goods.limit=f.goods.recipe>=trade::stores?600:b.shop()?96:180;
                 f.capacity=jobs;
             }else if(f.capacity<jobs&&!a.closed)a.jobs+=jobs-f.capacity;
             f.capacity=jobs;
@@ -387,11 +396,24 @@ struct Economy: Treasury {
         bool meal=r.purpose==life::Dining;
         if((!meal&&r.purpose!=life::Groceries)||!firms.count(r.place)||!p.places.count(r.place)||p.places.at(r.place).closed)return;
         auto &f=firms.at(r.place);
-        Money price=min(h.cash,Money((meal?170:130)+40*h.grade+20*p.families[person.family].count));
-        if(price<75)return;
+        if(!d.lots.at(r.place).shop())return;
+        auto &inventory=f.goods;
+        int g=-1;
+        for(int i=0;i<trade::Count;i++){
+            int candidate=(int(r.buyer%trade::Count)+i)%trade::Count;
+            if(trade::edible(candidate)&&inventory.available(candidate)>0){g=candidate;break;}
+        }
+        if(g<0){inventory.state=trade::NoInput;person.happy=uint8_t(max(0,int(person.happy)-2));return;}
+        Money price=inventory.price(g,rates[sector(d.lots.at(r.place))])+50+(meal?40:0);
+        if(h.cash<price||!inventory.consume(g,1))return;
+        ++inventory.retail;
+        if(!meal)for(int j:{trade::Furniture,trade::Clothes,trade::Goods,trade::Electronics,trade::Tools}){
+            int extra=inventory.price(j,rates[Commerce])+25;
+            if(h.cash>price+extra+300&&inventory.consume(j,1)){price+=extra;++inventory.retail;break;}
+        }
         Money extra=meal?price/3:price*h.grade/10;
         transfer(h.cash,f.cash,price,Sale,r.place);f.current.sales+=price;
-        saleCosts(r.place,sector(d.lots.at(r.place)),price);
+        taxDue(f.cash,sector(d.lots.at(r.place)),price,r.place,f.current.tax);
         h.food+=price-extra;h.goods+=extra;personal[r.buyer].spent+=price;
         person.needs[life::Food]=100;
     }
@@ -411,8 +433,8 @@ struct Economy: Treasury {
             Money take=gross-withheld;
             worker.income+=int(take);auto &h=budgets[worker.family];
             transfer(pay.cash,h.cash,take*4/5,Reserve,worker.family);h.net+=take;
-            if(!b.shop()&&!worker.moving&&worker.where==key&&worker.doing==life::Job)
-                sales+=b.industrial()?540+45*worker.education:580+50*worker.education;
+            if(b.office()&&!worker.moving&&worker.where==key&&worker.doing==life::Job)
+                sales+=580+50*worker.education;
         }
         transfer(external,f.cash,sales,Export,key);c.sales+=sales;
         if(sales)saleCosts(key,group,sales);
@@ -444,7 +466,7 @@ struct Economy: Treasury {
             p.people[id].work=0;p.people[id].income=0;
         }
     }
-    void familyDay(life::Family &h,Population &p,District &d){
+    void familyDay(life::Family &h,Population &p,District &d,traffic::Simulation &sim){
         auto &w=budgets[h.id];auto &e=estates.at(h.home);
         auto &building=d.lots.at(h.home);
         w.support=give(w.cash,0,h.id);
@@ -465,10 +487,13 @@ struct Economy: Treasury {
         w.arrears=w.rent<rent||w.tax<tax?w.arrears+1:0;
         h.stress=clamp((2-w.grade)*3+rates[Income]/3+rates[Property]/4-6+12*w.arrears+(building.municipal?(100-fund[14])/6:0),-6,65);
         h.expenses=int(w.out());h.income=int(w.net);
-        if(!h.away){
-            if(w.arrears||w.cash<500)h.cars=0;
-            else if(w.grade>=2&&w.cash>18000&&h.cars<(w.grade==4?2:1)){
-                transfer(w.cash,external,9500,Fuel,h.id);h.cars++;
+        if(!h.away&&!w.arrears&&w.grade>=2&&w.cash>18000&&h.cars<(w.grade==4?2:1)&&!purchasing.count(h.id)){
+            auto &home=p.places.at(h.home);
+            if(home.gate.track>=0&&!sim.net.lanes[home.gate.track].foot){
+                auto trip=p.toBay(sim,home.gate,home);
+                if(trip&&sim.launch(home.gate,trip.to,traffic::Sedan,0,Population::purchaseTag+h.id,&trip.path)){
+                    transfer(w.cash,escrow,9500,Reserve,h.id);purchasing.insert(h.id);
+                }
             }
         }
         for(int j=0;j<h.count;j++){
@@ -544,7 +569,7 @@ struct Economy: Treasury {
         if(life::calendar(day()).day==1){fill_n(base,6,0);baseMinutes=now;}
         for(auto &it:firms)closeFirm(it.first,p,d);
         for(auto &it:estates)appraise(it.first,p,d);
-        for(auto &h:p.families)if(h.count)familyDay(h,p,d);
+        for(auto &h:p.families)if(h.count)familyDay(h,p,d,sim);
         summarize(p,d);p.lastCensus=-1;
         for(auto &q:personal){q.gross=q.withheld=q.spent=0;}
         for(auto &h:budgets){h.net=h.food=h.goods=h.travel=0;}
@@ -569,7 +594,7 @@ struct Economy: Treasury {
         if(previousLayer!=layer)paint(p,d);
     }
     Money total()const{
-        Money t=cash+external+developers;
+        Money t=cash+external+developers+escrow;
         for(auto &i:personal)t+=i.cash;
         for(auto &h:budgets)t+=h.cash;
         for(auto &f:firms)t+=f.second.cash;

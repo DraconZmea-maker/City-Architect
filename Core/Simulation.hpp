@@ -4,6 +4,7 @@ namespace ca::traffic {
 enum Step {Travel,Turning,Entering,Parked,Leaving,Done};
 struct Agent {
     uint32_t id=0,driverOf=0,person=0;
+    uint32_t family=0,freight=0;int passengers=0,rig=-1;
     Port onward;bool returning=false;int kind=0;
     bool foot=false,braking=false;
     Step step=Travel;
@@ -19,7 +20,7 @@ struct Agent {
     float steering=0;
     int track()const{return route[hop];}
     int next()const{return hop+1<route.size()?route[hop+1]:-1;}
-    float length()const{return foot?.5f:body(kind);}
+    float length()const{return foot?.5f:rig==3?10.8f:rig==2?8.5f:body(kind);}
 };
 struct Request {V start,dest;bool foot;uint32_t id;int kind;uint32_t person;};
 struct Statistics {
@@ -34,6 +35,20 @@ struct Simulation {
     deque<Request> reroute;
     struct Event {uint32_t person;bool success;int space;};
     vector<Event> events;
+    vector<pair<uint32_t,bool>> deliveries;
+    int findSpace(V p,bool dock)const{
+        for(auto &sp:net.spaces)if(!sp.owner&&sp.dock==dock&&flat(sp.p-p)<.2f)return sp.entry.space;
+        return -1;
+    }
+    bool depart(Agent &a,Port start,Port dest,vector<int> path){
+        if(a.step!=Parked||a.returning||path.empty()||start.space<0)return false;
+        if(dest.space>=0){
+            auto &to=net.spaces[dest.space];if(to.owner)return false;
+            to.owner=a.id;
+        }
+        a.goal=start;a.onward=dest;a.route=std::move(path);a.hop=0;a.pause=0;a.returning=true;return true;
+    }
+    bool testTraffic=false;
     uint64_t topology=0;
     vector<float> background;
     vector<vector<int>> nearLane;
@@ -50,15 +65,35 @@ struct Simulation {
     }
     void rebuild(const Surface &s,const Graph &g,const zone::Grid &grid,const city::District &district){
         ++topology;
-        for(auto &a:agents){
-            if(a.step==Done||(a.step==Parked&&!a.returning))continue;
-            if(a.returning)a.goal=a.onward;
-            V goal=net.lanes[a.goal.track].pos(a.goal.d);
-            reroute.push_back({a.p,goal,a.foot,a.id,a.kind,a.person});
+        auto old=std::move(agents);agents.clear();
+        Network prior=std::move(net);net.build(s,g);net.endpoints(g,grid,district);
+        nearLane.clear();nearLane.resize(net.lanes.size());
+        for(auto &a:old){
+            if(a.step==Done)continue;
+            if(a.step==Parked&&!a.returning){
+                int slot=findSpace(a.p,a.freight!=0);
+                if(slot>=0){
+                    auto &sp=net.spaces[slot];sp.owner=a.id;a.goal=sp.entry;
+                    a.route={sp.entry.track};a.hop=0;a.previous=-1;agents.push_back(std::move(a));
+                }else if(a.freight)deliveries.push_back({a.freight,false});
+                continue;
+            }
+            Port target=a.returning?a.onward:a.goal;
+            V goal=prior.lanes[target.track].pos(target.d);
+            Port end=locate(goal,a.foot),start=locate(a.p,a.foot);
+            if(target.space>=0){
+                auto &bay=prior.spaces[target.space];int slot=findSpace(bay.p,bay.dock);
+                end=slot>=0?net.spaces[slot].entry:Port{};
+            }
+            if(start.track>=0&&end.track>=0&&launch(start,end,a.kind,a.id,a.person)){
+                auto &next=agents.back();next.family=a.family;next.passengers=a.passengers;
+                next.rig=a.rig;next.freight=a.freight;next.speed=a.speed;
+            }else if(a.freight)deliveries.push_back({a.freight,false});
+            else if(a.person)events.push_back({a.person,false,-1});
         }
-        agents.clear();net.build(s,g);
-        background.assign(net.lanes.size(),0);nearLane.clear();nearLane.resize(net.lanes.size());
-        generation=district.generation;net.endpoints(g,grid,district);
+        index();
+        background.assign(net.lanes.size(),0);
+        generation=district.generation;
         stats={};
     }
     void updatePorts(const Graph &g,const zone::Grid &grid,const city::District &district){
@@ -74,16 +109,27 @@ struct Simulation {
         }
         net.endpoints(g,grid,district);
         for(auto &a:agents)if(a.step!=Done&&a.goal.space>=0){
+            if(a.returning&&a.onward.space>=0){
+                auto &dest=old[a.onward.space];int slot=findSpace(dest.p,dest.dock);
+                if(slot<0){a.step=Done;if(a.freight)deliveries.push_back({a.freight,false});else events.push_back({a.person,false,-1});a.person=0;continue;}
+                a.onward=net.spaces[slot].entry;net.spaces[slot].owner=a.id;
+            }
             auto &b=old[a.goal.space];
             a.goal.space=-1;
-            for(auto &sp:net.spaces)if(!sp.owner&&flat(sp.p-b.p)<.1f){
+            for(auto &sp:net.spaces)if(!sp.owner&&sp.dock==b.dock&&flat(sp.p-b.p)<.1f){
                 sp.owner=a.id;a.goal.space=sp.entry.space;break;
             }
-            if(a.goal.space<0&&a.step!=Travel&&a.step!=Turning){
-                if(a.step==Parked&&!a.returning)a.person=0;
-                a.step=Done;
+            if(a.goal.space<0){
+                if(a.freight)deliveries.push_back({a.freight,false});
+                else if(a.person&&a.step!=Parked)events.push_back({a.person,false,-1});
+                a.person=0;
+                a.freight=0;a.step=Done;
             }
         }
+    }
+    bool occupied(V p,float radius,uint32_t ignore=0)const{
+        for(auto &v:agents)if(!v.foot&&v.step!=Done&&v.id!=ignore&&flat(v.p-p)<radius&&fabsf(v.p.y-p.y)<3)return true;
+        return false;
     }
     bool room(int i,float d,float radius,uint32_t ignore=0)const{
         for(int j:nearLane[i]){
@@ -98,9 +144,10 @@ struct Simulation {
     bool launch(Port a,Port b,int kind,uint32_t reuse=0,uint32_t person=0,const vector<int> *cached=nullptr){
         if(a.track<0||b.track<0)return false;
         bool walking=net.lanes[a.track].foot;
+        if(!walking&&!reuse&&person&&a.space<0&&a.d>.01f)return false;
         if(!room(a.track,a.d,walking?.55f:body(kind)*.5f+2))return false;
         if(a.track!=b.track&&net.lanes[a.track].length()-a.d<(walking?.7f:body(kind)*.5f+.38f))return false;
-        if(b.space>=0&&(net.spaces[b.space].owner||body(kind)>4.95f))return false;
+        if(b.space>=0&&(net.spaces[b.space].owner||(!net.spaces[b.space].dock&&body(kind)>4.95f)))return false;
         auto path=cached?*cached:net.route(a,b);if(path.empty())return false;
         Agent v;v.person=person;v.id=reuse?reuse:++serial;v.kind=kind;v.foot=walking;v.route=std::move(path);v.goal=b;
         v.distance=a.d;v.p=net.lanes[a.track].pos(a.d);v.heading=net.lanes[a.track].axis(a.d);
@@ -126,6 +173,7 @@ struct Simulation {
     }
     void cancel(uint32_t person){
         for(auto &a:agents)if(a.person==person){
+            if(a.returning&&a.onward.space>=0)net.spaces[a.onward.space].owner=0;
             if(a.goal.space>=0)net.spaces[a.goal.space].owner=0;
             a.person=0;a.step=Done;
         }
@@ -178,9 +226,26 @@ struct Simulation {
         auto &sp=net.spaces[a.goal.space];auto &l=net.lanes[a.track()];
         a.connector={};a.distance=0;
         V p=l.pos(a.goal.d),u=l.axis(a.goal.d);
+        if(sp.parking){
+            V middle=sp.gate+sp.axis*10;middle.y=sp.p.y;
+            V end=sp.p-sp.axis*4;
+            vector<V> points{p,p+u*(entering?1.2f:-1.2f),sp.gate,middle,end,sp.p};
+            if(!entering)reverse(points.begin(),points.end());
+            for(size_t i=1;i<points.size();i++){
+                V x=points[i-1],y=points[i];
+                V m=(y-points[i>1?i-2:0])*.28f,n=(points[min(points.size()-1,i+1)]-x)*.28f;
+                for(int k=0;k<=10;k++){
+                    float t=k*.1f,c=1-t;
+                    a.connector.add(x*(c*c*c)+(x+m)*(3*c*c*t)+(y-n)*(3*c*t*t)+y*(t*t*t));
+                }
+            }
+            a.step=entering?Entering:Leaving;return;
+        }
         for(int i=0;i<=16;i++){
             float t=(entering?i:16-i)/16.f;
-            a.connector.add(p+(sp.p-p)*smooth(0,1,t)+u*(2*t*(1-t)));
+            float c=1-t;float r=min(3.f,flat(sp.p-p)*.38f);
+            V pull=entering?u:u*(-1);
+            a.connector.add(p*(c*c*c)+(p+pull*r)*(3*t*c*c)+(sp.p-sp.axis*r)*(3*t*t*c)+sp.p*(t*t*t));
         }
         a.step=entering?Entering:Leaving;
     }
@@ -188,7 +253,7 @@ struct Simulation {
         auto &a=agents[k];if(a.step==Done)return;
         auto &l=net.lanes[a.track()];auto &node=net.nodes[l.to];
         if(a.step==Parked){
-            if(a.person&&!a.returning)return;
+            if((!testTraffic||a.person||a.family||a.freight)&&!a.returning)return;
             a.pause-=dt;if(a.pause>0||a.goal.space<0)return;
             if(!room(a.track(),a.goal.d,9,a.id))return;
             nearLane[a.track()].push_back(k);parkingPath(a,false);return;
@@ -272,7 +337,9 @@ struct Simulation {
             auto &b=net.spaces[a.goal.space];
             float ratio=a.distance/max(.1f,a.connector.length());
             if(a.step==Leaving)ratio=1-ratio;
-            dir=unit(l.axis(a.goal.d)*(1-ratio)+b.axis*ratio);
+            if(b.parking){
+                if(a.step==Leaving&&ratio>.44f)dir=dir*(-1);
+            }else dir=unit(l.axis(a.goal.d)*(1-ratio)+b.axis*ratio);
         }
         a.steering=road::det(a.heading,dir);a.heading=dir;
         if(a.distance<a.connector.length())return;
@@ -282,7 +349,9 @@ struct Simulation {
         }else if(a.step==Entering){
             auto &b=net.spaces[a.goal.space];a.p=b.p;a.heading=b.axis;a.speed=0;a.step=Parked;
             arrivals++;
+            if(a.freight){deliveries.push_back({a.freight,true});return;}
             if(a.person){events.push_back({a.person,true,a.goal.space});return;}
+            if(!testTraffic)return;
             a.pause=14+randomIndex(22);
             auto &foot=net.lanes[b.sidewalk];float d=foot.project(b.p);
             if(foot.length()-d>4){
@@ -332,6 +401,7 @@ struct Simulation {
             float elapsed=dt+a.deferred;a.deferred=0;
             move(int(k),elapsed,s,eye);
         }
+        for(auto &a:agents)if(a.step==Done&&a.freight)deliveries.push_back({a.freight,true});
         for(auto &a:agents)if(a.step==Done&&a.person)events.push_back({a.person,true,-1});
         agents.erase(remove_if(agents.begin(),agents.end(),[](auto &a){return a.step==Done;}),agents.end());
         index();measure();
