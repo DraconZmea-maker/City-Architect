@@ -57,13 +57,13 @@ struct Trace {
 };
 struct Track:Trace {
     int edge=0,lane=0,from=0,to=0,phase=0;
-    float limit=0,offset=0;
+    float baseLimit=0,limit=0,offset=0;
     bool foot=false;
     Rule rule=Rule::Open;
     vector<int> next,adjacent;
 };
 struct Port {int track=-1;float d=0;uint64_t site=0;int space=-1;};
-struct Space {V p,axis;Port entry;uint32_t owner=0;int sidewalk=-1;bool curb=false;};
+struct Space {V p,axis;Port entry;uint32_t owner=0;int sidewalk=-1;bool curb=false,municipal=false;};
 struct Arm {int edge;V center,out;float width,walk;};
 struct Junction {
     vector<Arm> arms;
@@ -99,7 +99,7 @@ struct Network {
             for(int j=0;j<int(edge.lanes.size());j++){
                 auto &l=edge.lanes[j];
                 Track a;a.edge=e;a.lane=j;a.from=l.from;a.to=l.to;a.foot=l.foot;a.offset=l.offset;
-                a.limit=l.foot?1.6f:k.speed/3.6f;a.rule=g.rule(l.to,e);a.phase=g.phase(l.to,e);
+                a.baseLimit=a.limit=l.foot?1.6f:k.speed/3.6f;a.rule=g.rule(l.to,e);a.phase=g.phase(l.to,e);
                 for(size_t i=0;i<p.size();i++){
                     size_t q=l.from==edge.from?i:p.size()-1-i;
                     a.add(geom.roadPoint(p[q],side(road::tangent(p,q))*l.offset,l.foot&&edge.type<=3?.17f:.015f));

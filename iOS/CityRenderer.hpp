@@ -52,7 +52,17 @@ struct CityRenderer {
             auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center);
             int target=d<(b.lod==0?270:230)?0:d<(b.lod==1?660:580)?1:2;
             Kit kit;
-            for(auto key:district.tiles.at(pair.second))kit.build(district.lots.at(key),target);
+            for(auto key:district.tiles.at(pair.second)){
+                auto &site=district.lots.at(key);
+                array<size_t,ShapeCount> first{};
+                for(int i=0;i<ShapeCount;i++)first[i]=kit.parts[i].size();
+                kit.build(site,target);
+                if(site.overlay==-1)continue;
+                float v=site.overlay*.01f;
+                V shade=v<0?V{.28f,.33f,.38f}:V{min(1.f,1.84f*(1-v)),min(.90f,1.65f*v)+.06f,.16f};
+                for(int i=0;i<ShapeCount;i++)for(size_t j=first[i];j<kit.parts[i].size();j++)
+                    kit.parts[i][j].tint=vec(shade,19);
+            }
             NSUInteger bytes=kit.count()*sizeof(Part);if(!bytes)continue;
             id<MTLBuffer> buf=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
             if(!buf)continue;

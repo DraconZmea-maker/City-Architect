@@ -156,6 +156,20 @@
             line([NSString stringWithFormat:@"Работают %d / %d   ·   На смене %d",int(a.workers.size()),a.jobs,present],true);
             line([NSString stringWithFormat:@"Вакансий %d",a.jobs-int(a.workers.size())]);
         }
+        auto &bank=engine->economy;
+        if(bank.estates.count(roster)){
+            auto &asset=bank.estates.at(roster);
+            line([NSString stringWithFormat:@"Жильё %lld ₽  ·  Аренда %lld ₽/сут.",asset.value,asset.rent],true);
+        }
+        if(bank.firms.count(roster)){
+            auto &firm=bank.firms.at(roster);auto &c=firm.current;
+            NSString *state=a.closed?(firm.failed?@"Банкротство":@"Приостановлено"):c.profit()<0?@"Убыток":@"Открыто";
+            line([NSString stringWithFormat:@"%@   ·   Счёт %lld ₽",state,firm.cash],true);
+            line([NSString stringWithFormat:@"Выручка %lld ₽   ·   Расходы %lld ₽",c.sales,c.cost()]);
+            line([NSString stringWithFormat:@"Зарплаты %lld ₽   ·   Налоги %lld ₽",c.payroll,c.tax]);
+            line([NSString stringWithFormat:@"Закупки %lld ₽  ·  Здание %lld ₽",c.supplies,c.care]);
+            line([NSString stringWithFormat:@"Итог за сутки %+lld ₽   ·   Вчера %+lld ₽",c.profit(),firm.last.profit()]);
+        }
         int total=int(a.families.size()+a.workers.size());
         lifePage=std::min(lifePage,std::max(0,(total-1)/8));
         if(total>8){
@@ -197,6 +211,26 @@
         line([NSString stringWithFormat:@"Дом   %@",[self addressName:p.home]]);
         line([NSString stringWithFormat:@"Работа   %@",[self addressName:p.work]]);
         line([NSString stringWithFormat:@"Семья №%u   ·   Доступно авто %d / %d",h.id,h.cars-h.away,h.cars],true);
+        auto &bank=engine->economy;
+        if(personKey<bank.personal.size()&&h.id<bank.budgets.size()){
+            auto &pay=bank.personal[personKey];auto &w=bank.budgets[h.id];
+            int role=p.work&&engine->district.lots.count(p.work)?bank.occupation(engine->district.lots.at(p.work),p.education):0;
+            line([NSString stringWithFormat:@"%@  ·  С начала суток",str(ca::money::roles[role])],true);
+            line([NSString stringWithFormat:@"Зарплата %lld ₽  ·  Налог %lld ₽",pay.gross,pay.withheld]);
+            line([NSString stringWithFormat:@"После удержаний %lld ₽",pay.gross-pay.withheld]);
+            line([NSString stringWithFormat:@"Личные средства %lld ₽  ·  Траты %lld ₽",pay.cash,pay.spent]);
+            line([NSString stringWithFormat:@"Семья  ·  %@",str(ca::money::brackets[w.grade])],true);
+            line([NSString stringWithFormat:@"Доход после НДФЛ %lld ₽",w.net]);
+            line([NSString stringWithFormat:@"Счёт %lld ₽  ·  Траты с жильём %lld ₽",w.cash,w.out()]);
+            line([NSString stringWithFormat:@"Еда %lld ₽  ·  Товары и услуги %lld ₽",w.food,w.goods]);
+            line([NSString stringWithFormat:@"Транспорт %lld ₽  ·  Налог на жильё %lld ₽",w.travel,w.tax]);
+            if(bank.estates.count(h.home)){
+                auto &e=bank.estates.at(h.home);
+                line([NSString stringWithFormat:@"Стоимость жилья %lld ₽",e.value]);
+                line([NSString stringWithFormat:@"%@ %lld ₽/сут.  ·  Оплачено %lld ₽",w.owned==h.home?@"Содержание":@"Аренда",w.owned==h.home?e.rent/4:e.rent,w.rent]);
+            }
+            line([NSString stringWithFormat:@"Субсидия за прошлые сутки %lld ₽",w.support]);
+        }
         for(int j=0;j<h.count;j++)if(h.members[j]!=personKey)personButton(h.members[j]);
         if(h.count==1)line(@"Живёт один");
     }

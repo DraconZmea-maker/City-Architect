@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/Population.hpp"
+#include "../Core/Economy.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -226,6 +226,7 @@ public:
     city::District district;
     traffic::Simulation trafficSim;
     life::Population population;
+    money::Economy economy;
     city::Placement placement;
     bool gallery=false,trafficMap=false;
     float galleryYaw=2.62f,galleryScale=1;
@@ -306,6 +307,7 @@ public:
         zones.rebuild(surface,editor.graph);
         district.reconcile(surface,zones);
         trafficSim.rebuild(surface,editor.graph,zones,district);
+        economy.roadsChanged(editor.graph,surface);
         updatePortals();reloadForest();
     }
     void updatePortals(){
@@ -421,6 +423,7 @@ public:
         auto f=camera.frame(surface,float(w)/h);
         if(elapsed>0)trafficSim.advance(surface,float(elapsed),f.eye);
         population.advance(trafficSim,district,elapsed,f.eye);
+        economy.tick(population,district,trafficSim);
         if(!gallery&&!zoning){
             actors.collect(trafficSim,f);mobile.upload(actors.shapes,dev);
         }

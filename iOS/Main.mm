@@ -39,6 +39,16 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     BOOL following;
     int lifePage,lifeMode;
     UISlider *hourSlider;
+    UIButton *financeButton,*payerButton;
+    UIView *financePanel,*financeShade;
+    UIScrollView *financeBody,*financeTabs;
+    UILabel *forecastText,*cashText,*noticeText,*layerText;
+    UISegmentedControl *difficulty;
+    int financeTab,graphPeriod,loanSize,loanMonths;
+    BOOL municipal;
+    double noticeEnd;
+    size_t lastNotices;
+    int noticeStamp,historyPage;
     int resolution;
     float sensitivity;
     BOOL inMenu,displayFPS;
@@ -129,7 +139,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     for(UIGestureRecognizer *g in @[pan,tilt,pinch,rotate,tap]){
         g.delegate=self;[canvas addGestureRecognizer:g];
     }
-    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];[self buildZones];[self buildPropertyPanel];[self buildLibrary];[self buildCensus];
+    [self buildMenu];[self buildHUD];[self buildSettings];[self buildRoadControls];[self buildZones];[self buildPropertyPanel];[self buildLibrary];[self buildCensus];[self buildEconomy];
     [extraTap requireGestureRecognizerToFail:pan];
     [extraTap requireGestureRecognizerToFail:tap];
     [inspectTap requireGestureRecognizerToFail:tap];
@@ -153,11 +163,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.07",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.08",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
-    place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,162,258,46);
-    place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,218,258,44);
+    place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
+    place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,268,258,44);
 }
 -(void)buildHUD {
     hud=[UIView new];hud.userInteractionEnabled=NO;[self.view addSubview:hud];
@@ -230,7 +240,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(!CGSizeEqualToSize(canvas.drawableSize,size))canvas.drawableSize=size;
     CGRect s=UIEdgeInsetsInsetRect(b,self.view.safeAreaInsets);
     CGFloat x=s.origin.x+12,y=s.origin.y+10,r=CGRectGetMaxX(s)-12,bot=CGRectGetMaxY(s)-6;
-    menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-142,302,284);
+    menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-166,302,332);
+    financeShade.frame=b;
+    financePanel.frame=CGRectMake(CGRectGetMidX(s)-320,CGRectGetMidY(s)-162,640,324);
+    financeButton.frame=CGRectMake(x,y+60,202,53);
+    noticeText.frame=CGRectMake(x,y+117,MIN(343.,r-x-335),36);
+    layerText.frame=CGRectMake(x,y+156,290,40);
+    payerButton.frame=CGRectMake(CGRectGetMidX(s)-270,bot-110,210,43);
     settings.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-144,430,288);
     timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
     fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
@@ -256,12 +272,23 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
     [self syncExtra];[self closeLife];
     lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap;
-    [self refreshCensus];
+    financeButton.hidden=lifeBar.hidden;
+    layerText.hidden=lifeBar.hidden||!engine->economy.layer;
+    payerButton.hidden=hide||!engine->placement.active;
+    noticeText.hidden=YES;
+    [self refreshCensus];[self updateCash];
     canvas.preferredFramesPerSecond=hide?30:60;
     measureStart=0;frames=0;
 }
 -(void)showMenu{inMenu=YES;[self syncPanels];}
--(void)start{inMenu=NO;[self syncPanels];}
+-(void)start{
+    auto &e=engine->economy;
+    if(!e.begun){
+        e.begin(ca::money::Difficulty(difficulty.selectedSegmentIndex));
+        e.attach(engine->population,engine->district);difficulty.enabled=NO;
+    }
+    inMenu=NO;[self syncPanels];
+}
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{settings.hidden=YES;[self syncPanels];}
 -(void)reset{following=NO;engine->target=ca::Orbit{};}
@@ -321,7 +348,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         engine->target.x=q.x;engine->target.z=q.z;engine->target.limit();
     }
     bool running=engine->clock.running;
-    if(inMenu||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
+    if(inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];
@@ -330,7 +357,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(now-measureStart>=.5){
         engine->trafficSim.settings.measure(float(frames/(now-measureStart)));
         if(engine->trafficMap)[self updateFlow];
-        [self refreshCensus];
+        [self refreshCensus];[self updateCash];
         fpsText.text=[NSString stringWithFormat:@"%.0f FPS",frames/(now-measureStart)];
         measureStart=now;frames=0;
     }
@@ -347,6 +374,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
     }
 }
+#include "Finance.inc"
 #include "Trajectory.inc"
 #include "RoadControls.inc"
 #include "ZoningControls.inc"

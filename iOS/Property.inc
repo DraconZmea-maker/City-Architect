@@ -11,7 +11,7 @@
     upgradeButton=[self button:@"Улучшить" symbol:@"arrow.up" action:@selector(upgradeSite) primary:YES];
     place(propertyPanel,removeButton,10,191,106,44);
     place(propertyPanel,upgradeButton,123,191,145,44);
-    residentList=[self button:@"Люди" symbol:@"person.2.fill" action:@selector(openRoster) primary:NO];
+    residentList=[self button:@"Отчёт" symbol:@"person.2.fill" action:@selector(openRoster) primary:NO];
     place(propertyPanel,residentList,135,6,88,40);
     propertyName.frame=CGRectMake(12,9,117,34);
     propertyPanel.hidden=YES;
@@ -59,7 +59,17 @@
         str(ca::city::types[a.kind].title),state,a.level,a.floors(),a.area(),access?@"есть":@"нет",capacity,a.condition];
 }
 -(void)upgradeSite{
-    if(engine->district.upgrade(engine->zones,inspected)){shownPhase=-1;[self refreshProperty];}
+    if(!engine->district.lots.count(inspected))return;
+    auto &a=engine->district.lots.at(inspected);auto q=engine->economy.quote(a);
+    auto improved=a;++improved.level;
+    q.price/=5;q.upkeep=engine->economy.quote(improved).upkeep;
+    NSString *details=a.municipal?[self moneyQuote:q]:@"Расходы оплатит частный застройщик";
+    uint64_t key=inspected;
+    [self confirmMoney:[NSString stringWithFormat:@"Улучшение · %lld ₽",q.price] detail:details run:^{
+        if(self->engine->economy.upgrade(self->engine->district,self->engine->zones,key)){
+            self->shownPhase=-1;[self refreshProperty];
+        }
+    }];
 }
 -(void)removeSite{
     engine->district.demolish(engine->zones,inspected);[self dismissProperty];

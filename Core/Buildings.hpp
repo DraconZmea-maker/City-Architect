@@ -43,6 +43,8 @@ struct Site {
     float width=0,depth=0,low=0,base=0,progress=0;
     Phase phase=Phase::Waiting;
     Production production{};
+    bool municipal=false,paid=false;
+    int overlay=-1;
     int tile()const{return zone::bucket(center,128);}
     V point(float x,float y,float z)const{return center+across*x+back*z+V{0,y,0};}
     bool industrial()const{return use==Use::Industry;}
@@ -117,6 +119,7 @@ struct District {
     deque<uint64_t> pending;
     vector<uint64_t> active;
     float demand=0;
+    function<bool(Site&)> finance;
     static constexpr size_t limit=12;
     uint32_t rebuilds=0;
     void mark(Grid &grid,const Site &a){
@@ -240,7 +243,7 @@ struct District {
             for(size_t n=min<size_t>(48,pending.size());n>0;--n){
                 auto key=pending.front();pending.pop_front();
                 Site &a=lots.at(key);int group=market(a.use);
-                if(!a.design.anchor&&(pressure[group]==0||credit[group]<1)){
+                if((!a.paid&&(!a.design.anchor||finance)&&(pressure[group]==0||credit[group]<1))||(!a.paid&&finance&&!finance(a))){
                     pending.push_back(key);continue;
                 }
                 credit[group]=0;a.phase=Phase::SiteWork;active.push_back(key);mark(z,a);demand=0;
@@ -260,7 +263,7 @@ struct District {
         auto it=lots.find(key);if(it==lots.end()||it->second.phase==Phase::Waiting)return false;
         auto &a=it->second;
         active.erase(remove(active.begin(),active.end(),key),active.end());
-        ++generation;a.phase=Phase::Waiting;a.progress=0;a.level=1;a.condition=80;
+        ++generation;a.paid=false;a.municipal=false;a.phase=Phase::Waiting;a.progress=0;a.level=1;a.condition=80;
         if(a.design.model<0)a.style=(a.style+1+int(rebuilds++%3))%4;
         a.threshold=a.entrance();
         pending.push_front(key);demand=-4;mark(z,a);return true;

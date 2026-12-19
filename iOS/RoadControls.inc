@@ -124,10 +124,10 @@
         else r.underground=!r.underground;
     }else if(i==5){
         r.reset();r.mode=ca::road::Remove;
-    }else if(i==7){if(r.undo(engine->surface))engine->rebuildStreets();}
+    }else if(i==7){if(engine->economy.undo(r,engine->surface))engine->rebuildStreets();}
     else if(i==8)r.reset();
     else if(i==9){
-        if(r.commit(engine->surface)){
+        if(engine->economy.build(r,engine->surface)){
             engine->rebuildStreets();
             UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
             [feedback impactOccurred];
@@ -164,7 +164,7 @@
     UIButtonConfiguration *cfg=roadSelect.configuration;
     cfg.image=catalogIcons[kind];cfg.title=@"⌄";cfg.imagePadding=2;roadSelect.configuration=cfg;
     NSString *name=[NSString stringWithUTF8String:k.name];
-    roadStats.text=[NSString stringWithFormat:@"%@  ·  %.0f м  ·  %d км/ч  ·  %d ₽/м",name,k.width,k.speed,k.rate];
+    roadStats.text=[NSString stringWithFormat:@"%@  ·  %.0f м  ·  %d км/ч  ·  %d ₽/м",name,k.width,k.speed,k.rate*engine->economy.factor()/100];
     if(r.structure()){
         if(r.mode==ca::road::Circle){
             int radii[]={14,22,34,48};
@@ -193,6 +193,13 @@
     else if(r.points.empty())hint=@"Коснитесь карты для начала. Слева — каталог дорог";
     else if(r.mode==ca::road::Curve&&r.points.size()==1)hint=@"Задайте изгиб, затем укажите конец дороги";
     else hint=@"Укажите следующую точку на карте";
+    auto &bank=engine->economy;
+    if(r.ready()&&r.mode!=ca::road::Remove){
+        auto q=bank.quote(r,engine->surface);
+        roadQuote.text=[NSString stringWithFormat:@"%.0f м · %.0f° · %lld ₽",r.length,r.structure()?r.rotation*180/ca::pi:r.angle,q.price];
+        hint=[self moneyQuote:q];
+        if(!bank.afford(q.price))roadHint.textColor=UIColor.systemOrangeColor;
+    }
     roadHint.text=hint;
 }
 -(BOOL)terrainPoint:(CGPoint)p result:(ca::V*)outPoint{
@@ -274,6 +281,6 @@
     }else if(CACurrentMediaTime()-lastTrace>.045||g.state==UIGestureRecognizerStateBegan){
         lastTrace=CACurrentMediaTime();r.refresh(engine->surface);engine->rebuildProposal(true);
         roadActions[9].enabled=NO;
-        roadQuote.text=[NSString stringWithFormat:@"%.0f м   ·   %d ₽",r.length,r.cost];
+        roadQuote.text=[NSString stringWithFormat:@"%.0f м   ·   %lld ₽",r.length,engine->economy.quote(r,engine->surface).price];
     }
 }

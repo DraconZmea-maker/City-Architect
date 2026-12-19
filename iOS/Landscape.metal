@@ -317,6 +317,7 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
     int m=int(in.tint.w+.5);float style=in.detail.y,seed=in.detail.z;
     float night=1-f.sun.w;
     float3 base=in.tint.rgb,glow=float3(0);
+    if(m==19)return float4(base*(.72+.28*abs(n.y)),1.);
     if(m==17||m==18)glow=base*(m==18?1.55:.26+1.65*night);
     float grain=cityNoise(floor(uv*25)+seed)-.5;
     float2 grid=uv/max(in.span,float2(.001));

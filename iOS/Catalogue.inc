@@ -127,6 +127,15 @@
 -(void)updatePlacement{
     auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
     placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
+    if(a.valid){
+        auto &bank=engine->economy;auto q=bank.quote(a.preview);
+        if(municipal)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
+        else{
+            BOOL ok=engine->district.pressure[ca::city::market(a.preview.use)]&&bank.developers>=q.price;
+            placeHint.text=[NSString stringWithFormat:@"Частные средства %lld ₽\n%@",q.price,ok?@"Из казны 0 ₽ · подтвердите":@"Нет спроса или финансирования"];
+            if(!ok)placeHint.textColor=UIColor.systemOrangeColor;
+        }
+    }
     placeConfirm.enabled=a.valid;engine->refreshPreview();
 }
 -(void)siteAction:(UIButton*)b{
@@ -134,7 +143,8 @@
     if(b.tag==0){[self openLibrary];return;}
     if(b.tag==3){[self closeExtra];return;}
     if(b.tag==4){
-        if(a.commit(engine->zones)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
+        if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
+        else placeHint.text=municipal?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
         return;
     }
     if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;

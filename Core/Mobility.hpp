@@ -103,6 +103,10 @@ struct Actors {
         };
         // Curb reservations have no geometry. Only a parked vehicle is drawn.
         visiblePeople.clear();
+        for(auto &sp:sim.net.spaces)if(sp.municipal&&visible(sp.p)&&flat(sp.p-f.eye)<300){
+            face(sp.p,sp.axis);
+            for(float t:{-2.92f,2.92f})part({0,.065f,t},{2.28f,.04f,.12f},{.83f,.87f,.88f});
+        }
         for(auto &a:sim.agents){
             if(a.step==Done)continue;
             float dist=road::len(a.p-f.eye);bool parked=a.step==Parked;
