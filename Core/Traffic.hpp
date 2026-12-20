@@ -58,7 +58,7 @@ struct Trace {
 struct Track:Trace {
     int edge=0,lane=0,from=0,to=0,phase=0;
     float baseLimit=0,limit=0,offset=0,condition=100;
-    bool foot=false;
+    bool foot=false,reserved=false,rails=false;
     Rule rule=Rule::Open;
     vector<int> next,adjacent;
 };
@@ -102,6 +102,16 @@ struct Network {
             for(int j=0;j<int(edge.lanes.size());j++){
                 auto &l=edge.lanes[j];
                 Track a;a.edge=e;a.lane=j;a.from=l.from;a.to=l.to;a.foot=l.foot;a.offset=l.offset;
+                a.rails=edge.corridor>=3&&!l.foot;
+                if(!l.foot&&edge.corridor){
+                    bool outer=true,inner=true;
+                    for(auto &other:edge.lanes)if(!other.foot&&other.from==l.from){
+                        if(fabsf(other.offset)>fabsf(l.offset))outer=false;
+                        if(fabsf(other.offset)<fabsf(l.offset))inner=false;
+                    }
+                    a.rails=a.rails&&inner;
+                    a.reserved=edge.corridor==2||(edge.corridor==1&&outer)||(edge.corridor==4&&inner);
+                }
                 a.baseLimit=a.limit=l.foot?1.6f:k.speed/3.6f;a.rule=g.rule(l.to,e);a.phase=g.phase(l.to,e);
                 for(size_t i=0;i<p.size();i++){
                     size_t q=l.from==edge.from?i:p.size()-1-i;
@@ -207,8 +217,10 @@ struct Network {
         }
         arc(y,u,v,a.foot?.35f:.44f);return path;
     }
-    vector<int> route(Port a,Port dest)const{
+    vector<int> route(Port a,Port dest,int permit=0)const{
         if(a.track<0||dest.track<0||a.track>=int(lanes.size())||dest.track>=int(lanes.size()))return {};
+        auto allowed=[&](int i){return permit==2?lanes[i].rails:permit==1||!lanes[i].reserved;};
+        if(!allowed(a.track)||!allowed(dest.track))return {};
         if(a.track==dest.track)return dest.d>a.d+3?vector<int>{a.track}:vector<int>{};
         if(lanes[a.track].foot!=lanes[dest.track].foot)return {};
         using Choice=pair<float,int>;
@@ -226,10 +238,11 @@ struct Network {
             }
             auto &l=lanes[i];
             for(int j:l.next){
+                if(!allowed(j))continue;
                 auto &b=lanes[j];
                 float len=j==dest.track?dest.d:b.length();
                 float wait=l.rule==Rule::Signal?5:l.rule==Rule::Yield?2:0;
-                float c=t+(len/b.limit)*(1+4*load[j])+wait+flat(l.p.back()-b.p.front())/min(b.limit,7.f);
+                float c=t+(len/b.limit)*(1+4*load[j])*(b.reserved?.45f:1.f)+wait+flat(l.p.back()-b.p.front())/min(b.limit,7.f);
                 if(c>=cost[j])continue;
                 cost[j]=c;parent[j]=i;open.emplace(c,j);
             }

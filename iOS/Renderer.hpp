@@ -448,7 +448,7 @@ public:
         economy.tick(population,district,trafficSim);
         industry.tick(surface,economy,population,district,trafficSim);
         networks.tick(editor.graph,economy,population,district,trafficSim,industry);
-        response.tick(civicWorld());
+        response.faultRate=networks.accidentRate;response.tick(civicWorld());
         if(economy.begun)growth.tick(civicWorld(),surface,networks,response,f.eye);
         trafficSim.showUnits=response.visible;trafficSim.unitAnimations=response.animations;
         industry.visual(economy,district,trafficSim,population.minute);
@@ -473,14 +473,14 @@ public:
             }
             for(auto k:networks.plants)if(district.lots.count(k)){
                 auto &b=district.lots.at(k);
-                if(b.design.plant==utility::Wind&&b.meter.rate>0)b.rotor=fmodf(b.rotor+float(elapsed)*(.5f+b.meter.rate/425.f),2*pi);
+                if(utility::turbine(b.design.plant)&&b.meter.enabled&&b.meter.reliability>0)b.rotor=fmodf(b.rotor+float(elapsed)*(.15f+road::flat(metro::wind(b.center,population.minute))*.21f),2*pi);
             }
             utility::draw(networks,district,actors,f,surface,trafficSim.time);
             civic::draw(response,civicWorld(),actors,f);
             if(growth.layer&&overlayMinute!=population.minute/6){
                 metro::paint(growth,civicWorld());overlayMinute=population.minute/6;
             }
-            metro::draw(growth,civicWorld(),actors,f,surface,survey);
+            metro::draw(growth,civicWorld(),actors,f,surface,survey,networks.layer);
             mobile.upload(actors.shapes,dev);
         }
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);

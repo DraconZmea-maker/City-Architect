@@ -61,7 +61,7 @@ inline bool restore(const string &data,Dispatch &s,World w){
     }
     for(int n=length();n&&in;--n){
         Unit u;fields(io,u);
-        if(!next.posts.count(u.base)||u.model<0||u.model>18||u.stage<0||u.stage>Returning||u.task<0||u.task>=Tasks)return false;
+        if(!next.posts.count(u.base)||u.model<0||u.model>23||u.stage<0||u.stage>Returning||u.task<0||u.task>=Tasks)return false;
         if(u.agent&&(!w.agent(u.agent)||w.agent(u.agent)->unit!=u.id))return false;
         if(!next.units.emplace(u.id,u).second)return false;
     }

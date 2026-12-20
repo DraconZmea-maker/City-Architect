@@ -8,11 +8,14 @@ using city::Site;
 using city::District;
 using money::Economy;
 using life::Population;
-enum LineType {Cable,Feeder,High,Pipe,Trunk,Sewer,Collector};
+enum LineType {Cable,Feeder,High,Pipe,Trunk,Sewer,Collector,Low,HighCable,Drop,WaterS,WaterL,Tap,DrainS,DrainL,Lateral,LineCount};
 struct Profile {const char *name;int channel,cap,price;float depth;};
 inline constexpr Profile lines[]={
-    {"Кабель",0,1600,5,1},{"Воздушная линия",0,2400,7,-6},{"ЛЭП высокого напряжения",3,24000,20,-12},
-    {"Водопровод",1,100,6,2},{"Водовод",1,650,12,2},{"Канализация",2,120,7,3},{"Коллектор",2,750,14,3}
+    {"Кабель",0,1600,5,1},{"Средневольтная ВЛ",0,2400,7,-6},{"ЛЭП высокого напряжения",3,24000,20,-12},
+    {"Водопровод",1,100,6,2},{"Водовод",1,650,12,2},{"Канализация",2,120,7,3},{"Коллектор",2,750,14,3},
+    {"Низковольтная ВЛ",0,420,4,-4},{"Кабель ВН",3,18000,26,1},{"Ввод в здание",0,180,2,1},
+    {"Малый водопровод",1,35,3,2},{"Большой водопровод",1,350,10,2},{"Ввод воды",1,14,2,2},
+    {"Малая канализация",2,40,4,3},{"Большая канализация",2,390,11,3},{"Выпуск здания",2,16,2,3}
 };
 struct Run {
     V a{},b{};
@@ -26,6 +29,7 @@ struct Arc {
     float cap,use=0;
     Key station=0;
     int street=-1;
+    float flow=0;
     float load()const{return cap>0?use/cap:0;}
 };
 struct Node {
@@ -49,7 +53,8 @@ struct Network {
     unordered_map<Key,Connection> ports;
     vector<int> borders;
     vector<Feed> sources;
-    vector<int> parent,marked,queue;
+    vector<int> parent,marked,queue,component;
+    vector<double> supplyLeft;
     int epoch=0;
     unordered_map<Key,int> spatial;
     static Key id(V v,int channel){
@@ -72,11 +77,26 @@ struct Network {
             float d=road::flat(n.p-v);
             if(d<best&&fabsf(n.p.y-v.y)<6){best=d;result=n.p;}
         }
+        if(best==range)for(auto &arc:arcs)if(arc.run>=0&&arc.channel==channel){
+            V a=nodes[arc.a].p,b=nodes[arc.b].p;
+            V point=a+(b-a)*road::fraction(v,a,b);
+            float dist=road::flat(point-v);
+            if(dist<best){result=point;best=dist;}
+        }
         if(max(fabsf(result.x),fabsf(result.z))>2030&&best==range){
             if(fabsf(result.x)>2030)result.x=copysignf(2047,result.x);
             if(fabsf(result.z)>2030)result.z=copysignf(2047,result.z);
         }
         return result;
+    }
+    V connect(V point,int channel,const District &d)const{
+        for(auto &it:ports){
+            if(it.second.point[channel]<0||!d.lots.count(it.first))continue;
+            auto &s=d.lots.at(it.first);V offset=point-s.center;
+            if(fabsf(dot(s.back,offset))<=s.depth*.5f&&fabsf(dot(s.across,offset))<=s.width*.5f)
+                return nodes[it.second.point[channel]].p;
+        }
+        return snap(point,channel);
     }
     // A distribution lateral joins the actual frontage segment. Nearby
     // buildings on a different road do not inherit that segment's supply.
@@ -113,35 +133,63 @@ struct Network {
                 }
                 if(next>=0)link(n,next,c==0?5000:800);
             }
-            if(type==Transformer||type==Distribution||type==Nuclear||type==CoalPlant||type==Gas||type==Oil||type==Hydro){
+            if(high(type)){
                 p.point[3]=node(s.streetGate,3);
-                if(type==Transformer||type==Distribution)link(p.point[3],p.point[0],catalog[type].cap,-1,-1,pair.first);
+                if(type==GridGate)borders.push_back(p.point[3]);
+                if(station(type))link(p.point[3],p.point[0],catalog[type].cap,-1,-1,pair.first);
             }
         }
+        // Taps split the parent line only in the working graph. This keeps edit IDs stable.
+        array<vector<int>,4> junctions;
+        for(auto &r:runs)for(V v:{r.a,r.b})junctions[lines[r.type].channel].push_back(node(v,lines[r.type].channel));
         for(int i=0;i<int(runs.size());++i){
             auto &r=runs[i];auto &t=lines[r.type];int a=node(r.a,t.channel),b=node(r.b,t.channel);
-            link(a,b,t.cap,i);
+            vector<pair<float,int>> taps;
+            for(int j:junctions[t.channel]){
+                if(j==a||j==b)continue;
+                V q=nodes[j].p;
+                float z=road::fraction(q,r.a,r.b);
+                if(z>.001f&&z<.999f&&road::len(q-r.a-(r.b-r.a)*z)<.12f)taps.push_back({z,j});
+            }
+            sort(taps.begin(),taps.end());
+            int end=a;for(auto v:taps){link(end,v.second,t.cap,i);end=v.second;}
+            link(end,b,t.cap,i);
             if(t.channel==3)for(int n:{a,b}){
                 V p=nodes[n].p;
                 if(max(fabsf(p.x),fabsf(p.z))>=2046&&find(borders.begin(),borders.end(),n)==borders.end())borders.push_back(n);
             }
         }
+        // Stable structural components exclude isolated customers from flow searches.
+        component.assign(nodes.size(),-1);
+        for(int root=0;root<int(nodes.size());++root)if(component[root]<0){
+            int id=int(supplyLeft.size());supplyLeft.push_back(0);
+            queue.clear();queue.push_back(root);component[root]=id;
+            for(size_t j=0;j<queue.size();++j)for(int i:nodes[queue[j]].arcs){
+                int to=arcs[i].a==queue[j]?arcs[i].b:arcs[i].a;
+                if(component[to]<0){component[to]=id;queue.push_back(to);}
+            }
+        }
+        queue.clear();
         parent.resize(nodes.size());marked.resize(nodes.size());queue.reserve(nodes.size());
     }
     void reset(){
-        sources.clear();
+        sources.clear();fill(supplyLeft.begin(),supplyLeft.end(),0.);intakeBudget.clear();wells.clear();
         for(auto &n:nodes){n.supply=-1;n.boost=n.filter=0;}
-        for(auto &a:arcs)a.use=0;
+        for(auto &a:arcs)a.flow=a.use=0;
     }
     int feed(Feed f){
         int i=int(sources.size());sources.push_back(f);
-        nodes[f.node].supply=i;return i;
+        supplyLeft[component[f.node]]+=f.remaining;nodes[f.node].supply=i;return i;
     }
+    float head=0;
+    vector<float> pressure;
+    unordered_map<Key,int> wells;
+    unordered_map<int,float> intakeBudget;
     // Search from the customer back to a source of power/water, or from
     // a drain to a treatment sink. Capacity is shared by both directions.
     float draw(int root,float want,District &d,float &quality,bool allowReserve=true,bool exportOnly=false){
-        float given=0,pure=0;
-        if(root<0||want<=0)return 0;
+        float given=0,pure=0;head=0;
+        if(root<0||want<=0||supplyLeft[component[root]]<.00001)return 0;
         for(int pass=0;pass<32&&want-given>.0001f;++pass){
             if(epoch>=2000000000){fill(marked.begin(),marked.end(),0);epoch=0;}
             ++epoch;queue.clear();queue.push_back(root);marked[root]=epoch;parent[root]=-1;
@@ -150,20 +198,27 @@ struct Network {
                 int here=queue[h];auto &n=nodes[here];
                 if(n.supply>=0){
                     auto &s=sources[n.supply];
-                    if(s.remaining>.0001f&&(!s.external||!exportOnly)&&(allowReserve||!s.storage)){dest=here;break;}
+                    if(s.remaining>.0001f&&(n.channel!=1||s.storage||!wells.count(s.site)||intakeBudget.at(wells.at(s.site))>.0001f)&&(!s.external||!exportOnly)&&(allowReserve||!s.storage)){dest=here;break;}
                 }
                 for(int i:n.arcs){
                     auto &a=arcs[i];int other=a.a==here?a.b:a.a;
                     if(marked[other]==epoch||a.cap-a.use<=.0001f)continue;
                     float rise=nodes[other].p.y-n.p.y;
-                    if(n.channel==2&&rise>1.5f&&!n.boost)continue;
-                    if(n.channel==1&&rise< -6&&!nodes[other].boost)continue;
+                    if(n.channel==2&&rise>1.5f&&!n.boost&&!nodes[other].boost)continue;
+                    if(n.channel==1){
+                        if(pressure.size()!=nodes.size())pressure.resize(nodes.size());
+                        if(here==root)pressure[here]=0;
+                        float resistance=road::len(nodes[other].p-n.p)*(.008f+.015f*a.load());
+                        pressure[other]=max(0.f,pressure[here]+resistance-rise-(nodes[other].boost?32:0));
+                        if(pressure[other]>40)continue;
+                    }
                     marked[other]=epoch;parent[other]=i;queue.push_back(other);
                 }
             }
             if(dest<0)break;
             auto &s=sources[nodes[dest].supply];
             float cap=s.remaining,yield=1;
+            if(nodes[root].channel==1&&wells.count(s.site)&&!s.storage)cap=min(cap,intakeBudget.at(wells.at(s.site)));
             auto trace=[&](auto visit){
                 for(int v=dest;v!=root;){
                     auto &a=arcs[parent[v]];visit(a,nodes[v]);v=a.a==v?a.b:a.a;
@@ -176,12 +231,20 @@ struct Network {
                     cap=min(cap,max(0.f,catalog[b.design.plant].cap*m.reliability-m.rate));
                 }
                 if(a.station)yield*=.97f;
+                if(a.channel==0||a.channel==3)yield*=max(.93f,1.f-road::len(nodes[a.a].p-nodes[a.b].p)*.000025f);
+
             });
             if(cap<=.0001f)break;
+            if(nodes[root].channel==1){
+                float available=40.f-(root==dest?0:pressure[dest]);
+                head=max(head,available);
+                want=min(want,want*clamp(available/9,0.f,1.f)+given);
+                if(want-given<.0001f)break;
+            }
             float amount=min(cap,(want-given)/yield);
             float clean=s.quality;
             trace([&](Arc &a,Node &n){
-                a.use+=amount;
+                a.use+=amount;a.flow+=(a.a==int(&n-nodes.data())?1.f:-1.f)*(a.channel==2?-amount:amount);
                 if(a.station)d.lots.at(a.station).meter.rate+=amount;
                 if(n.boost)d.lots.at(n.boost).meter.rate+=amount;
                 if(n.filter&&clean<1){
@@ -190,7 +253,8 @@ struct Network {
                     m.rate+=treated;clean+=(1-clean)*.97f*treated/amount;
                 }
             });
-            s.remaining-=amount;s.used+=amount;given+=amount*yield;pure+=amount*yield*clean;
+            if(nodes[root].channel==1&&!s.storage&&wells.count(s.site))intakeBudget.at(wells.at(s.site))-=amount;
+            supplyLeft[component[root]]-=amount;s.remaining-=amount;s.used+=amount;given+=amount*yield;pure+=amount*yield*clean;
         }
         if(given>0)quality=pure/given;
         return given;

@@ -105,11 +105,13 @@ struct Expansion {
         return min(100,int(staff*w.e.efficiency(v.budget())*b.meter.reliability));
     }
     void facilities(World w){
+        transit.taxis.clear();
         for(auto &group:byGroup)group.clear();
         for(auto it=sites.begin();it!=sites.end();)if(!w.p.places.count(it->first))it=sites.erase(it);else ++it;
         for(auto &it:w.p.places){
             Key k=it.first;int t=project(w,k);
             if(!sites.count(k)&&t>=0)message(0,k,w.now(),1,string("Открытие · ")+list[t].name);
+            if(t>=0&&list[t].group==Taxi&&depot(t))transit.taxis.push_back(k);
             sites.try_emplace(k);
             if(t>=0)byGroup[list[t].group].push_back(k);
         }
@@ -162,7 +164,7 @@ struct Expansion {
     }
     void supply(World w){
         for(int g=0;g<Groups;g++)for(Key k:byGroup[g]){
-            int t=project(w,k);auto &v=list[t];auto &m=sites[k];m.visits=0;
+            int t=project(w,k);auto &v=list[t];auto &m=sites[k];w.d.lots.at(k).meter.visitors=m.visits+m.students;m.visits=0;
             if(v.city()){
                 long long cost=w.e.quote(w.d.lots.at(k)).upkeep;
                 w.e.transfer(w.e.cash,w.e.external,(cost+w.now()/60%720)/720,money::PublicCare,k);
@@ -273,8 +275,11 @@ struct Expansion {
             int i=utility::cell(b.center);m.noise=min(100,land.noiseMap[i]);m.air=int(100*u.terrain[i].air);
             m.reach=0;m.cover=0;m.head=m.score=0;
             int quality=min(14,land.foliage[i]/2)*w.e.fund[12]/100;
-            for(auto &it:transit.lines)if(transit.active(it.second,w))for(auto stop:it.second.stops)
-                if(flat(gate(w,stop)-b.center)<150)m.reach=100;
+            for(auto &it:transit.lines)if(!it.second.order&&transit.active(it.second,w))for(auto stop:it.second.stops)
+                if(stop!=it.second.stops.front()&&flat(gate(w,stop)-b.center)<170){
+                    auto walk=w.p.routes.best(w.sim.net,a,w.p.places.at(stop),true);
+                    if(k==stop||walk)m.reach=max(m.reach,k==stop?100:max(1,100-int(walk.seconds/2)));
+                }
             for(int g:{Leisure,School,Sport,Culture,Post})for(auto dest:byGroup[g]){
                 if(!effect(w,dest)||flat(gate(w,dest)-b.center)>350)continue;
                 if(k!=dest&&!w.p.routes.best(w.sim.net,a,w.p.places.at(dest),true))continue;
@@ -282,7 +287,7 @@ struct Expansion {
             }
             b.amenity=clamp(quality+m.reach/12+m.signal/15-m.noise/4-m.air/3-d.land[k].crime/5,-40,32);
             m.land=max(1,100+2*b.amenity+w.d.pressure[city::market(b.use)]/4-a.utilityStress-a.sanitation);
-            int issue=incidents.count(k)?incidents[k]:a.edge<0?19:meter.ratio(0)<.7f?0:meter.ratio(1)<.7f?1:meter.ratio(2)<.7f?2:
+            int issue=incidents.count(k)?incidents[k]:meter.fault?meter.fault-1:a.edge<0?19:meter.ratio(0)<.7f?0:meter.ratio(1)<.7f?1:meter.ratio(2)<.7f?2:
                 meter.quality<.8f?3:d.land[k].waste>24?4:d.land[k].damage>20?20:m.air>55?17:m.noise>60?16:
                 a.jobs&&a.workers.empty()?11:a.occupied&&!m.signal?8:a.occupied&&!(m.cover&(1<<Post))?9:-1;
             if(issue<0&&w.e.firms.count(k)){
@@ -292,7 +297,10 @@ struct Expansion {
                 else if(f.goods.state==trade::NoRoad)issue=14;
                 else if(b.shop()&&!f.last.sales&&w.p.day()>1)issue=12;
             }
-            if(issue!=m.problem){m.problem=issue;m.since=w.now();}
+            if(issue!=m.problem){
+                if(m.problem>=0&&m.problem<4&&issue!=m.problem&&meter.ratio(0)>.99f&&meter.ratio(1)>.99f&&meter.ratio(2)>.99f&&meter.quality>.88f)
+                    message(0,k,w.now(),1,"ЖКХ · снабжение восстановлено");
+                m.problem=issue;m.since=w.now();}
         }
         bool posted=false;
         for(auto &p:w.p.people)if(p.id&&sites.count(p.home)){
@@ -320,6 +328,17 @@ struct Expansion {
                 demand[j]++;served[j]+=n[j]<50;stress+=n[j];
             }
             p.comfort=clamp(9-stress/65+w.d.lots.at(p.home).amenity/4,-38,15);
+            if(!posted&&p.age>=14&&meter.fault&&w.now()%120==0){
+                message(p.id,p.home,w.now(),4,meter.fault==1?"В доме авария электросети.":meter.fault==2?"У дома течёт водопровод.":"У нас засор канализации.");
+                posted=true;
+            }
+            if(u.tariffs[0][0]>8&&meter.got[0]>0){
+                p.comfort=max(-38,p.comfort-3);
+                if(!posted&&p.age>=18&&w.now()%360==0){
+                    message(p.id,p.home,w.now(),4,"Электричество уже по "+to_string(u.tariffs[0][0])+" ₽ за кВт·ч. Дорого!");
+                    posted=true;
+                }
+            }
             m.score+=p.happy;m.head++;
             if(!posted&&p.age>=14&&w.now()%120==0&&(m.problem>=0||p.happy>=85||w.e.rates[0]>18)){
                 int topic=m.problem>=0?10+m.problem:p.happy>=85?3:4;
@@ -377,6 +396,20 @@ struct Expansion {
         }
         for(Id i=1+last%12;i<w.p.people.size();i+=12)if(w.p.alive(i))visit(w,w.p.people[i]);
         transit.tick(w,s,eye);mail(w,s);
+        if(transit.announced<transit.nextLine){
+            for(auto &it:transit.lines)if(!it.second.order&&it.first>=transit.announced)
+                message(0,it.second.stops.front(),last,1,"Открыта линия · "+it.second.name);
+            transit.announced=transit.nextLine;
+        }
+        if(last%60==0)for(auto &entry:transit.riders){
+            auto &r=entry.second;if(r.vehicle||r.legs.empty()||!w.p.alive(entry.first))continue;
+            auto &line=transit.lines.at(r.legs.front().first);
+            if(transit.waiting[r.stop]>line.capacity()||last-r.since>line.interval*2+10){
+                message(entry.first,r.stop,last,4,transit.waiting[r.stop]>line.capacity()?
+                    "Очередь уже больше вместимости машины · "+line.name:"Всё ещё жду маршрут · "+line.name);
+                break;
+            }
+        }
     }
 };
 }

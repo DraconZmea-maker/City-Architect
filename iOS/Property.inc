@@ -1,8 +1,14 @@
+-(void)showMeterForSite{
+    if(engine->district.lots.count(inspected)){utilityKey=inspected;[self utilityPage:26];}
+}
 -(void)buildPropertyPanel{
     inspectTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(inspectSite:)];
     inspectTap.delegate=self;[canvas addGestureRecognizer:inspectTap];
     propertyPanel=plate();[self.view addSubview:propertyPanel];
     propertyName=label(nil,18,UIFontWeightBold,mint());
+    propertyName.userInteractionEnabled=YES;
+    propertyName.accessibilityHint=@"Расход и обеспеченность здания";
+    [propertyName addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showMeterForSite)]];
     propertyFacts=label(nil,14,UIFontWeightMedium,cloud());propertyFacts.numberOfLines=8;
     place(propertyPanel,propertyName,14,9,206,34);
     place(propertyPanel,[self button:nil symbol:@"xmark" action:@selector(dismissProperty) primary:NO],226,6,44,44);

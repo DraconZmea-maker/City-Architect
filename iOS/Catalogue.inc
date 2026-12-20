@@ -181,7 +181,7 @@
     auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
     placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
     if(ca::metro::publicSite(a.choice.project)||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)payerButton.hidden=YES;
-    if(a.valid&&a.choice.plant==ca::utility::Well&&engine->networks.terrain[ca::utility::cell(a.preview.center)].maxVolume==0){
+    if(a.valid&&(a.choice.plant==ca::utility::Well||ca::utility::bore(a.choice.plant))&&engine->networks.terrain[ca::utility::cell(a.preview.center)].maxVolume==0){
         a.valid=false;placeHint.text=@"Нет водоносного слоя";placeHint.textColor=UIColor.systemOrangeColor;
     }
     if(a.valid){
@@ -199,7 +199,13 @@
     }
     if(a.valid&&a.choice.plant>=0){
         auto &spec=ca::utility::catalog[a.choice.plant];auto price=engine->economy.quote(a.preview);
-        placeHint.text=[NSString stringWithFormat:@"%@ · %lld ₽\n%d %@ · %lld ₽/мес.",CAString(spec.title),price.price,spec.cap,a.choice.plant<10?@"кВт":@"м³/ч",price.upkeep];
+        placeHint.text=[NSString stringWithFormat:@"%@ · %lld ₽\n%d %@ · %lld ₽/мес.",CAString(spec.title),price.price,spec.cap,!ca::utility::group(a.choice.plant)?@"кВт":@"м³/ч",price.upkeep];
+        if(a.choice.plant==ca::utility::SunFarm){
+            placeHint.text=[NSString stringWithFormat:@"%@ · %lld ₽\nДо %d кВт · нужна территория",CAString(spec.title),price.price,spec.cap];
+        }else if(ca::utility::turbine(a.choice.plant)||ca::utility::solar(a.choice.plant)){
+            float kw=ca::utility::System::potential(a.choice.plant,a.preview.center,engine->population.minute,1)*spec.cap;
+            placeHint.text=[NSString stringWithFormat:@"%@ · %lld ₽\nПрогноз %.0f из %d кВт",CAString(spec.title),price.price,kw,spec.cap];
+        }
     }
     if(a.valid&&(a.choice.recipe>=0||a.choice.parking)){
         auto &v=a.preview;

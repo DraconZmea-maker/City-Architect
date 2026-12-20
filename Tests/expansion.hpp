@@ -51,6 +51,29 @@ inline void expansionTests(const ca::Surface &s){
     tr.lines.at(1).name="Ёлочная № 7 · 15 ₽";auto saved=m::save(x,w);assert(!saved.empty());assert(!m::restore(x,w,saved.substr(0,saved.size()/2)));assert(m::restore(x,w,saved));assert(tr.lines.at(1).name=="Ёлочная № 7 · 15 ₽");
     for(int i=0;i<650;i++){++p.minute;tr.tick(w,s,{});x.mail(w,s);}
     assert(tr.lines.at(1).riders==1&&tr.lines.at(1).trips>0&&p.people[1].where==10&&e.budgets[1].cash<cash);
+    m::Line schedule=l;schedule.period=3;
+    assert(schedule.scheduled(5*1440)&&!schedule.scheduled(4*1440));
+    schedule.period=4;assert(!schedule.scheduled(6*1440)&&schedule.scheduled(0));
+    schedule.reverseStops();assert(schedule.stops.size()==4&&schedule.stops.back()==3);
+    assert(!tr.days.empty()&&tr.days.back().board[0]==1);
+    {
+        m::Transit taxis;
+        d.lots.at(2).design.project=m::TaxiPark;
+        taxis.taxis={2};taxis.cabFare=5;taxis.tick(w,s,{});
+        auto &passenger=p.people[1];passenger.where=3;passenger.moving=false;
+        auto initial=e.budgets[1].cash;
+        assert(taxis.choose(w,passenger,10,life::Visit,{}));
+        assert(taxis.lines.size()==1&&taxis.lines.begin()->second.order==1);
+        for(int i=0;i<500;i++){++p.minute;taxis.tick(w,s,{});}
+        assert(taxis.cabTrips==1&&taxis.cabIncome==initial-e.budgets[1].cash);
+        assert(passenger.where==10&&taxis.lines.empty()&&taxis.cars.empty());
+        d.lots.at(2).design.project=m::ElectricGarage;
+        auto &meter=d.lots.at(2).meter;meter.charge=0;
+        m::Transit electric;assert(electric.commit(l,w,s));assert(!electric.active(electric.lines.at(1),w));
+        meter.charge=75;++p.minute;electric.tick(w,s,{});
+        assert(electric.cars.size()==1&&meter.charge<75&&meter.charge>0);
+        d.lots.at(2).design.project=m::Garage;
+    }
     // Check full depot loops for every graph on the same known corridor.
     auto loop=[&](int mode,int depot,int one,int two,bool shared=false){
         d.lots.at(2).design.project=depot;d.lots.at(3).design.project=one;d.lots.at(10).design.project=two;
@@ -58,6 +81,8 @@ inline void expansionTests(const ca::Surface &s){
         return tr.build(test,w,s)&&test.legs.size()==3;
     };
     assert(loop(1,m::TramDepot,m::TramStop,m::TramStop));
+    assert(!loop(1,m::TramDepot,m::TramStop,m::TramStop,true));
+    for(auto &lane:sim.net.lanes)lane.rails=!lane.foot;
     assert(loop(1,m::TramDepot,m::TramStop,m::TramStop,true));
     assert(loop(2,m::TaxiPark,m::TaxiRank,m::TaxiRank));
     assert(loop(3,m::MetroDepot,m::Underground,m::Elevated));

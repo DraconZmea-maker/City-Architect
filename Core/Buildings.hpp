@@ -72,7 +72,7 @@ struct Site {
         return n+(n>=3?style+(level-1)/2:0);
     }
     float story()const{return industrial()?5.6f:office()?3.85f:shop()&&use!=Use::Mixed?4.15f:3.15f;}
-    float height()const{return design.civic>=0?19:design.plant==utility::Wind?27:design.plant>=0?18:story()*floors();}
+    float height()const{return design.civic>=0?19:utility::turbine(design.plant)?utility::hub(design.plant)*1.5f:design.plant>=0?18:story()*floors();}
     float span()const{return min(width-1.8f,width*(.72f+.035f*style));}
     float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
     float setback()const{return design.project>=0?-depth*.2f:design.civic>=0?-4.f:design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
@@ -439,7 +439,7 @@ struct Placement {
             auto candidate=district.allocate(s,z,it->second,{},&choice);
             if(candidate.land.empty()||find(candidate.land.begin(),candidate.land.end(),p.key)==candidate.land.end())continue;
             preview=std::move(candidate);preview.phase=Phase::Ready;
-            if(!utility::allowed(choice.plant,preview.center,s)){reason="Нужен берег водоёма";return;}
+            if(!utility::allowed(choice.plant,preview.center,s)){reason=choice.plant==utility::GridGate?"Нужна граница карты · до 148 м":"Нужен подходящий берег водоёма";return;}
             if(choice.rotation&&(preview.design.parking||preview.industrial()||preview.bays())){
                 V gate=preview.center-preview.facing()*(preview.depth*.5f);
                 auto near=graph.closest(gate,20,true);

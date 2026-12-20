@@ -18,18 +18,24 @@
 -(void)openUtilities{[self utilityPage:21];}
 -(void)tapUtility:(ca::V)point{
     auto &u=engine->networks;
-    if(u.tool==7){
+    u.sync(engine->editor.graph,engine->district,engine->trafficSim.topology);
+    if(u.tool==ca::utility::LineCount||u.replacement){
         u.selection=-1;float range=14;
         for(int i=0;i<int(u.runs.size());i++){
             auto &r=u.runs[i];
+            if(u.tool!=ca::utility::LineCount&&ca::utility::lines[r.type].channel!=ca::utility::lines[u.tool].channel)continue;
             float dist=ca::road::flat(point-r.a-(r.b-r.a)*ca::road::fraction(point,r.a,r.b));
             if(dist<range){u.selection=i;range=dist;}
         }
         utilityHint.text=u.selection<0?@"Коснитесь ручного участка сети":[NSString stringWithFormat:@"Снос · %@ · %.0f м\nПодтвердите галочкой",CAString(ca::utility::lines[u.runs[u.selection].type].name),u.runs[u.selection].length()];
+        if(u.replacement&&u.tool!=ca::utility::LineCount&&u.selection>=0){
+            auto next=u.runs[u.selection];next.type=u.tool;next.depth=u.depth;
+            utilityHint.text=[NSString stringWithFormat:@"Замена · %@ · %lld ₽\nПодтвердите галочкой",CAString(ca::utility::lines[u.tool].name),next.quote(engine->economy)];
+        }
         return;
     }
     auto &profile=ca::utility::lines[u.tool];
-    auto snapped=u.net.snap(point,profile.channel);
+    auto snapped=u.net.connect(point,profile.channel,engine->district);
     if(!u.start){u.start=snapped;utilityHint.text=@"Выберите конечный узел";return;}
     u.end=snapped;
     ca::utility::Run run{*u.start,*u.end,u.tool,u.depth};
@@ -40,8 +46,8 @@
     auto &u=engine->networks;
     if(sender.tag==0){[self closeExtra];[self utilityPage:22];return;}
     if(sender.tag==3){[self closeExtra];return;}
-    if(sender.tag==1){u.resetTool();utilityHint.text=u.tool==7?@"Выберите участок":@"Коснитесь начала линии";return;}
-    if(u.tool==7&&u.selection>=0){
+    if(sender.tag==1){u.resetTool();utilityHint.text=u.tool==ca::utility::LineCount?@"Выберите участок":@"Коснитесь начала линии";return;}
+    if(u.tool==ca::utility::LineCount&&u.selection>=0){
         int idx=u.selection;
         auto count=ca::utility::affected(u,idx);
         [self confirmMoney:@"Удалить линию?" detail:[NSString stringWithFormat:@"Под угрозой отключения до %d объектов. Постройки сохранятся.",count] run:^{
@@ -51,14 +57,26 @@
         }];
         return;
     }
-    if(u.tool>=7||!u.start||!u.end)return;
+    if(u.replacement&&u.tool!=ca::utility::LineCount){
+        bool ok=u.upgrade(u.selection,u.tool,u.depth,engine->district,engine->editor.graph,engine->economy);
+        utilityHint.text=ok?@"Участок заменён":@"Проверьте участок, глубину, тип и бюджет";
+        u.resetTool();return;
+    }
+    if(u.tool>=ca::utility::LineCount||!u.start||!u.end)return;
     ca::utility::Run r{*u.start,*u.end,u.tool,u.depth};
     if(u.install(r,engine->district,engine->editor.graph,engine->economy)){
-        u.start=u.end;u.end.reset();utilityHint.text=@"Готово · продолжите от узла или нажмите отмену";
+        u.start=u.end;u.end.reset();if(!u.continuous)u.start.reset();utilityHint.text=u.continuous?@"Готово · продолжите от узла или нажмите отмену":@"Готово · выберите начало новой линии";
     }else if(!engine->economy.afford(r.quote(engine->economy)))utilityHint.text=@"Недостаточно средств";
 }
 -(void)utilityAction:(UIButton*)b{
     int tag=int(b.tag);auto &u=engine->networks;auto &g=engine->editor;
+    if(tag>=2000){
+        if(tag-2000>=int(u.displayed.size()))return;
+        utilityKey=u.displayed[tag-2000];
+        auto it=engine->district.lots.find(utilityKey);if(it==engine->district.lots.end())return;
+        engine->target.x=it->second.center.x;engine->target.z=it->second.center.z;
+        engine->target.distance=95;engine->target.limit();[self closeFinance];return;
+    }
     if(tag>=900){
         int i=tag-900;if(i>=int(u.alerts.size()))return;
         auto it=engine->district.lots.find(u.alerts[i]);if(it==engine->district.lots.end())return;
@@ -75,21 +93,32 @@
             }];return;
         }
     }else if(tag>=700){
-        u.layer=tag-700;u.painted=-1;engine->resourceDay=-1;
+        u.layer=tag-700;engine->growth.layer=u.layer==13||u.layer==14?39:0;u.painted=-1;engine->resourceDay=-1;
         engine->industry.layer=engine->economy.layer=0;
         engine->economy.paint(engine->population,engine->district);
         layerText.hidden=!u.layer;
-        NSString *hint=ca::utility::networkLayer(u.layer)?@"⚡ жёлтый · 💧 синий · ◉ оранжевый · перегрузка красная":ca::utility::groundLayer(u.layer)?@"Жёлтый — высокое значение":@"Красный — низкое · зелёный — высокое";
+        NSString *hint=ca::utility::networkLayer(u.layer)?@"⚡ жёлтый · 💧 синий · ◉ коричневый · перегрузка красная":ca::utility::groundLayer(u.layer)?@"Жёлтый — высокое значение":@"✓ зелёный · ~ жёлтый · ! оранжевый · × красный · серый без спроса";
         layerText.text=[NSString stringWithFormat:@"%@\n%@",b.configuration.title,hint];
         [self closeFinance];return;
     }else if(tag>=600){
         if(tag==600)u.buy=!u.buy;if(tag==601)u.sell=!u.sell;if(tag==602)u.localFirst=!u.localFirst;
         if(tag==603)u.depth=(u.depth+1)%3;
-        if(tag>=610&&tag<=612)g.services^=(1u<<(tag-610));
+        if(tag==604)u.replacement=!u.replacement;
+        if(tag==605)u.continuous=!u.continuous;
+        if(tag>=610&&tag<=612){g.services^=(1u<<(tag-610));u.autoMask=g.services;[NSUserDefaults.standardUserDefaults setInteger:u.autoMask forKey:@"autoNetworks"];}
+        if(tag==620)u.window=(u.window+1)%8;
+        if(tag==621)u.metric=(u.metric+1)%12;
+        if(tag==622){u.sortBy=(u.sortBy+1)%6;u.page=0;}
+        if(tag==623){u.producers=!u.producers;u.page=0;}
+        if(tag==624)u.page=std::max(0,u.page-1);
+        if(tag==625)++u.page;
     }else if(tag>=500){
-        u.tool=tag-500;if(u.tool==1||u.tool==2)u.depth=0;u.resetTool();[self closeFinance];[self syncPanels];
-        utilityHint.text=u.tool==7?@"Снос · коснитесь независимой линии":[NSString stringWithFormat:@"%@ · коснитесь начала\n⚡ жёлтый · 💧 синий · ◉ оранжевый",CAString(ca::utility::lines[u.tool].name)];
+        u.tool=tag-500;if(u.tool<ca::utility::LineCount&&ca::utility::lines[u.tool].depth<0)u.depth=0;u.resetTool();[self closeFinance];[self syncPanels];
+        utilityHint.text=u.tool==ca::utility::LineCount?@"Снос · коснитесь независимой линии":u.replacement?@"Замена · выберите совместимую ручную линию":[NSString stringWithFormat:@"%@ · коснитесь начала\n⚡ жёлтый · 💧 синий · ◉ коричневый",CAString(ca::utility::lines[u.tool].name)];
         [self.view bringSubviewToFront:utilityPanel];return;
+    }else if(tag>=450){
+        auto &c=engine->placement.choice;c={};c.civic=tag-450;c.model=ca::city::Plant*4;
+        [self closeFinance];[self placeModel];return;
     }else if(tag>=400){
         int type=tag-400;
         auto &c=engine->placement.choice;c={};c.plant=type;

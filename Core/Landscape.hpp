@@ -65,7 +65,7 @@ struct Landscape {
         if(!w.d.lots.count(key))return "Выберите работающее предприятие";
         auto &b=w.d.lots.at(key);int r=b.production.recipe;
         int source=r>=0&&r<stores?recipes[r].source:-1;
-        if(source<0&&b.design.plant!=utility::Solar)return "Нужна ферма, добыча или солнечный парк";
+        if(source<0&&!utility::solar(b.design.plant))return "Нужна ферма, добыча или солнечный парк";
         auto &v=area.points;area.cells.clear();area.hectares=0;area.richness=0;
         if(v.size()<3||v.size()>96)return "Нужно от 3 до 96 вершин";
         V minP=v[0],maxP=v[0];
@@ -128,7 +128,7 @@ struct Landscape {
         for(auto &e:w.g.edges)if(road::types[e.type].express)for(auto q:e.path)noiseMap[utility::cell(q)]=max(42,noiseMap[utility::cell(q)]);
         for(auto &it:w.d.lots){
             auto &b=it.second;int i=utility::cell(b.center),x=b.design.project;
-            if(w.market.operating.count(it.first)||b.design.plant==utility::Wind)noiseMap[i]+=25;
+            if(w.market.operating.count(it.first)||(b.design.plant>=0&&utility::generator(b.design.plant)&&b.meter.rate>0))noiseMap[i]+=25;
             if(x>=0&&list[x].group>=Tram&&list[x].group<=Air&&usable(w,it.first))noiseMap[i]+=list[x].group==Air?56:24;
         }
     }

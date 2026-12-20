@@ -121,5 +121,29 @@ inline void utilityTests(const ca::Surface &surface){
     for(auto &sp:sim.net.spaces)assert(sp.entry.site!=7);
     assert(e.total()==e.initial);
     assert(!u::allowed(u::Intake,d.lots.at(1).center,surface));
+    assert(u::System::potential(u::SunFarm,d.lots.at(1).center,0,1)==0);
+    assert(u::System::potential(u::Solar,d.lots.at(1).center,720,1)>.99f);
+    assert(u::System::potential(u::SunFarm,d.lots.at(1).center,720,0)==0);
+    assert(!u::allowed(u::Hydro,d.lots.at(1).center,surface));
+    assert(!sys.upgrade(0,u::DrainS,0,d,g,e));
+    assert(sys.upgrade(0,u::Drop,1,d,g,e));
+    assert(sys.runs.size()==1&&sys.runs.front().depth==1);
+    u::System periods;
+    for(int i=0;i<30*96;i++){periods.stats.minute=i*15;periods.stats.served[0]=4;periods.record();}
+    assert(periods.period(4).data[1]==2880&&periods.period(3).data[1]==672&&periods.period(2).data[1]==96);
+    assert(periods.period(1).data[1]==4&&periods.period(7).data[1]==2880);
+    g.edges[0].services=7;sys.runs.clear();sys.changed=true;
+    auto &acc=d.lots.at(5);acc.design.plant=u::CellS;acc.meter={};tick();
+    float stored=acc.meter.stored;assert(stored>0&&sys.stats.charged>0);
+    d.lots.at(2).meter.enabled=false;sys.buy=false;tick();
+    assert(acc.meter.stored<stored&&sys.stats.released*.25f<=stored&&sys.stats.generation==0);
+    d.lots.at(2).meter.enabled=true;d.lots.at(3).design.plant=u::BoreS;
+    acc.design.plant=u::Well;acc.center=d.lots.at(3).center;acc.meter={};
+    auto &aquifer=sys.terrain[u::cell(acc.center)];aquifer.maxVolume=aquifer.aquifer=.05f;
+    sys.changed=true;tick();assert(aquifer.aquifer>=0&&sys.stats.pumped*.25f<=.0501f);
+    sys.autoMask=4;g.edges.front().corridor=1;
+    auto section=u::archive(sys,g,d,e);
+    assert(u::restore(section,restored,g,d,e)&&restored.autoMask==4&&g.edges.front().corridor==1);
+    assert(restored.lifetime.steps==sys.lifetime.steps);
     puts("Utilities | demolition, frontage, auto lines, meters, fuel delivery, HV, trade, tank, sewage, outages, finance OK");
 }

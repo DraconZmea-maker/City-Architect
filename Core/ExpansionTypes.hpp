@@ -20,7 +20,7 @@ enum Project {
     Hangar,Airport,FreightAir,Tower,Apron,Jetway,AirFuel,Ground,
     Gym,Pool,Court,Stadium,Cinema,Theatre,Museum,Library,Arcade,Park,Square,
     Budget,Standard,Premium,Electric,Used,Workshop,Tires,Petrol,Charger,Spares,
-    Grocery,Supermarket,Hyper,Apparel,Gadgets,Interior,Pharmacy,Coffee,Dining,Mall,Bank,Count
+    Grocery,Supermarket,Hyper,Apparel,Gadgets,Interior,Pharmacy,Coffee,Dining,Mall,Bank,MidDepot,Bay,TramSmall,TramLarge,TramHall,CabLarge,CabEV,BusTram,BusRail,BusMetro,Interchange,Count
 };
 struct Spec {
     const char *name;Group group;int level,jobs,capacity,price;
@@ -75,11 +75,20 @@ constexpr Spec list[]={
     {"Гипермаркет",Retail,4,12,220,90000,Food},{"Одежда",Retail,2,3,30,19000,Clothes},{"Электроника",Retail,3,5,40,32000,Electronics},
     {"Мебель",Retail,3,4,40,31000,Furniture},{"Аптека",Retail,1,3,20,18000,MedicineBox},{"Кофейня",Retail,1,2,20,16000,Drink},
     {"Ресторан «Берег»",Retail,2,6,50,37000,Sausage},{"Торговый центр «Волна»",Retail,4,12,175,87000,Goods},
-    {"Банк «Капитал»",Retail,2,6,42,39000}
+    {"Банк «Капитал»",Retail,2,6,42,39000},
+    {"Средний автобусный парк",Bus,2,10,10,58000},{"Остановка с карманом",Bus,1,0,55,2300},
+    {"Малое трамвайное депо",Tram,2,5,4,54000},{"Большое трамвайное депо",Tram,5,25,24,181000},
+    {"Трамвайная станция",Tram,3,5,185,23500},{"Большой таксопарк",Taxi,3,14,32,57000},
+    {"Электротакси · база",Taxi,4,8,16,65000},{"Узел автобус – трамвай",Bus,3,6,230,39000},
+    {"Узел автобус – поезд",Bus,5,9,355,73000},{"Узел автобус – метро",Bus,6,10,390,83000},
+    {"Терминал «Союз»",Bus,8,17,720,188000}
 };
 static_assert(sizeof(list)/sizeof(Spec)==Count);
-inline bool depot(int i){return (i>=Garage&&i<=ElectricGarage)||i==TramDepot||i==TaxiPark||i==MetroDepot||i==RailDepot||i==Pier||i==Hangar;}
-inline bool station(int i){return i>=Stop&&i<=FreightAir&&!depot(i);}
+inline bool depot(int i){return (i>=Garage&&i<=ElectricGarage)||i==TramDepot||i==TaxiPark||i==MetroDepot||i==RailDepot||i==Pier||i==Hangar||i==MidDepot||i==TramSmall||i==TramLarge||i==CabLarge||i==CabEV;}
+inline bool station(int i){return (i>=Stop&&i<=FreightAir&&!depot(i))||i==Bay||i==TramHall||(i>=BusTram&&i<=Interchange);}
+inline bool matches(int t,int mode){
+    return t>=0&&(list[t].group==Bus+mode||(t==Interchange&&mode<5)||(t==BusTram&&mode==1)||(t==BusRail&&mode==4)||(t==BusMetro&&mode==3));
+}
 inline bool freightHub(int i){return i==CargoRail||i==Shunt||i==Wharf||i==Container||i==Tanker||i==FreightAir;}
 inline bool publicSite(int i){return i>=0&&list[i].city();}
 inline V wind(V q,int minute){

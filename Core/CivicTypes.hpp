@@ -42,13 +42,20 @@ inline constexpr Facility catalog[]={
     {"Полигон «Пласт»",Waste,Dump,37000,7,2,30000,2},
     {"Сортировка «Контур»",Waste,Sorting,63000,17,3,800,4},
     {"Вторсырьё «Цикл»",Waste,Recycle,111000,27,5,1500,6},
-    {"Сжигание «Факел»",Waste,Burn,136000,30,4,1700,8}
+    {"Мусорная ТЭЦ «Факел»",Waste,Burn,136000,30,4,1700,8},
+    {"Малая база ЖКХ",Rescue,Salvage,11500,4,1,0,1},
+    {"Управление коммунальных работ",Rescue,Salvage,67000,18,6,0,4},
+    {"Служба электросетей",Rescue,Salvage,26000,8,3,0,2},
+    {"Служба водопровода",Rescue,Salvage,24000,7,3,0,2},
+    {"Служба канализации",Rescue,Salvage,31000,9,3,0,3}
 };
 inline constexpr int count=sizeof(catalog)/sizeof(*catalog);
 inline constexpr int funds[]={6,5,15,7,8,9,16,11,17};
-inline int budget(int type){return funds[catalog[type].branch];}
-inline constexpr const char *vehicles[]={"Патруль","Внедорожник полиции","Дорожный патруль","Фургон полиции","Автозак","Скорая помощь","Реанимобиль","Медицинский микроавтобус","Перевозка пациентов","Автоцистерна","Автолестница","Тяжёлая цистерна","Спасательный автомобиль","Командный автомобиль","Дорожная мастерская","Эвакуатор","Катафалк","Спецфургон","Мусоровоз"};
+constexpr int depotStart=count-5;
+inline int budget(int type){return type>=depotStart+2?2+type-depotStart-2:funds[catalog[type].branch];}
+inline constexpr const char *vehicles[]={"Патруль","Внедорожник полиции","Дорожный патруль","Фургон полиции","Автозак","Скорая помощь","Реанимобиль","Медицинский микроавтобус","Перевозка пациентов","Автоцистерна","Автолестница","Тяжёлая цистерна","Спасательный автомобиль","Командный автомобиль","Дорожная мастерская","Эвакуатор","Катафалк","Спецфургон","Мусоровоз","Аварийный фургон","Ремонтный грузовик","Электрики","Водоканал","Илосос"};
 inline int model(int type,int i){
+    if(type>=depotStart)return 19+type-depotStart;
     auto &s=catalog[type];
     switch(s.branch){
         case Police:return s.role==Highway?2:i%3==2?3:i%3;

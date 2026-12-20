@@ -3,7 +3,7 @@
 #include "Mobility.hpp"
 namespace ca::utility {
 inline bool groundLayer(int n){return n>=8&&n<=11;}
-inline bool networkLayer(int n){return n==2||n==4||n==6||n==13;}
+inline bool networkLayer(int n){return n==2||n==4||n==6||(n>=13&&n<=17);}
 inline void paint(System &u,District &d,array<uint8_t,1024> &map){
     if(!u.layer||u.painted==u.layer)return;
     u.painted=u.layer;
@@ -17,7 +17,10 @@ inline void paint(System &u,District &d,array<uint8_t,1024> &map){
     for(auto &entry:d.lots){
         auto &b=entry.second;auto &m=b.meter;
         int n=-1;
-        if(u.layer==1||u.layer==3||u.layer==5)n=int(m.ratio((u.layer-1)/2)*100);
+        if(u.layer==1||u.layer==3||u.layer==5){
+            int c=(u.layer-1)/2;float r=m.ratio(c);
+            n=m.need[c]<.00001f?-2:r<.001f?0:r<.5f?24:r<.999f?49:100;
+        }
         if(u.layer==7)n=m.got[1]>0?int(m.quality*100):-2;
         if(u.layer==12)n=b.design.plant>=0?int(m.wear):-2;
         if(n!=b.overlay){b.overlay=n;d.dirty.insert(b.tile());}
@@ -29,7 +32,7 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         return z> -radius&&z<1700+radius&&fabsf(dot(f.right,delta))<z*f.tx+2*radius+35&&fabsf(dot(f.up,delta))<z*f.ty+2*radius+35;
     };
     bool underground=u.tool>=0||networkLayer(u.layer);
-    V palette[]={{1,.84f,.12f},{.16f,.66f,1},{1,.35f,.08f},{1,.96f,.45f}};
+    V palette[]={{1,.84f,.12f},{.16f,.66f,1},{.65f,.34f,.13f},{1,.96f,.45f}};
     auto segment=[&](V x,V y,float width,V color,int mat){
         V axis=y-x;float l=road::len(axis);
         if(l<.01f)return;
@@ -71,6 +74,7 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         }
     };
     for(auto &edge:u.net.arcs){
+        if(edge.run>=int(u.runs.size()))continue;
         int c=edge.channel;
         bool overhead=edge.run>=0&&lines[u.runs[edge.run].type].depth<0;
         if(!underground&&!overhead)continue;
@@ -78,22 +82,48 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         if(underground&&u.tool<0&&u.layer!=13&&c%3!=u.layer/2-1)continue;
         V tint=edge.load()>.95f?V{1,.05f,.04f}:palette[c]*(edge.use>0?1.f:.64f);
         bool selected=edge.run>=0&&u.selection==edge.run;
-        line(u.net.nodes[edge.a].p,u.net.nodes[edge.b].p,c,overhead,selected?V{1,.05f,.04f}:tint,selected);
+        V start=u.net.nodes[edge.a].p,end=u.net.nodes[edge.b].p;
+        line(start,end,c,overhead,selected?V{1,.05f,.04f}:tint,selected);
+        if(underground&&fabsf(edge.flow)>.0001f&&road::flat(end-start)>7){
+            V mid=(start+end)*.5f;
+            if(!near(mid,4))continue;
+            V dir=unit(road::horizontal(end-start))*(edge.flow>0?1.f:-1.f);
+            mid=mid+road::side(unit(road::horizontal(end-start)))*(float(c%3)-1)*1.45f;
+            mid.y=s.ground(mid.x,mid.z)+2+c*.27f;
+            for(float sign:{-1.f,1.f})segment(mid+dir*2,mid-dir+road::side(dir)*sign*1.6f,.37f,{1,1,1},19);
+        }
     }
     if(u.tool>=0&&u.start){
         a.face(*u.start,{1,0,0});a.part({0,2,0},{2,4,2},{.3f,1,.62f},19,city::Tube);
         if(u.end)line(*u.start,*u.end,lines[u.tool].channel,false,{.3f,1,.62f},true);
     }
-    if(underground)return;
+    if(underground){
+        if(u.tool>=0||u.layer<=13)for(auto &entry:u.net.ports){
+            if(!d.lots.count(entry.first))continue;
+            auto &site=d.lots.at(entry.first);
+            if(!near(site.center,25)||road::flat(site.center-f.eye)>500)continue;
+            int c=u.tool>=0&&u.tool<LineCount?lines[u.tool].channel:u.layer==4?1:u.layer==6?2:0;
+            int n=entry.second.point[c];if(n<0)continue;
+            auto &node=u.net.nodes[n];V p=node.p;
+            p.y=s.ground(p.x,p.z)+1;
+            a.face(site.center,site.back);
+            a.part({0,.32f,0},{site.width,.23f,site.depth},{.23f,.31f,.39f},19);
+            a.face(p,site.back);
+            a.part({0,0,0},{2.5f,2,2.5f},node.arcs.empty()?V{1,.14f,.06f}:palette[c],19,city::Tube);
+        }
+        return;
+    }
     for(Key k:u.plants){
+        if(!d.lots.count(k))continue;
         auto &b=d.lots.at(k);auto &m=b.meter;int t=b.design.plant;
-        if(!near(b.center,25))continue;
+        if(t<0||!near(b.center,25))continue;
         a.face(b.center,b.facing());
-        if(t==Wind){
+        if(turbine(t)){
+            float reach=hub(t)*.225f;
             a.face(b.point(0,0,1.5f),unit(metro::wind(b.center,u.stats.minute)));
             for(int j=0;j<3;j++){
                 float angle=j*2*pi/3+b.rotor;
-                a.part({4.3f*sinf(angle),19+4.3f*cosf(angle),-.6f},{.52f,8.6f,.18f},{.94f,.95f,.97f},0,city::Block,pi*.5f,angle);
+                a.part({reach*sinf(angle),hub(t)+reach*cosf(angle),-.6f},{.52f,2*reach,.18f},{.94f,.95f,.97f},0,city::Block,pi*.5f,angle);
             }
         }
         if(m.rate<=0)continue;
@@ -105,11 +135,16 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
                 a.part({(t==Nuclear?5.8f:3.6f)+dot(drift,a.right),(t==Nuclear?15:17+t%4)+h,(t==Nuclear?3.f:7.f)+dot(drift,a.front)},{r,r*.8f,r},
                     t==Nuclear?V{.84f,.89f,.91f}:V{.42f,.44f,.47f},0,city::Tube);
             }
-        }else if(t>=Intake&&t!=Tower&&t!=Tank){
+        }else if(raw(t)){
+            V q=waterPoint(b.center,s);q.y=.15f;
+            a.face(q,{1,0,0});float r=min(15.f,1+sqrtf(m.rate));
+            a.part({0,0,0},{r,.15f,r},{.39f,.31f,.14f},0,city::Tube);
+        }else if(group(t)&&!bore(t)&&t!=Tower&&t!=Tank){
             a.part({4,2.25f+t%3,3},{4,.15f,.23f},{.91f,.93f,.96f},0,city::Block,time);
         }
     }
     for(Key k:u.alerts){
+        if(!d.lots.count(k))continue;
         auto &b=d.lots.at(k);
         if(!near(b.center,25)||road::flat(f.eye-b.center)>340)continue;
         a.face(b.center,b.back);

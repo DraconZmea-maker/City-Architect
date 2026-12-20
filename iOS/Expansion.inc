@@ -35,6 +35,12 @@
     if(code==504)x.land.radius=n;
     if(code==505)x.land.density=n;
     if(code==506)x.transparency=n;
+    if(code==507){engine->networks.accidentRate=n;[NSUserDefaults.standardUserDefaults setInteger:n forKey:@"utilityIncidents"];}
+    if(code==508){x.transit.cabFare=n;[NSUserDefaults.standardUserDefaults setInteger:n forKey:@"cabFare"];}
+    if(code>=520&&code<532){
+        engine->networks.priority[code-520]=n;
+        [NSUserDefaults.standardUserDefaults setInteger:n forKey:[NSString stringWithFormat:@"priority.%d",code-520]];
+    }
 }
 -(void)cityInput:(int)kind index:(int)index{
     UIAlertController *a=[UIAlertController alertControllerWithTitle:kind==0?@"Поиск по названию":kind==1?@"Название линии":@"Ответ администрации" message:nil preferredStyle:UIAlertControllerStyleAlert];
@@ -97,7 +103,9 @@
             l.stops.push_back(cityKey);
         }
     }else if(k>=30000){
-        int idn=k-30000;if(tr.lines.count(idn))l=tr.lines.at(idn);
+        if(k-30000>=int(cityKeys.count))return;
+        int idn=int(cityKeys[k-30000].unsignedLongLongValue);
+        if(tr.lines.count(idn))l=tr.lines.at(idn);
     }else if(k>=20000){[self cityLayer:k-20000];return;}
     else if(k>=10000){cityGroup=k-10000;cityFilter=0;}
     else if(k>=9000){cityFilter=k-9000;}
@@ -110,7 +118,7 @@
         cityTool=k-5000;engine->survey.clear();
         if(cityTool==3&&x.land.areas.count(cityKey))engine->survey=x.land.areas.at(cityKey).points;
         [self closeFinance];[self syncPanels];[self.view bringSubviewToFront:surveyBar];
-        surveyCaption.text=(@[@"",@"Коснитесь земли для предпросмотра",@"Выберите место удаления",@"Расставьте вершины границы по порядку",@"Оптика · начало и конец у улиц",@"ВПП от 120 м · два конца и перрон",@"Укажите изгиб после последней остановки"])[cityTool];return;
+        surveyCaption.text=(@[@"",@"Коснитесь земли для предпросмотра",@"Выберите место удаления",@"Расставьте вершины границы по порядку",@"Оптика · начало и конец у улиц",@"ВПП от 120 м · два конца и перрон",@"Укажите изгиб после последней остановки",@"Выберите городскую улицу с 2, 4 или 6 полосами"])[cityTool];return;
     }else if(k>=1000){[self utilityPage:k-1000];return;}
     else switch(k){
         case 1:[self cityInput:0 index:0];return;
@@ -120,9 +128,9 @@
         case 5:cityTopic=(cityTopic+1)%3;break;
         case 6:x.publish=!x.publish;break;
         case 7:{int mode=(l.mode+1)%7;l={};l.mode=mode;}l.color=l.mode;break;
-        case 8:l.period=(l.period+1)%3;break;
+        case 8:l.period=(l.period+1)%5;break;
         case 9:l.color=(l.color+1)%7;break;
-        case 10:l.variant=(l.variant+1)%4;break;
+        case 10:l.variant=(l.variant+1)%(l.mode==0?8:l.mode==1?5:4);break;
         case 11:l.shared=!l.shared;break;
         case 12:[self cityInput:1 index:0];return;
         case 13:{
@@ -142,16 +150,34 @@
         case 18:if(x.land.areas.erase(cityKey)&&w.d.lots.count(cityKey))w.d.lots.at(cityKey).areaYield=0;break;
         case 19:cityPeriod=(cityPeriod+1)%5;break;
         case 20:cityGroup=cityDensity=cityFilter=cityShelf=citySort=0;cityQuery=nil;break;
+        case 22:tr.corridor=(tr.corridor+1)%5;break;
+        case 23:l.reverseStops();break;
+        case 24:{
+            ca::metro::Line copy;
+            copy.mode=l.mode;copy.color=(l.color+1)%7;copy.stops=l.stops;copy.bends=l.bends;
+            copy.shared=l.shared;copy.period=l.period;copy.count=l.count;copy.variant=l.variant;
+            copy.name=l.name+" · 2";copy.interval=l.interval;copy.fare=l.fare;l=std::move(copy);
+            break;
+        }
+        case 25:tr.chartMode=(tr.chartMode+1)%7;break;
+        case 26:tr.span=tr.span==1?7:tr.span==7?30:tr.span==30?365:1;break;
         case 21:if(l.stops.size()>2)std::swap(l.stops[l.stops.size()-1],l.stops[l.stops.size()-2]);break;
     }
-    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||k==5||k==6)financeBody.contentOffset=offset;
+    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
 }
 -(void)markCity:(ca::V)point{
     auto &pts=engine->survey;auto &land=engine->growth.land;auto w=engine->civicWorld();
-    if(cityTool<=2||cityTool==6)pts.clear();
+    if(cityTool<=2||cityTool==6||cityTool==7)pts.clear();
     if(cityTool==4&&pts.size()==2)pts.clear();
     if(cityTool==5&&pts.size()==3)pts.clear();
     pts.push_back(point);
+    if(cityTool==7){
+        auto h=w.g.closest(point,14,true);
+        int mode=engine->growth.transit.corridor;
+        if(h.index<0||w.g.edges[h.index].type>2){surveyCaption.text=@"Выберите обычную городскую улицу";return;}
+        auto &edge=w.g.edges[h.index];
+        surveyCaption.text=edge.corridor==mode?@"Профиль уже установлен":[NSString stringWithFormat:@"Переоборудование · %lld ₽ · подтвердите",llround(ca::road::metres(edge.path)*(mode>=3?27:mode?7:0))];
+    }
     if(cityTool==1){
         land.scatter(w,engine->surface,point);
         surveyCaption.text=[NSString stringWithFormat:@"Посадка · %zu шт. · %zu ₽",land.preview.size(),land.preview.size()*(land.kind<16?32:11)];
@@ -166,6 +192,17 @@
     if(!b.tag){if(!pts.empty())pts.pop_back();land.preview.clear();surveyCaption.text=[NSString stringWithFormat:@"Осталось точек · %zu",pts.size()];return;}
     if(b.tag==1){
         if(pts.empty())return;
+        if(cityTool==7){
+            auto h=w.g.closest(pts[0],14,true);
+            if(h.index<0||w.g.edges[h.index].type>2)return;
+            auto &edge=w.g.edges[h.index];int mode=x.transit.corridor;
+            if(edge.corridor!=mode){
+                if(!w.e.spend(llround(ca::road::metres(edge.path)*(mode>=3?27:mode?7:0)),ca::money::Road)){
+                    surveyCaption.text=@"Недостаточно денег";return;
+                }
+                edge.corridor=mode;engine->rebuildStreets();
+            }
+        }
         if(cityTool==1&&!land.plant(w)){surveyCaption.text=@"Нет места или средств";return;}
         if(cityTool==2)land.erase(pts[0]);
         if(cityTool==3){

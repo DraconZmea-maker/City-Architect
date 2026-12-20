@@ -11,25 +11,34 @@
             add(0,.01f,-8.4f*k,23*k,.05f,6.2f*k,coal,Concrete);
             add(6*k,.07f,-8.4f*k,9*k,.02f,5.1f*k,gray,Parking);
             add(-6*k,.07f,-8.4f*k,8*k,.02f,4.7f*k,iron,Sheet);
-            if(t==utility::Wind){
-                add(0,0,1.5f,1.12f,19,1.12f,white,Sheet,Tube);
-                add(0,18,1.5f,2,2,3.8f,white);
-            }else if(t==utility::Solar){
+            if(utility::turbine(t)){
+                float height=utility::hub(t);
+                add(0,0,1.5f,1.12f,height,1.12f,white,Sheet,Tube);
+                add(0,height-1,1.5f,2,2,3.8f,white);
+            }else if(utility::solar(t)){
                 for(int i=-2;i<=2;i++)for(int j=0;j<4;j++){
                     add(i*4.25f,0,-3+j*4, .24f,1.5f,.3f,iron);
                     add(i*4.25f,1.45f,-3+j*4,4,.2f,3.4f,navy,Window);
                     if(!lod)for(int x=-1;x<=1;x++)add(i*4.25f+x,1.65f,-3+j*4,.04f,.04f,3.38f,gray);
                 }
-            }else if(t==utility::Tower){
-                tank(0,2,3,12,gray);add(0,11,2,9,5,9,aqua,Sheet,Tube);add(0,16,2,9,.5f,9,white,Solid,Tube);
-            }else if(t==utility::Transformer||t==utility::Distribution){
-                for(int i=-1;i<=1;i++)for(int j=0;j<=(t==utility::Transformer);j++){
+            }else if(t==utility::Tower||utility::bore(t)){
+                float h=t==utility::Tower?11:8+3*(t-utility::BoreS);
+                tank(0,2,3,h+1,gray);add(0,h,2,9,5,9,aqua,Sheet,Tube);add(0,h+5,2,9,.5f,9,white,Solid,Tube);
+                if(utility::bore(t)){add(4,0,1,5,3,4,steel,Panel);add(1.7f,0,2,.4f,h, .4f,iron,Sheet,Tube);}
+            }else if(utility::battery(t)){
+                for(int i=0;i<2+(t-utility::CellS);++i){
+                    float x=(i-(1+t-utility::CellS)*.5f)*5;
+                    add(x,0,2,4,3,12,white,Sheet);add(x,2,2,4.1f,.45f,12.1f,aqua);
+                    for(int j=0;j<3;j++)add(x,3,-2+j*4,2.4f,.3f,2.4f,iron,Sheet,Tube);
+                }
+            }else if(utility::station(t)||t==utility::GridGate){
+                for(int i=-1;i<=1;i++)for(int j=0;j<=(utility::catalog[t].cap>=4200);j++){
                     float x=i*6*k,z=(-1+j*8)*k;
                     add(x,0,z,4*k,3,4*k,steel,Sheet);
                     for(int h=-1;h<=1;h++)add(x+h*k,3,z,.52f,2,.52f,coal,Fence,Tube);
                     add(x,5,z,4*k,.22f,.28f,amber);
                 }
-            }else if(t<utility::Transformer){
+            }else if(utility::generator(t)){
                 add(-4,0,3,11,7,13,steel,Panel,Block,2);
                 add(-4,7,3,11.4f,.55f,13.4f,coal,Roof);
                 add(-4,5.8f,3,11.1f,.56f,13.1f,stripe);
@@ -47,7 +56,7 @@
             }else{
                 int count=t==utility::Deep?3:t==utility::Large||t==utility::Filter||t==utility::WaterWorks?2:1;
                 float r=count==1?10:count==2?7:5;
-                for(int i=0;i<count;i++)tank(4,3+(i-(count-1)*.5f)*(r+.3f),r,t==utility::Tank?8:2+t%3,t>=utility::Lift?V{.32f,.48f,.4f}:aqua);
+                for(int i=0;i<count;i++)tank(4,3+(i-(count-1)*.5f)*(r+.3f),r,t==utility::Tank?8:2+t%3,utility::group(t)==2?V{.32f,.48f,.4f}:aqua);
                 add(-6*k,0,3*k,7*k,3+t%4,12*k,white,Panel,Block,1);
                 add(-6*k,3+t%4,3*k,7.3f*k,.4f,12.3f*k,stripe,Roof);
                 if(lod<2)for(int i=0;i<1+t%4;i++)add(-3*k,.6f,(-2+i*2)*k,6*k,.45f,.55f,steel,Sheet);

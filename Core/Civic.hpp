@@ -62,6 +62,7 @@ struct Dispatch {
     unordered_map<Key,Premises> land;
     unordered_map<Key,float> pavement;
     array<Stats,Types> stats{};
+    int faultRate=100;
     int intensity=100,patrol=65,volume=55,sounds=40,layer=0,last=-1,painted=-1;
     bool effects=true,animations=true,visible=true;
     Id serial=0,vehicle=0,rng=71711;
@@ -173,7 +174,10 @@ struct Dispatch {
                     int n=min(yield,8);auto o=w.market.quote(k,0,trade::Plastic,n,w.e,w.p,w.sim);
                     if(o.route)w.market.dispatch(o,trade::Plastic,n,w.e,w.p,w.sim);
                 }
-            }else f.residue+=qty*.15f;
+            }else{
+                f.residue+=qty*.15f;
+                m.stock=min(3600.f,m.stock+qty*14.f);
+            }
             f.used-=qty;
         }
     }
@@ -226,7 +230,7 @@ struct Dispatch {
             if(sim.occupied(start,3.8f))return false;
             sim.agents.emplace_back();a=&sim.agents.back();a->id=++sim.serial;a->unit=u.id;u.agent=a->id;
             a->kind=u.model<3?(u.model==1?traffic::SUV:traffic::Sedan):
-                (u.model>=9&&u.model<=15)||u.model==18?traffic::Lorry:traffic::Van;
+                (u.model>=9&&u.model<=15)||u.model==18||u.model==20||u.model>=22?traffic::Lorry:traffic::Van;
             a->special=u.model;
         }
         a->p=start;a->previous=-1;a->route=j.path;a->hop=0;a->goal=exit;a->onward=j.to;
@@ -285,6 +289,11 @@ struct Dispatch {
         for(auto &it:posts){
             auto &f=it.second;auto &v=catalog[f.type];
             if(!f.available||!suitable(task,v.role))continue;
+            if(f.type>=depotStart){
+                if(c.type!=UtilityFault)continue;
+                int channel=w.d.lots.at(c.site).meter.fault;
+                if(f.type>=depotStart+2&&channel!=f.type-depotStart-1)continue;
+            }
             Unit *idle=nullptr;int busy=0;
             for(auto &entry:units){
                 auto &u=entry.second;if(u.base!=it.first||u.slot>=f.available)continue;
@@ -296,6 +305,7 @@ struct Dispatch {
             auto trip=route(w,it.first,{},c.site,c.pos,0,c.road);
             if(!trip){c.why=2;continue;}
             float rank=trip.seconds+busy*35.f/f.available+(1-f.efficiency)*50;
+            if(f.type>=depotStart)rank*=.55f;
             if(v.role==Highway&&c.type==Crash)rank*=.65f;
             if(rank<score){score=rank;winner=idle;best=std::move(trip);}
         }
@@ -433,7 +443,11 @@ struct Dispatch {
         }
         if(u.task==Law&&c.type==Crime)release(w,c,false);
         if(u.task==Law&&c.site)land[c.site].crime=max(0,land[c.site].crime-8);
-        if(u.task==Help&&c.type==UtilityFault)w.d.lots.at(c.site).meter.wear=85;
+        if(u.task==Help&&c.type==UtilityFault){
+            auto &m=w.d.lots.at(c.site).meter;
+            if(!w.e.spend(125,money::Repairs,c.site))return;
+            m.wear=95;m.fault=0;
+        }
         complete(w,c,u.task);++f.served;
         home(w,u,c.site,c.pos,c.road);
     }
@@ -490,7 +504,7 @@ struct Dispatch {
         for(auto &it:w.p.places){
             Key k=it.first;auto &a=it.second;auto &s=w.d.lots.at(k);auto &l=land[k];
             int workers=int(a.workers.size()),people=a.occupied+workers;
-            l.category=s.design.civic>=0&&catalog[s.design.civic].branch==Medicine?2:s.design.plant>=utility::Small?3:s.industrial()?1:0;
+            l.category=s.design.civic>=0&&catalog[s.design.civic].branch==Medicine?2:utility::sink(s.design.plant)?3:s.industrial()?1:0;
             l.waste+=a.occupied*.055f+workers*(s.shop()?.065f:.026f)+(w.market.operating.count(k)?1.8f:0)+
                    (l.category==3?s.meter.rate*.01f:0)+(l.category==2?posts.at(k).used*.15f:0);
             if(l.waste>=16)report(w,Trash,k,l.waste>=48?2:1);
@@ -501,9 +515,13 @@ struct Dispatch {
                 bool burning=false;for(auto &entry:calls)if(entry.second.site==k&&entry.second.fire>0)burning=true;
                 if(!burning)report(w,Rebuild,k,1);
             }
+            if(s.meter.fault)report(w,UtilityFault,k,2);
             if(!intensity)continue;
             if(people&&chance(l.risk,110000))report(w,s.units(true)?HouseFire:FactoryFire,k,1+pick(3));
-            if(s.design.plant>=0&&s.meter.wear<55&&chance(2,100))report(w,UtilityFault,k,2);
+            if(!s.meter.fault&&faultRate&&chance(faultRate*(s.meter.wear<55?50:1),4000000)){
+                s.meter.fault=s.design.plant>=0?1+utility::group(s.design.plant):1+pick(3);
+                report(w,UtilityFault,k,2);
+            }
             if(a.families.empty())continue;
             auto &h=w.p.families[a.families[pick(int(a.families.size()))]];
             if(!h.count)continue;

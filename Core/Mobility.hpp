@@ -22,7 +22,7 @@ struct Actors {
         V colors[]={{.77f,.145f,.09f},{.07f,.27f,.46f},{.78f,.8f,.83f},{.185f,.22f,.24f},
             {.24f,.49f,.42f},{.55f,.565f,.52f},{.96f,.92f,.8f},{.4f,.16f,.22f}};
         V paint=a.kind==Taxi?V{.98f,.62f,.04f}:colors[scramble(a.id+73)%8];
-        if(a.unit)paint=a.special<5?V{.13f,.29f,.66f}:a.special<9?V{.95f,.95f,.91f}:a.special<14?V{.93f,.12f,.06f}:a.special<16?V{.95f,.53f,.07f}:a.special<18?V{.13f,.15f,.18f}:V{.26f,.58f,.29f};
+        if(a.unit)paint=a.special>=19?(a.special==21?V{.99f,.72f,.06f}:a.special==23?V{.57f,.36f,.18f}:V{.12f,.62f,.78f}):a.special<5?V{.13f,.29f,.66f}:a.special<9?V{.95f,.95f,.91f}:a.special<14?V{.93f,.12f,.06f}:a.special<16?V{.95f,.53f,.07f}:a.special<18?V{.13f,.15f,.18f}:V{.26f,.58f,.29f};
         V rubber{.035f,.042f,.05f},glass{.14f,.275f,.36f},chrome{.62f,.68f,.7f};
         float len=a.length(),w=a.kind==Bike?.57f:a.kind==Lorry?2.31f:a.kind==SUV?1.96f:a.kind==Compact?1.65f:1.81f;
         bool truck=a.kind==Lorry,bike=a.kind==Bike;
@@ -84,6 +84,11 @@ struct Actors {
                 }
             }
             if(a.special>=5&&a.special<9)part({0,roof+.05f,-.5f},{1,.1f,.33f},stripe);
+            if(a.special>=19){
+                for(float x:{-.54f,.54f})part({x,roof+.1f,0},{.35f,.2f,.3f},{1,.61f,.07f},17);
+                if(a.special>=22)part({0,2.4f,-1},{1.6f,1.25f,3.8f},chrome,0,city::Tube);
+                if(a.special==21)for(float x:{-.5f,.5f})part({x,roof+.18f,-.2f},{.12f,.12f,4.2f},chrome);
+            }
             if(a.special==10)for(float x:{-.4f,.4f})part({x,3.98f,-.82f},{.16f,.19f,5.3f},chrome);
             if(a.special==15&&a.loaded){
                 part({0,1.99f,-1},{1.81f,.82f,4.35f},chrome);

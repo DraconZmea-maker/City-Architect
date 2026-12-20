@@ -78,6 +78,10 @@
             }
             full(@"Каталог образования",1033);
         }else if(financeTab==35){
+            auto &usage=engine->networks.stats;
+            for(int i=0;i<3;i++)row((@[@"Электричество",@"Водоснабжение",@"Канализация"])[i],
+                [NSString stringWithFormat:@"Дефицит · %d чел. · %d зданий",usage.people[i],usage.outages[i]]);
+            full(@"Статистика ЖКХ",1024);
             note(@"Доля жителей без выраженного дефицита по каждой потребности. Оценка по состоянию на последний игровой час.");
             for(int i=0;i<28;i++){
                 row(str(ex::needs[i]),x.demand[i]?[NSString stringWithFormat:@"%d%% · дефицит %d",100*x.served[i]/x.demand[i],x.demand[i]-x.served[i]]:@"Нет данных");
@@ -130,10 +134,16 @@
             btn(l.name.empty()?@"Название линии":str(l.name.c_str()),12,210,210);
             btn(@"Очистить",16,430,176);y+=47;
             slider(@"Машины",501,l.count,1,20);slider(@"Интервал · мин.",502,l.interval,3,180);slider(@"Билет · ₽",503,l.fare,0,180);
-            btn((@[@"Круглосуточно",@"День",@"Ночь"])[l.period],8,12,195);
+            btn((@[@"Круглосуточно",@"День",@"Ночь",@"Выходные",@"Будни"])[l.period],8,12,195);
             auto color=ex::colors[l.color];auto colorButton=btn(@"Цвет",9,215,160);
             colorButton.layer.borderWidth=4;colorButton.layer.cornerRadius=9;colorButton.layer.borderColor=[UIColor colorWithRed:color.x green:color.y blue:color.z alpha:1].CGColor;
             btn([NSString stringWithFormat:@"Мест · %d",l.capacity()],10,383,225);y+=47;
+            note([NSString stringWithFormat:@"%@ · %.0f км/ч · коснитесь числа мест для смены модели",str(l.model()),l.speed()*3.6]);
+            if(l.mode==2)slider(@"Заказ такси · базовый тариф, ₽",508,tr.cabFare,0,180);
+            if(l.mode==0||l.mode==1){
+                btn((@[@"Обычная улица",@"Полосы автобуса",@"Только автобусы",@"Совместные рельсы",@"Отдельные рельсы"])[tr.corridor],22,12,292);
+                btn(@"Изменить улицу",5007,314,294);y+=47;
+            }
             if(l.mode==1||l.mode==4)full(l.mode==1?(l.shared?@"Трамвай на дороге":@"Отдельное полотно"):(l.shared?@"Эстакада":@"Наземные пути"),11);
             note(@"Сначала выберите базу, затем остановки по порядку. Нажатие на строку маршрута удаляет точку. Последний участок ведёт обратно в депо.");
             if(l.mode==5)note(@"Базой служит пристань. Для причала нужна глубина не менее 1,6 м.");
@@ -141,16 +151,50 @@
             for(int i=0;i<int(l.stops.size());i++)full([NSString stringWithFormat:@"%d · %@",i+1,[self addressName:l.stops[i]]],6000+i);
             if(!l.stops.empty()&&(l.mode==1||l.mode==3||l.mode==4))full(@"Задать изгиб следующего сегмента",5006);
             if(l.stops.size()>2)full(@"Поменять две последние остановки местами",21);
-            for(auto key:x.byGroup[ex::Bus+l.mode]){
-                int t=ex::project(w,key);if(t<0||(!ex::depot(t)&&!ex::station(t)))continue;
+            if(l.stops.size()>2&&l.stops.size()<=25)full(@"Добавить обратный путь по остановкам",23);
+            if(l.id)full(@"Скопировать в новую линию",24);
+            for(int group=ex::Bus;group<=ex::Air;group++)for(auto key:x.byGroup[group]){
+                int t=ex::project(w,key);if(t<0||!ex::matches(t,l.mode)||(!ex::depot(t)&&!ex::station(t)))continue;
                 link(key);
             }
             if(l.mode==6&&cityKey&&ex::project(w,cityKey)>=ex::Hangar&&ex::project(w,cityKey)<=ex::FreightAir)full(@"Разметить ВПП для выбранного объекта",5005);
             btn(@"Проверить и построить",13,12,290);btn(@"Карта маршрутов",20021,311,297);y+=47;
             if(l.id){btn(l.enabled?@"Остановить":@"Включить",14,12,290);btn(@"Удалить",15,311,297);y+=47;}
-            num(@"Линии",tr.lines.size());num(@"Транспорт на маршруте",tr.cars.size());num(@"Пассажиры в пути и на остановках",tr.riders.size());
+            num(@"Линии",std::count_if(tr.lines.begin(),tr.lines.end(),[](auto &it){return !it.second.order;}));
+            num(@"Транспорт на маршруте",tr.cars.size());num(@"Пассажиры в пути и на остановках",tr.riders.size());
+            num(@"Выполнено заказов такси",tr.cabTrips);rub(@"Такси · билеты минус эксплуатация",tr.cabIncome-tr.cabCosts);
+            btn(str(ex::modes[tr.chartMode]),25,12,290);
+            btn([NSString stringWithFormat:@"Период · %d дн.",tr.span],26,311,297);y+=47;
+            int peak=1,total=0;
+            for(auto &d:tr.days)if(d.day>p.day()-tr.span){
+                peak=std::max(peak,d.board[tr.chartMode]);total+=d.board[tr.chartMode];
+            }
+            num(@"Посадки за период",total);
+            for(auto &d:tr.days)if(d.day>p.day()-tr.span){
+                CGFloat width=590./tr.span,height=55.*d.board[tr.chartMode]/peak;
+                if(height>0){UIView *bar=[UIView new];bar.backgroundColor=mint();
+                    place(financeBody,bar,12+(tr.span-1+d.day-p.day())*width,y+55-height,width*.95,height);}
+            }
+            y+=64;
             for(auto &it:tr.lines){
-                auto &v=it.second;full([NSString stringWithFormat:@"%@ · %@",str(v.name.c_str()),tr.active(v,w)?@"Активна":v.enabled?@"Проверьте смену, штат, сети и бюджет":@"Отключена"],30000+v.id);
+                auto &v=it.second;if(v.order)continue;
+                auto reason=tr.blocked(v,w);
+                [cityKeys addObject:@((unsigned long long)v.id)];
+                full([NSString stringWithFormat:@"%@ · %@",str(v.name.c_str()),reason?str(reason):@"Активна"],29999+int(cityKeys.count));
+                row(str(v.model()),[NSString stringWithFormat:@"%.2f км · %d машин · %d мин.",v.length()*.001,v.count,v.interval]);
+                row(@"Загрузка / переполнения",[NSString stringWithFormat:@"%.1f%% / %d",100.*v.passengersAtStops/std::max(1.,double(v.stopsVisited)*v.capacity()),v.missed]);
+                row(@"Энергия и топливо",[NSString stringWithFormat:@"%.1f кВт·ч · %.1f л",v.power,v.litres]);
+                if(l.id==v.id)for(size_t j=1;j<v.stops.size();++j){
+                    int eta=-1;
+                    for(auto &car:tr.cars)if(car.line==v.id&&car.leg<int(j)){
+                        float length=-car.distance;
+                        for(int i=car.leg;i<int(j);i++)length+=v.legs[i].length();
+                        int minutes=car.hold+int(ceil(2*length/v.speed()))+4*(int(j)-car.leg-1);
+                        if(eta<0||eta>minutes)eta=minutes;
+                    }
+                    row([self addressName:v.stops[j]],[NSString stringWithFormat:@"Ждут %d · %@",tr.waiting[v.stops[j]],eta<0?@"Нет рейса":[NSString stringWithFormat:@"≈ %d мин.",eta]]);
+                }
+                rub(@"Результат рейсов",v.earned-v.expense);
                 row(@"Рейсы / пассажиры / грузы",[NSString stringWithFormat:@"%d / %d / %d",v.trips,v.riders,v.freight]);
                 if(v.riders)row(@"Ожидание / поездка / пересадки",[NSString stringWithFormat:@"%d / %d мин. / %d",v.wait/v.riders,v.minutes/v.riders,v.transfers]);
                 rub(@"Билеты",v.earned);rub(@"Эксплуатация рейсов",v.expense);
@@ -165,7 +209,7 @@
             y+=47;note(@"Производственные территории · выберите готовый объект. Нарисуйте контур касаниями. Стрелка отменяет последнюю точку.");
             for(auto &it:w.d.lots){
                 int r=it.second.production.recipe;
-                if((r>=0&&r<11)||it.second.design.plant==ca::utility::Solar)link(it.first);
+                if((r>=0&&r<11)||ca::utility::solar(it.second.design.plant))link(it.first);
             }
             if(w.d.lots.count(cityKey)){
                 if(x.land.areas.count(cityKey)){

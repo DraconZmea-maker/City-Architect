@@ -86,6 +86,9 @@ inline void civicTests(const ca::Surface &surface){
         for(auto &a:sim.agents)fprintf(stderr,"u %u step %d d %.2f wait %.1f p %.1f z %.1f goal %.2f off %.2f\n",a.unit,int(a.step),a.distance,a.wait,a.p.x,a.p.z,a.goal.d,a.pullOff.x);
     }
     assert(loaded&&!w.agent(damaged)&&dispatch.stats[c::Crash].completed);
+    d.lots.at(1).meter.fault=2;
+    complete(c::UtilityFault,0,2);
+    assert(!d.lots.at(1).meter.fault&&d.lots.at(1).meter.wear==95);
     for(int i=0;i<c::count;i++){
         auto b=d.lots.at(2);b.design.civic=i;city::Kit model;model.build(b,0);
         assert(b.units(false)==c::catalog[i].jobs&&model.count()>4);

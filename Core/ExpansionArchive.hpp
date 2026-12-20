@@ -40,10 +40,10 @@ struct IO {
     }
 };
 inline bool fields(IO io,Expansion &x,World w){
-    int minute=w.now(),level=w.e.level,count=w.p.activeCount,version=12;
+    int minute=w.now(),level=w.e.level,count=w.p.activeCount,version=13;
     string tag="CA-EXPANSION";auto &tr=x.transit;
     io(tag,version,minute,count,level);
-    if(!io.ok||tag!="CA-EXPANSION"||version!=12||minute!=w.now()||count!=w.p.activeCount||level<1||level>15)return false;
+    if(!io.ok||tag!="CA-EXPANSION"||(version!=12&&version!=13)||minute!=w.now()||count!=w.p.activeCount||level<1||level>15)return false;
     auto funds=array<int,29>{};copy_n(w.e.fund,29,funds.begin());
     for(auto &n:funds){io(n);if(n<0||n>150)return false;}
     io(x.last,x.graduates,x.missed,x.enrolled,x.delivered,x.mailTime,x.operations,x.tariff,x.online,x.netUse,x.publish);
@@ -67,12 +67,21 @@ inline bool fields(IO io,Expansion &x,World w){
     io.sequence(x.land.fiber,[&](auto &f){io.point(f.first);io.point(f.second);});
     io.table(tr.strips,[&](Key k,Strip &v){v.hub=k;io.point(v.a);io.point(v.b);io.point(v.apron);});
     io(tr.nextLine,tr.nextCar,tr.epoch,tr.lastTick);
+    if(version>=13){
+        io(tr.cabFare,tr.cabTrips,tr.cabIncome,tr.cabCosts,tr.announced);
+        io.sequence(tr.days,[&](Transit::Day &day){io(day.day);for(auto &n:day.board)io(n);},366);
+        if(tr.cabFare<0)io.ok=false;
+    }
     io.table(tr.lines,[&](int k,Line &l){
         io(l.id,l.mode,l.color,l.count,l.interval,l.fare,l.period,l.variant,l.last,l.enabled,l.shared,l.name,l.trips,l.riders,l.freight,l.transfers,l.wait,l.minutes,l.earned,l.expense);
+        if(version>=13)io(l.order,l.passengersAtStops,l.stopsVisited,l.missed,l.power,l.litres);
         io.sequence(l.stops,[&](Key &v){io(v);if(!w.p.places.count(v))io.ok=false;},48);
         io.sequence(l.bends,[&](V &v){io.point(v);},48);
-        io.sequence(l.legs,[&](Trace &r){io.path(r);},48);
-        if(k!=l.id||l.stops.size()!=l.legs.size()||l.stops.size()<3||l.mode<0||l.mode>6||l.color<0||l.color>6||l.fare<0)io.ok=false;
+        io.sequence(l.legs,[&](Trace &r){
+            io.path(r);
+            if(version>=13)io.sequence(r.crossings,[&](auto &v){io(v.first,v.second);if(v.second<0)io.ok=false;},131072);
+        },48);
+        if(k!=l.id||l.stops.size()!=l.legs.size()||l.stops.size()<3||l.interval<=0||l.count<1||l.count>20||l.variant>7||l.variant<0||l.period<0||l.period>4||l.mode<0||l.mode>6||l.color<0||l.color>6||l.fare<0)io.ok=false;
     });
     unordered_set<Id> aboard;
     io.sequence(tr.cars,[&](Vehicle &v){

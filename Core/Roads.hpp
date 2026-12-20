@@ -79,6 +79,7 @@ struct Edge {
     uint64_t origin=0; // stable parent for frontage and zoning after a split
     float startStation=0;
     unsigned services=0;
+    int corridor=0; // 1 bus, 2 transit only, 3 shared rails, 4 reserved rails
     float utilityWear[3]={100,100,100};
     // Offsets from the centre line for later land, utility and transit queries.
     float frontage()const{return types[type].width*.5f;}
@@ -544,7 +545,7 @@ struct Editor {
         for(auto &e:graph.edges)previous[e.origin]=&e;
         for(auto &e:next.edges){
             if(previous.count(e.origin)){
-                auto &old=*previous.at(e.origin);e.services=old.services;
+                auto &old=*previous.at(e.origin);e.services=old.services;e.corridor=e.type<=2?old.corridor:0;
                 copy_n(old.utilityWear,3,e.utilityWear);
             }else e.services=e.type<=3?services:0;
         }

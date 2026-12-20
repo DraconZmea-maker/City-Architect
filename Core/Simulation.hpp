@@ -242,6 +242,7 @@ struct Simulation {
     bool change(int k,int target){
         Agent &a=agents[k];auto &old=net.lanes[a.track()];auto &lane=net.lanes[target];
         if(a.previous>=0||a.step!=Travel||a.foot||a.cooldown>0||old.edge!=lane.edge||old.from!=lane.from)return false;
+        if(net.lanes[target].reserved)return false;
         if(find(old.adjacent.begin(),old.adjacent.end(),target)==old.adjacent.end())return false;
         if(a.next()>=0&&find(lane.next.begin(),lane.next.end(),a.next())==lane.next.end())return false;
         float d=lane.project(a.p);

@@ -151,6 +151,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     resolution=int([prefs integerForKey:@"scale"]);engine->shadows=int([prefs integerForKey:@"shadows"]);
     engine->mirrors=int([prefs integerForKey:@"mirror"]);displayFPS=[prefs boolForKey:@"fps"];
     sensitivity=[prefs floatForKey:@"touch"];
+    [prefs registerDefaults:@{@"autoNetworks":@7,@"utilityIncidents":@100,@"cabFare":@28}];
+    auto &utilities=engine->networks;
+    engine->editor.services=utilities.autoMask=int([prefs integerForKey:@"autoNetworks"])&7;
+    utilities.accidentRate=std::clamp(int([prefs integerForKey:@"utilityIncidents"]),0,300);
+    engine->growth.transit.cabFare=std::clamp(int([prefs integerForKey:@"cabFare"]),0,180);
+    for(int k=0;k<12;++k){
+        NSString *key=[NSString stringWithFormat:@"priority.%d",k];
+        if([prefs objectForKey:key])utilities.priority[k]=std::clamp(int([prefs integerForKey:key]),0,10);
+    }
     canvas=[[MTKView alloc] initWithFrame:self.view.bounds device:dev];
     canvas.colorPixelFormat=MTLPixelFormatBGRA8Unorm;canvas.depthStencilPixelFormat=MTLPixelFormatDepth32Float;
     canvas.autoResizeDrawable=NO;canvas.multipleTouchEnabled=YES;
@@ -190,7 +199,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.12",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.13",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
