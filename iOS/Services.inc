@@ -2,7 +2,7 @@
 -(void)serviceSlider:(int)code value:(int)value{
     auto &s=engine->response;
     if(code>=110&&code<118)engine->economy.funding(code-100,value);
-    if(code==90)engine->population.migration=value;
+    if(code==90){engine->population.migration=value;engine->population.arrivalsEnabled=value>0;}
     if(code==91)s.intensity=value;
     if(code==92)s.patrol=value;
     if(code==93)s.volume=value;
@@ -40,7 +40,8 @@
     }
     if(k>=200){serviceGroup=k-200;[self showFinance];return;}
     if(k>=100){[self utilityPage:k-100];return;}
-    if(k==1)p.arrivalsEnabled=!p.arrivalsEnabled;
+    if(k==1){p.arrivalsEnabled=!p.arrivalsEnabled;if(!p.migration)p.migration=100;}
+    if(k>=11&&k<=16){int rates[]={0,50,100,200,300,500};p.migration=rates[k-11];p.arrivalsEnabled=p.migration>0;}
     if(k==2)s.visible=!s.visible;
     if(k==3)s.effects=!s.effects;
     if(k==4)s.animations=!s.animations;

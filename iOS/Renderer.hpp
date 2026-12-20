@@ -12,8 +12,9 @@ namespace ca {
 struct FrameData {
     Mat vp,lightVP;
     F4 eye,right,up,forward,sun,light,params;
+    float quality[24];
 };
-static_assert(sizeof(Vertex)==36 && sizeof(Tree)==32 && sizeof(FrameData)==240);
+static_assert(sizeof(Vertex)==36 && sizeof(Tree)==32 && sizeof(FrameData)==336);
 struct BufferMesh {
     id<MTLBuffer> vertices=nil,indices=nil;
     NSUInteger count=0;
@@ -86,7 +87,35 @@ class Renderer {
         lightMap=[dev newBufferWithBytes:data.data() length:data.size()*sizeof(F4) options:MTLResourceStorageModeShared];
     }
     unordered_map<uint64_t,RoadBuffer> streets;
-    id<MTLTexture> portalMask;
+    id<MTLTexture> portalMask,mineral;
+    id<MTLSamplerState> materialFilter;
+    int requestedMap=0;
+    bool prepareMaterial(){
+        int wanted=512<<clamp(textureTier,0,3);
+        if(requestedMap==wanted&&mineral)return true;
+        NSString *path=[NSBundle.mainBundle pathForResource:@"Mineral" ofType:@"bin"];
+        NSData *bytes=path?[NSData dataWithContentsOfFile:path options:NSDataReadingMappedAlways error:nullptr]:nil;
+        if(!bytes||bytes.length!=89478484)return mineral!=nil;
+        for(int size=wanted;size>=512;size/=2){
+            auto desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:size height:size mipmapped:YES];
+            desc.storageMode=MTLStorageModeShared;desc.usage=MTLTextureUsageShaderRead;
+            id<MTLTexture> image=[dev newTextureWithDescriptor:desc];
+            if(!image)continue;
+            int level=0;
+            for(int n=size;n>=1;n/=2){
+                auto data=static_cast<const uint8_t*>(bytes.bytes)+4*((n*n-1)/3);
+                [image replaceRegion:MTLRegionMake2D(0,0,n,n) mipmapLevel:level withBytes:data bytesPerRow:n*4];
+                ++level;
+            }
+            mineral=image;requestedMap=wanted;
+            return true;
+        }
+        return mineral!=nil;
+    }
+    void bindMaterial(id<MTLRenderCommandEncoder> enc){
+        [enc setFragmentTexture:mineral atIndex:3];
+        [enc setFragmentSamplerState:materialFilter atIndex:0];
+    }
     bool editing=false;
     id<MTLDepthStencilState> test;
     id<MTLTexture> shadowMap,reflection,reflectionDepth;
@@ -162,7 +191,7 @@ class Renderer {
             [e setRenderPipelineState:skyPS];
             [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [e setFragmentTexture:shadowMap atIndex:0];
-            [e setFragmentTexture:portalMask atIndex:2];
+            bindMaterial(e);[e setFragmentTexture:portalMask atIndex:2];
             [e setFragmentBytes:distribution.data() length:distribution.size() atIndex:4];
         }else{
             [e setDepthBias:1.0 slopeScale:1.7 clamp:.001];
@@ -173,6 +202,7 @@ class Renderer {
         [e setRenderPipelineState:(depthOnly?depthTrees:treesPS)];
         [e setVertexBuffer:treeBuffer offset:0 atIndex:2];
         if(networks.tool<0&&!utility::networkLayer(networks.layer)&&!trafficMap&&!xray&&!placement.active&&(!zoning||depthOnly||mirrored))for(auto g:groups){
+            if(road::flat(g.center-camera.eye)>1000+quality[3]*4800)continue;
             if(!depthOnly){
                 V delta=g.center-camera.eye;
                 float z=dot(delta,camera.forward);
@@ -181,7 +211,7 @@ class Renderer {
                     || fabsf(dot(delta,camera.up))>z*camera.ty+radius*(1+camera.ty))continue;
             }
             [e setVertexBufferOffset:g.start*sizeof(Tree) atIndex:2];
-            pine.draw(e,g.count);
+            pine.draw(e,max<NSUInteger>(1,NSUInteger(g.count*(.3f+.7f*quality[2]))));
         }
         if(!zoning){
             [e setRenderPipelineState:(depthOnly?depthCity:cityPS)];
@@ -278,7 +308,7 @@ public:
         auto e=[cmd renderCommandEncoderWithDescriptor:desc];
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];[e setFragmentBytes:&u length:sizeof(u) atIndex:1];
         [e setFragmentTexture:shadowMap atIndex:0];[e setDepthStencilState:test];[e setRenderPipelineState:cityPS];
-        portrait.draw(e,blocks);[e endEncoding];
+        bindMaterial(e);portrait.draw(e,blocks);[e endEncoding];
     }
     bool zoning=false;
     template<typename Callback> void enumerateMeshes(const road::Graph &g,Callback cache){
@@ -379,9 +409,15 @@ public:
     Orbit camera,target;
     Clock clock;
     bool showGrid=false;
-    int shadows=2,mirrors=1;
+    int shadows=2,mirrors=1,textureTier=1;
+    array<float,24> quality{.6,.6,.7,.5,.5,.6,.6,.65,.6,.6,.5,.5,.5,.6,.7,.6,.7,.7,.7,.6,.65,.5,.5,.5};
     bool start(id<MTLDevice> device){
         dev=device;queue=[dev newCommandQueue];
+        auto filter=[MTLSamplerDescriptor new];
+        filter.minFilter=filter.magFilter=MTLSamplerMinMagFilterLinear;
+        filter.mipFilter=MTLSamplerMipFilterLinear;filter.maxAnisotropy=4;
+        filter.sAddressMode=filter.tAddressMode=MTLSamplerAddressModeRepeat;
+        materialFilter=[dev newSamplerStateWithDescriptor:filter];
         library=[dev newDefaultLibrary];
         if(!library)return false;
         landPS=make(@"terrainVS",@"terrainFS");treesPS=make(@"forestVS",@"terrainFS");
@@ -427,6 +463,7 @@ public:
         if(!desc||!drawable)return false;
         int w=int(drawable.texture.width),h=int(drawable.texture.height);
         if(w<8||h<8)return false;
+        if(!prepareMaterial())return false;
         prepareTargets(w,h);
         if(district.seen!=zones.revision){
             district.reconcile(surface,zones);
@@ -467,6 +504,22 @@ public:
             for(auto k:industry.operating){
                 auto it=district.lots.find(k);if(it==district.lots.end())continue;
                 auto &b=it->second;if(road::flat(f.eye-b.center)>350)continue;
+                int r=b.production.recipe;
+                if(r>=0&&r<=10){
+                    float t=trafficSim.time,k=b.width/24.f;
+                    V axis=b.facing();V ochre{.98f,.58f,.065f},dark{.14f,.18f,.21f};
+                    actors.face(b.center+V{0,b.base-b.center.y,0},axis);
+                    if(r==5){
+                        actors.part({-5*k,8*k,3*k},{1*k,.74f*k,8*k},ochre,0,city::Block,0,.26f*sinf(t));
+                    }else if(r>=7){
+                        for(int j=0;j<4;j++)actors.part({8*k,3.3f*k,(7-fmodf(j*2.35f+t,9.4f))*k},{1.25f*k,.68f*k,.86f*k},dark,0,city::Crown);
+                    }else{
+                        float offset=2.2f*sinf(t*.38f);
+                        actors.part({offset*k,.8f*k,-8.7f*k},{3.6f*k,1.1f*k,1.6f*k},ochre);
+                        actors.part({(offset+1)*k,1.8f*k,-8.7f*k},{1.4f*k,1.3f*k,1.4f*k},dark);
+                    }
+                    continue;
+                }
                 actors.face(b.point(0,b.height()+2,0),b.back);
                 actors.part({0,.35f,0},{.18f,.68f,.18f},{.35f,.4f,.45f});
                 actors.part({0,.7f,0},{2.1f,.1f,.29f},{.88f,.77f,.4f},0,city::Block,trafficSim.time*2.6f);
@@ -483,10 +536,11 @@ public:
             metro::draw(growth,civicWorld(),actors,f,surface,survey,networks.layer);
             mobile.upload(actors.shapes,dev);
         }
-        float extent=clamp(camera.distance*1.25f,180.f,3100.f);
+        float extent=clamp(camera.distance*(.7f+quality[1]),180.f,3100.f);
         shadowExtent=extent;
+        blocks.detail=.6f+quality[0]*.95f;
         if(!zoning)blocks.sync(district,f,dev);
-        FrameData u={};
+        FrameData u={};copy(quality.begin(),quality.end(),u.quality);
         u.lightVP=shadowMatrix(camera.focus(surface),light,extent);
         u.light=vec(light,.55f*extent/float(shadowMap.width));
         u.sun=vec(sun,smooth(-.135f,.16f,sun.y));

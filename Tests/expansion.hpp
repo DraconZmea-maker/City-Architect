@@ -97,6 +97,18 @@ inline void expansionTests(const ca::Surface &s){
         tr.strips[k]={k,v+V{10,0,0},v+V{10,0,150},v+V{4,0,0}};
     }
     assert(loop(6,m::Hangar,m::Airport,m::FreightAir));
+    {
+        m::Line flight;flight.mode=6;flight.stops=l.stops;flight.id=1;
+        assert(tr.build(flight,w,s));
+        m::Transit airport;airport.epoch=int(sim.topology);airport.strips=tr.strips;
+        flight.enabled=false;airport.lines[1]=flight;
+        m::Vehicle air;air.line=1;air.id=1;airport.cars.push_back(air);
+        air.id=2;airport.cars.push_back(air);
+        ++p.minute;airport.tick(w,s,{});
+        assert(airport.cars[0].distance>0&&airport.cars[1].queued);
+        for(int i=0;i<2400&&!airport.cars.empty();i++){++p.minute;airport.tick(w,s,{});}
+        assert(airport.lines.at(1).trips==2&&airport.cars.empty());
+    }
     tr.strips.clear();
     assert(!loop(5,m::Pier,m::Ferry,m::Port));
     std::map<life::Key,V> backup;
@@ -106,6 +118,17 @@ inline void expansionTests(const ca::Surface &s){
     }
     assert(loop(5,m::Pier,m::Ferry,m::Port));
     for(auto kv:backup)p.places.at(kv.first).p=kv.second;
+    {
+        assert(loop(4,m::RailDepot,m::CargoRail,m::Shunt));
+        m::Line freight;freight.mode=4;freight.stops=l.stops;
+        m::Vehicle cargo;cargo.leg=1;
+        auto &src=e.firms[3].goods;auto &dst=e.firms[10].goods;
+        src.recipe=dst.recipe=trade::stores+6;src.qty[trade::Grain]=24;
+        tr.stopAt(w,freight,cargo,{});
+        assert(cargo.cargo>0&&src.qty[trade::Grain]+cargo.cargo==24&&dst.incoming[trade::Grain]==cargo.cargo);
+        cargo.leg=2;tr.stopAt(w,freight,cargo,{});tr.stopAt(w,freight,cargo,{});
+        assert(!cargo.cargo&&!dst.incoming[trade::Grain]&&src.qty[trade::Grain]+dst.qty[trade::Grain]==24);
+    }
     assert(loop(0,m::Garage,m::Stop,m::Shelter));
     assert(x.delivered>0);
     auto &land=x.land;

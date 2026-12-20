@@ -64,7 +64,13 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
             else if(r==5){
                 a.part({0,1.3f,0},{1,3,1},{.2f,.27f,.32f});
                 a.part({0,3,0},{1,.63f,6},{.95f,.48f,.1f},0,city::Block,0,w.market.operating.count(it.first)?.33f*sinf(w.sim.time):0.f);
-            }else a.part({0,.45f,0},{7,.89f,7},r==4?V{.4f,.29f,.19f}:V{.48f,.45f,.42f});
+            }else if(r==4){
+                for(int i=0;i<3;i++)a.part({0,.36f+i*.65f,0},{6-i*.8f,.64f,5},{.46f,.28f,.16f},city::Timber);
+            }else{
+                V color=r==6?V{.15f,.16f,.19f}:r==7?V{.4f,.22f,.13f}:r==9?V{.84f,.71f,.49f}:r==10?V{.69f,.35f,.2f}:V{.53f,.52f,.49f};
+                a.part({0,.17f,0},{7.94f,.38f,7.94f},color,city::Concrete);
+                if(near(q,280))a.part({1,.87f,-1},{4.2f,1.94f,3.6f},color*.88f,city::Concrete,city::Crown);
+            }
         }
     }
     for(auto vec:{&x.land.trees,&x.land.preview})for(auto &t:*vec)if(near(t.p,790)){
@@ -116,20 +122,31 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
             V p=r.p[j-1],q=r.p[j];if(!near(p,1400))continue;
             if(l.mode==3&&x.layer==21){p.y=max(p.y,s.ground(p.x,p.z)+1);q.y=max(q.y,s.ground(q.x,q.z)+1);}
             if(x.layer==21)segment(p,q,1.65f,colors[l.color]);
+            if(l.mode==1&&near(p,380)){
+                segment(p+V{0,5.2f,0},q+V{0,5.2f,0},.072f,{.31f,.29f,.22f});
+                if(j%5==1){
+                    V side=road::side(unit(road::horizontal(q-p)))*2.1f;
+                    segment(p+side,p+side+V{0,5.67f,0},.12f,{.28f,.33f,.34f});
+                    segment(p+side+V{0,5.2f,0},p+V{0,5.2f,0},.11f,{.31f,.31f,.29f});
+                }
+            }
             if(rail)for(float k:{-.83f,.83f}){
                 V off=road::side(unit(road::horizontal(q-p)))*k;segment(p+off,q+off,.21f,{.31f,.33f,.36f});
             }
         }
     }
-    auto vehicle=[&](const Trace &path,float pos,int mode,int variant,V tint){
+    auto vehicle=[&](const Trace &path,float pos,int mode,int variant,V tint,const vector<Trace> *legs=nullptr,int leg=0,int dwell=0){
         V q=path.pos(pos);if(!near(q,1500))return;
         int n=(mode==3||mode==4)?2+variant:mode==1?variant+1:mode==0&&variant==4?2:1;
         float len=mode==2?4.7f:mode==6?23.f:mode==5?18.f:mode==7?5.8f:mode==0&&variant==0?5.2f:mode==0&&variant==3?12.f:9.f;
         float wide=mode==5?6.f:mode==6?3.7f:mode==2?1.9f:2.6f;
         for(int i=0;i<n;i++){
-            float at=pos-i*(len+.6f);if(at<0)break;
-            V p=path.pos(at);if(mode==3&&x.layer==21)p.y=max(p.y,s.ground(p.x,p.z)+1);
-            a.face(p,path.axis(at));a.part({0,1,0},{wide,1.6f,len},tint);
+            float at=pos-i*(len+.6f);int segment=leg;
+            const Trace *track=&path;
+            while(at<0&&legs&&segment>0){track=&(*legs)[--segment];at+=track->length();}
+            if(at<0)break;
+            V p=track->pos(at);if(mode==3&&x.layer==21)p.y=max(p.y,s.ground(p.x,p.z)+1);
+            a.face(p,track->axis(at));a.part({0,1,0},{wide,1.6f,len},tint);
             a.part({0,2,0},{wide*.95f,.91f,len*.88f},{.11f,.24f,.32f},6);
             a.part({0,2.57f,0},{wide,.23f,len*.9f},{.85f,.92f,.97f});
             if(mode<=2&&near(p,480)){
@@ -142,18 +159,34 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
                 if(mode==0&&variant==6)a.part({0,2.8f,0},{1.6f,.37f,4.2f},{.22f,.62f,.72f});
                 for(float k:{-1.f,1.f}){
                     a.part({wide*.32f*k,1.3f,len*.505f},{.4f,.22f,.1f},{1,.95f,.71f},17);
-                    if(mode!=2)a.part({wide*.5f,.54f,len*.29f*k},{.08f,1.8f,1.1f},{.15f,.23f,.27f});
+                    if(mode!=2){
+                        for(float side:{-1.f,1.f})
+                            a.part({wide*.5f,.54f,len*.29f*k+side*(dwell?.73f:.28f)},{.09f,1.8f,.53f},{.15f,.23f,.27f});
+                        for(int j=-3;j<=3;j++)a.part({wide*.479f*k,2,j*len*.115f},{.08f,.94f,.065f},tint);
+                    }
+                    a.part({wide*.32f*k,1.2f,-len*.505f},{.28f,.22f,.09f},{dwell?1.f:.55f,.03f,.025f},17);
                 }
             }
             if(mode==6){
                 a.part({0,1.4f,0},{22,.37f,3},tint);
                 a.part({0,3,-10},{.5f,4,3},tint);
-            }else if(mode==5)a.part({0,3,-4},{4,2,5},{.97f,.92f,.81f});
+                a.part({0,2.1f,-9.6f},{8,.24f,1.8f},tint);
+                for(float side:{-1.f,1.f}){
+                    a.part({side*5,.74f,.85f},{1.6f,3.8f,1.6f},{.4f,.42f,.5f},9,city::Tube,0,pi*.5f);
+                    a.part({side*10.8f,1.7f,0},{.21f,.54f,1},side>0?V{.11f,1,.21f}:V{1,.11f,.07f},17);
+                }
+            }else if(mode==5){
+                a.part({0,3,-4},{4,2,5},{.97f,.92f,.81f});
+                a.part({0,4.2f,-4},{3.74f,.86f,4.8f},{.1f,.33f,.42f},6);
+                a.part({0,4.8f,-4},{4.25f,.19f,5.1f},{.94f,.91f,.86f});
+                if(pos>1&&!dwell)for(float sign:{-1.f,1.f})
+                    a.part({3.7f*sign,.14f,-10},{.48f,.05f,11},{.74f,.93f,.96f},0,city::Block,-sign*.17f);
+            }
             else if(near(p,320))for(float j:{-.5f,.5f})for(float k:{-.32f,.32f})a.part({wide*j,.48f,len*k},{.94f,.21f,.94f},{.1f,.12f,.14f},0,city::Tube,0,0,true);
         }
     };
     for(auto &v:x.transit.cars){
-        auto &l=x.transit.lines.at(v.line);vehicle(l.legs[v.leg],mix(v.prior,v.distance,float(w.p.carry)),l.mode,l.variant,colors[l.color]);
+        auto &l=x.transit.lines.at(v.line);vehicle(l.legs[v.leg],mix(v.prior,v.distance,float(w.p.carry)),l.mode,l.variant,colors[l.color],&l.legs,v.leg,v.hold);
     }
     for(auto &p:x.post)vehicle(p.route,p.distance,7,0,{.16f,.35f,.85f});
     for(size_t j=0;j<points.size();j++){

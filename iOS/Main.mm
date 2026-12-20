@@ -76,7 +76,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UIView *utilityPanel;
     UILabel *utilityHint;
     uint64_t utilityKey;
-    int resolution;
+    int resolution,frameLimit,slowSamples,performanceMode;
+    UIScrollView *visuals;
+    BOOL adaptiveScale,orbitMovie,photoMode;
+    NSMutableArray<UIView *> *hiddenViews;
+    float renderRatio;
     float sensitivity;
     BOOL inMenu,displayFPS;
     double last,measureStart;
@@ -133,7 +137,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     c.baseBackgroundColor=primary?mint():[UIColor colorWithWhite:1 alpha:.115];
     c.baseForegroundColor=primary?ink():cloud();
     c.cornerStyle=UIButtonConfigurationCornerStyleMedium;
-    c.titleLineBreakMode=NSLineBreakByWordWrapping;c.title=title;c.image=[UIImage systemImageNamed:symbol];c.imagePadding=title.length?9:0;
+    c.titleLineBreakMode=NSLineBreakByWordWrapping;c.title=title;c.image=symbol.length?[UIImage systemImageNamed:symbol]:nil;c.imagePadding=title.length?9:0;
     c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;b.titleLabel.numberOfLines=2;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;
     [b addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];return b;
 }
@@ -199,7 +203,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.13",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.14",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
@@ -242,6 +246,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UIButton *close=[self button:nil symbol:@"xmark" action:@selector(help) primary:NO];
     close.accessibilityLabel=@"Закрыть подсказки";place(guide,close,289,5,42,39);
 }
+#include "Visuals.inc"
 -(void)buildSettings {
     settings=plate();[self.view addSubview:settings];
     place(settings,label(@"Настройки",23,UIFontWeightBold,cloud()),20,12,250,34);
@@ -265,13 +270,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UISwitch *sw=[UISwitch new];sw.on=displayFPS;sw.onTintColor=mint();
     [sw addTarget:self action:@selector(fps:) forControlEvents:UIControlEventValueChanged];place(settings,sw,158,235,51,32);
     place(settings,[self button:@"Готово" symbol:@"checkmark" action:@selector(closeSettings) primary:YES],255,228,154,44);
-    settings.hidden=YES;
+    hiddenViews=[NSMutableArray array];[self setupVisuals];settings.hidden=YES;
 }
 -(void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];if(!canvas)return;
     CGRect b=self.view.bounds;canvas.frame=b;hud.frame=b;
     CGFloat scale=self.view.window.screen.scale;if(scale<=0)scale=UIScreen.mainScreen.scale;
-    scale*=.6+.2*resolution;
+    scale*=(.6+.2*resolution)*std::min(renderRatio,performanceMode==4?.78f:1.f);
     CGSize size=CGSizeMake(round(b.size.width*scale),round(b.size.height*scale));
     if(!CGSizeEqualToSize(canvas.drawableSize,size))canvas.drawableSize=size;
     CGRect s=UIEdgeInsetsInsetRect(b,self.view.safeAreaInsets);
@@ -288,6 +293,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     layerText.frame=CGRectMake(x,y+156,290,40);
     payerButton.frame=CGRectMake(CGRectGetMidX(s)-270,bot-110,210,43);
     settings.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-144,430,288);
+    CGFloat paneHeight=MIN(350.,s.size.height-10);
+    visuals.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-paneHeight*.5,430,paneHeight);
     timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
     fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
     [self layoutRoadControls:s];[self layoutZones:s];[self layoutExtras:s];
@@ -319,7 +326,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     payerButton.hidden=hide||!engine->placement.active;
     noticeText.hidden=YES;
     [self refreshCensus];[self updateCash];
-    canvas.preferredFramesPerSecond=hide?30:60;
+    canvas.preferredFramesPerSecond=hide?30:frameLimit;
     measureStart=0;frames=0;
 }
 -(void)showMenu{inMenu=YES;[self syncPanels];}
@@ -338,8 +345,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     inMenu=NO;[self syncPanels];
 }
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
--(void)closeSettings{settings.hidden=YES;[self syncPanels];}
--(void)reset{followTruck=followUnit=0;following=NO;engine->target=ca::Orbit{};}
+-(void)closeSettings{visuals.hidden=YES;settings.hidden=YES;[self syncPanels];}
+-(void)reset{orbitMovie=NO;followTruck=followUnit=0;following=NO;engine->target=ca::Orbit{};}
 -(void)help{[self closeLife];[self dismissProperty];guide.hidden=!guide.hidden;}
 -(void)pause{
     engine->clock.running=!engine->clock.running;
@@ -383,6 +390,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(engine->gallery){engine->galleryYaw+=g.rotation;g.rotation=0;return;}
     engine->target.yaw+=g.rotation*sensitivity;g.rotation=0;}
 -(void)doubleTap:(UITapGestureRecognizer*)g{
+    if(photoMode){
+        for(UIView *v in hiddenViews)v.hidden=NO;
+        [hiddenViews removeAllObjects];photoMode=NO;measureStart=0;frames=0;return;
+    }
     if(engine->gallery){engine->galleryScale=1;return;}
     CGPoint p=[g locationInView:canvas];CGSize b=canvas.bounds.size;
     engine->target.pan(b.width/2-p.x,b.height/2-p.y,b.height);
@@ -391,6 +402,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)mtkView:(MTKView*)v drawableSizeWillChange:(CGSize)size{}
 -(void)drawInMTKView:(MTKView*)view {
     double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
+    if(orbitMovie&&!inMenu&&settings.hidden)engine->target.yaw+=.087f*dt;
     if(followUnit){
         bool found=false;
         for(auto &v:engine->trafficSim.agents)if(v.unit==followUnit){
@@ -416,9 +428,25 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(!measureStart)measureStart=now;
     else frames++;
     if(now-measureStart>=.5){
-        engine->trafficSim.settings.measure(float(frames/(now-measureStart)));
+        float fps=float(frames/(now-measureStart));
+        engine->trafficSim.settings.measure(fps);
+        if(adaptiveScale&&fps>1){
+            float targetRates[]={20,20,26,48,19};
+            float floors[]={.9f,.8f,.68f,.6f,.54f};
+            if(fps<std::min(targetRates[performanceMode],.91f*frameLimit))slowSamples=std::max(0,slowSamples)+1;
+            else if(fps>frameLimit*.92f)slowSamples=std::min(0,slowSamples)-1;
+            else slowSamples=0;
+            if(slowSamples>=3||slowSamples<=-8){
+                float next=std::clamp(renderRatio+(slowSamples>0?-.08f:.04f),floors[performanceMode],performanceMode==4?.78f:1.f);
+                if(next!=renderRatio){renderRatio=next;[self.view setNeedsLayout];}
+                slowSamples=0;
+            }
+        }
         if(engine->trafficMap)[self updateFlow];
         [self refreshCensus];[self updateCash];
+        auto &network=engine->networks;
+        if(network.inspected&&network.layer==2+network.inspectedChannel*2)
+            layerText.text=CAString(network.diagnosis.c_str());
         fpsText.text=[NSString stringWithFormat:@"%.0f FPS",frames/(now-measureStart)];
         measureStart=now;frames=0;
     }

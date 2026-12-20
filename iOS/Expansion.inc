@@ -69,7 +69,7 @@
     if(n>=22&&n<=26){int ids[]={9,1,2,3,5};d.layer=ids[n-22];}
     if(n==28)d.layer=11;if(n==32)engine->economy.layer=3;
     if(n==39)u.layer=13;
-    layerText.hidden=n==0;
+    u.inspected=0;u.inspection.clear();layerText.hidden=n==0;
     layerText.text=[NSString stringWithFormat:@"%@\n%@",CAString(ca::metro::layers[n]),(t.layer==1||ca::utility::groundLayer(u.layer))?@"Жёлтый · высокая концентрация":n==7||n==8?@"Длина стрелки · сила ветра":@"Красный · низко     Зелёный · высоко"];
     [self closeFinance];
 }

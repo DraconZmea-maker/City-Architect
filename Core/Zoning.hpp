@@ -79,7 +79,8 @@ struct Blueprint {
     int model=-1,tone=0,rotation=0;
     uint64_t anchor=0;
     int recipe=-1,parking=0,plant=-1,civic=-1,project=-1;
-    bool operator==(Blueprint b)const{return project==b.project&&civic==b.civic&&plant==b.plant&&parking==b.parking&&recipe==b.recipe&&model==b.model&&tone==b.tone&&rotation==b.rotation&&anchor==b.anchor;}
+    bool arcade=false;
+    bool operator==(Blueprint b)const{return arcade==b.arcade&&project==b.project&&civic==b.civic&&plant==b.plant&&parking==b.parking&&recipe==b.recipe&&model==b.model&&tone==b.tone&&rotation==b.rotation&&anchor==b.anchor;}
 };
 struct Edit {
     vector<pair<uint64_t,Blueprint>> plans;

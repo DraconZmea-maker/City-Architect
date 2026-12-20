@@ -77,9 +77,9 @@ struct Network {
             float d=road::flat(n.p-v);
             if(d<best&&fabsf(n.p.y-v.y)<6){best=d;result=n.p;}
         }
-        if(best==range)for(auto &arc:arcs)if(arc.run>=0&&arc.channel==channel){
+        if(best>.6f)for(auto &arc:arcs)if(arc.run>=0&&arc.channel==channel){
             V a=nodes[arc.a].p,b=nodes[arc.b].p;
-            V point=a+(b-a)*road::fraction(v,a,b);
+            V point=a+(b-a)*road::fraction(road::horizontal(v),road::horizontal(a),road::horizontal(b));
             float dist=road::flat(point-v);
             if(dist<best){result=point;best=dist;}
         }
@@ -126,9 +126,9 @@ struct Network {
             for(int c=0;c<3;c++){
                 int n=p.point[c]=node(s.streetGate,c);
                 if(p.street<0)continue;
-                int next=-1;float best=23;
+                int next=-1;float best=max(23.f,g.edges[p.street].frontage()+12.f);
                 for(int q:track[p.street][c]){
-                    float distance=road::len(nodes[q].p-s.streetGate);
+                    float distance=road::flat(nodes[q].p-s.streetGate);
                     if(distance<best){next=q;best=distance;}
                 }
                 if(next>=0)link(n,next,c==0?5000:800);
@@ -180,6 +180,27 @@ struct Network {
     int feed(Feed f){
         int i=int(sources.size());sources.push_back(f);
         supplyLeft[component[f.node]]+=f.remaining;nodes[f.node].supply=i;return i;
+    }
+    // Trace backwards from a meter. Prefer paths that carried this interval's flow.
+    vector<int> pathToSupply(int origin,int channel,int omitted=-2,bool flowing=false)const{
+        if(origin<0||origin>=int(nodes.size()))return {};
+        vector<int> via(nodes.size(),-1),open{origin};via[origin]=origin;
+        for(size_t h=0;h<open.size();++h){
+            int n=open[h],src=nodes[n].supply;
+            if(src>=0&&(!flowing||sources[src].used>0)){
+                vector<int> path{n};
+                while(n!=origin){n=via[n];path.push_back(n);}
+                return path;
+            }
+            for(int idx:nodes[n].arcs){
+                auto &e=arcs[idx];if(e.run==omitted||e.cap<=0)continue;
+                int next=e.a==n?e.b:e.a;
+                if(via[next]>=0)continue;
+                if(flowing&&e.flow*(n==e.a?1:-1)*(channel==2?1:-1)<=0)continue;
+                via[next]=n;open.push_back(next);
+            }
+        }
+        return {};
     }
     float head=0;
     vector<float> pressure;

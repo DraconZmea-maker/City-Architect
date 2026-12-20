@@ -9,6 +9,7 @@ struct Batch {
     int lod=-1;
 };
 struct CityRenderer {
+    float detail=1;
     id<MTLBuffer> units=nil;
     array<NSUInteger,ShapeCount> starts{},sizes{};
     unordered_map<int,Batch> loaded;
@@ -40,7 +41,7 @@ struct CityRenderer {
         district.dirty.clear();
         vector<pair<float,int>> rebuild;
         for(auto &item:loaded){
-            Batch &b=item.second;float distance=road::len(camera.eye-b.center);
+            Batch &b=item.second;float distance=road::len(camera.eye-b.center)/detail;
             if(!visible(b,camera)&&distance>620)continue;
             int lod=distance<(b.lod==0?270:230)?0:distance<(b.lod==1?660:580)?1:2;
             if(b.lod!=lod)rebuild.emplace_back(distance+(b.buffer?800:0),item.first);
@@ -49,7 +50,7 @@ struct CityRenderer {
         int budget=6;
         for(auto pair:rebuild){
             if(!budget--)break;
-            auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center);
+            auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center)/detail;
             int target=d<(b.lod==0?270:230)?0:d<(b.lod==1?660:580)?1:2;
             Kit kit;
             for(auto key:district.tiles.at(pair.second)){

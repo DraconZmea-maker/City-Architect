@@ -40,10 +40,10 @@ struct IO {
     }
 };
 inline bool fields(IO io,Expansion &x,World w){
-    int minute=w.now(),level=w.e.level,count=w.p.activeCount,version=13;
+    int minute=w.now(),level=w.e.level,count=w.p.activeCount,version=14;
     string tag="CA-EXPANSION";auto &tr=x.transit;
     io(tag,version,minute,count,level);
-    if(!io.ok||tag!="CA-EXPANSION"||(version!=12&&version!=13)||minute!=w.now()||count!=w.p.activeCount||level<1||level>15)return false;
+    if(!io.ok||tag!="CA-EXPANSION"||(version!=12&&version!=13&&version!=14)||minute!=w.now()||count!=w.p.activeCount||level<1||level>15)return false;
     auto funds=array<int,29>{};copy_n(w.e.fund,29,funds.begin());
     for(auto &n:funds){io(n);if(n<0||n>150)return false;}
     io(x.last,x.graduates,x.missed,x.enrolled,x.delivered,x.mailTime,x.operations,x.tariff,x.online,x.netUse,x.publish);
@@ -74,6 +74,7 @@ inline bool fields(IO io,Expansion &x,World w){
     }
     io.table(tr.lines,[&](int k,Line &l){
         io(l.id,l.mode,l.color,l.count,l.interval,l.fare,l.period,l.variant,l.last,l.enabled,l.shared,l.name,l.trips,l.riders,l.freight,l.transfers,l.wait,l.minutes,l.earned,l.expense);
+        if(version>=14)io(l.disruption);
         if(version>=13)io(l.order,l.passengersAtStops,l.stopsVisited,l.missed,l.power,l.litres);
         io.sequence(l.stops,[&](Key &v){io(v);if(!w.p.places.count(v))io.ok=false;},48);
         io.sequence(l.bends,[&](V &v){io.point(v);},48);
@@ -86,8 +87,9 @@ inline bool fields(IO io,Expansion &x,World w){
     unordered_set<Id> aboard;
     io.sequence(tr.cars,[&](Vehicle &v){
         io(v.id,v.line,v.leg,v.hold,v.distance,v.prior,v.good,v.cargo,v.recipient);
+        if(version>=14)io(v.speed,v.queued);
         io.sequence(v.passengers,[&](Id &id){io(id);if(!w.p.alive(id)||!aboard.insert(id).second)io.ok=false;},4096);
-        if(!tr.lines.count(v.line)||v.leg<0||v.leg>=int(tr.lines.at(v.line).legs.size())||v.good>=trade::Count)io.ok=false;
+        if(!tr.lines.count(v.line)||v.leg<0||v.leg>=int(tr.lines.at(v.line).legs.size())||v.good>=trade::Count||v.cargo<0||(v.cargo&&v.good<0)||v.speed<0||v.speed>300)io.ok=false;
     });
     auto rider=[&](Id id,Rider &a){
         io(a.target,a.stop,a.since,a.vehicle,a.boarded,a.purpose);
@@ -117,20 +119,66 @@ inline bool fields(IO io,Expansion &x,World w){
     }
     if(io.size(families.size())!=int(families.size()))return false;
     for(auto &h:families)io(h.electric,h.fuel,h.condition);
+    // Restore only stationary private cars. The parent owns moving cars and reservations.
+    auto stationary=[](const traffic::Agent &v){
+        return v.family&&v.step==traffic::Parked&&!v.returning&&!v.driverOf;
+    };
+    float credit=w.p.admissionCredit;int cab=w.p.taxiArrivals,car=w.p.carArrivals;
+    vector<traffic::Agent> parked,displaced;
+    uint32_t serial=w.sim.serial;
+    if(version>=14){
+        io(credit,cab,car);
+        if(credit<0||credit>4||cab<0||car<0)return false;
+        unordered_set<uint32_t> ids;
+        unordered_set<int> taken;
+        if(io.in){
+            for(auto &v:w.sim.agents)if(!stationary(v))ids.insert(v.id);
+            for(size_t j=0;j<w.sim.net.spaces.size();++j)
+                if(ids.count(w.sim.net.spaces[j].owner)&&w.sim.net.spaces[j].owner)taken.insert(int(j));
+        }else{
+            for(auto &v:w.sim.agents)if(stationary(v))parked.push_back(v);
+            displaced=w.sim.displaced;
+        }
+        for(auto ptr:{&parked,&displaced})io.sequence(*ptr,[&](traffic::Agent &v){
+            io(v.id,v.family,v.person,v.kind,v.travelled,v.goal.site);
+            io.point(v.p);io.point(v.heading);
+            if(!io.in)return;
+            if(!v.id||!ids.insert(v.id).second||!v.family||v.family>=families.size()||
+               v.kind<0||v.kind>traffic::Bike||v.travelled<0||v.id==UINT32_MAX){io.ok=false;return;}
+            serial=max(serial,v.id);v.step=traffic::Parked;
+            if(ptr==&displaced)return;
+            int k=w.sim.findSlot(v.p,v.goal.site);
+            if(k<0||!taken.insert(k).second){io.ok=false;return;}
+            auto &slot=w.sim.net.spaces[k];
+            v.goal=slot.entry;v.p=slot.p;v.route={v.goal.track};
+        },200000);
+    }
     string end="END";io(end);
     if(!io.ok||end!="END")return false;
     if(io.in){
+        if(version>=14){
+            auto &sim=w.sim;
+            sim.serial=serial;sim.displaced.swap(displaced);
+            auto &v=sim.agents;
+            for(auto &a:v)if(stationary(a)&&a.goal.space>=0)sim.net.spaces[a.goal.space].owner=0;
+            v.erase(remove_if(v.begin(),v.end(),stationary),v.end());
+            for(auto &a:parked){
+                sim.net.spaces[a.goal.space].owner=a.id;
+                v.push_back(std::move(a));
+            }
+            sim.index();w.p.admissionCredit=credit;w.p.taxiArrivals=cab;w.p.carArrivals=car;
+        }
         w.e.level=level;copy(funds.begin(),funds.end(),w.e.fund);
         w.p.people.swap(people);w.p.families.swap(homes);
     }
     return true;
 }
 inline string save(Expansion &x,World w){
-    ostringstream stream;stream<<setprecision(9);
+    ostringstream stream;stream.imbue(locale::classic());stream<<setprecision(9);
     return fields({nullptr,&stream},x,w)?stream.str():string{};
 }
 inline bool restore(Expansion &x,World w,const string &text){
-    istringstream stream(text);Expansion candidate;
+    istringstream stream(text);stream.imbue(locale::classic());Expansion candidate;
     if(!fields({&stream,nullptr},candidate,w))return false;
     x=std::move(candidate);x.attach(w);x.facilities(w);return true;
 }

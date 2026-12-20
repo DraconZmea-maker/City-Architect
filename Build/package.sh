@@ -20,6 +20,9 @@ if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
 fi
 xcrun --sdk iphoneos metal -std=metal3.0 -mios-version-min=16.0 -c iOS/Landscape.metal -o "$out/map.air"
 xcrun --sdk iphoneos metallib "$out/map.air" -o "$app/default.metallib"
+xcrun --sdk macosx clang++ -std=c++17 -O3 Build/SurfaceMaterial.cpp -o "$out/material"
+"$out/material" "$app/Mineral.bin"
+test "$(wc -c < "$app/Mineral.bin")" -eq 89478484
 cp iOS/Info.plist "$app/"
 plutil -lint "$app/Info.plist"
 sips -z 120 120 iOS/Icon.png --out "$app/Icon60@2x.png" >/dev/null
@@ -27,7 +30,7 @@ sips -z 180 180 iOS/Icon.png --out "$app/Icon60@3x.png" >/dev/null
 xcrun lipo "$app/CityArchitect" -verify_arch arm64
 test -s "$app/default.metallib"
 test -x "$app/CityArchitect"
-ipa="$PWD/dist/City-Architect-0.13-unsigned.ipa"
+ipa="$PWD/dist/City-Architect-0.14-unsigned.ipa"
 (cd "$out" && zip -q -r build.ipa Payload)
 mv "$out/build.ipa" "$ipa"
 unzip -t "$ipa"

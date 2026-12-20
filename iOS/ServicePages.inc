@@ -98,7 +98,13 @@
             if(!shown)note(@"Нет событий по выбранным фильтрам");
         }else if(financeTab==29){
             option(@"Прибытие новых семей",1,p.arrivalsEnabled);
-            slider(@"Скорость миграции",90,p.migration,25,300);
+            slider(@"Скорость миграции · %",90,p.migration,0,500);
+            NSArray *speeds=@[@"Отключена",@"Медленная",@"Обычная",@"Быстрая",@"Очень быстрая",@"Максимальная"];
+            int rates[]={0,50,100,200,300,500};
+            for(int i=0;i<6;i++){
+                button([NSString stringWithFormat:@"%@ · %d%%",speeds[i],rates[i]],11+i,12+301*(i%2),294);if(i%2)y+=46;
+            }
+            nrow(@"Семей на своём авто",p.carArrivals);nrow(@"Семей на такси",p.taxiArrivals);
             slider(@"Случайные события",91,s.intensity,0,200);
             slider(@"Патрулирование",92,s.patrol,0,100);
             slider(@"Громкость сирен",93,s.volume,0,100);

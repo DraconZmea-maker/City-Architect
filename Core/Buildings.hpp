@@ -77,7 +77,7 @@ struct Site {
     float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
     float setback()const{return design.project>=0?-depth*.2f:design.civic>=0?-4.f:design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
     int bays()const{
-        if(design.civic>=0)return 0;
+        if(design.civic>=0)return width>=22&&depth>=22?3:0;
         if(design.parking)return 7;
         return width>=16&&depth*.5f+setback()>=5.15f&&key==frontageKey?int(width*.37f/2.48f):0;
     }

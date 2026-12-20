@@ -16,7 +16,12 @@
                 add(0,0,1.5f,1.12f,height,1.12f,white,Sheet,Tube);
                 add(0,height-1,1.5f,2,2,3.8f,white);
             }else if(utility::solar(t)){
-                for(int i=-2;i<=2;i++)for(int j=0;j<4;j++){
+                if(t==utility::SunFarm){
+                    add(-7,0,-7,5,2.4f,3,steel,Panel);
+                    add(-7,2.4f,-7,5.3f,.2f,3.3f,white);
+                    for(int i=0;i<3;i++)add(4+1.6f*i,0,-7,1.35f,1.7f,2,gray,Sheet);
+                }
+                for(int i=-2;i<=2;i++)for(int j=0;j<(t==utility::Solar?3:4);j++){
                     add(i*4.25f,0,-3+j*4, .24f,1.5f,.3f,iron);
                     add(i*4.25f,1.45f,-3+j*4,4,.2f,3.4f,navy,Window);
                     if(!lod)for(int x=-1;x<=1;x++)add(i*4.25f+x,1.65f,-3+j*4,.04f,.04f,3.38f,gray);

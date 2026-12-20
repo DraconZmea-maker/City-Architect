@@ -139,22 +139,27 @@ struct Surface {
 };
 struct Orbit {
     float x=30,z=40,yaw=-.39f,pitch=.61f,distance=690;
+    bool street=false;
     void limit(){
         x=clamp(x,-1880.f,1880.f);z=clamp(z,-1880.f,1880.f);
         pitch=clamp(pitch,.18f,1.49f);distance=clamp(distance,38.f,3150.f);
     }
     void pan(float dx,float dy,float screenHeight){
-        float s=distance*.82f/max(screenHeight,1.f);
+        float s=(street?14.f:distance)*.82f/max(screenHeight,1.f);
         x-=s*(cosf(yaw)*dx+sinf(yaw)*dy);z-=s*(-sinf(yaw)*dx+cosf(yaw)*dy);limit();
     }
     void approach(Orbit b,float dt){
-        float f=1-expf(-dt*13);
+        street=b.street;float f=1-expf(-dt*13);
         x=mix(x,b.x,f);z=mix(z,b.z,f);pitch=mix(pitch,b.pitch,f);
         yaw+=remainderf(b.yaw-yaw,2*pi)*f;distance=mix(distance,b.distance,f);
     }
     V focus(const Surface& s)const{return {x,max(0.f,s.ground(x,z))+2,z};}
     CameraFrame frame(const Surface& s,float aspect)const{
         V t=focus(s),back={sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)};
+        if(street){
+            V f={-sinf(yaw),sinf(pitch-.61f),-cosf(yaw)},r={cosf(yaw),0,-sinf(yaw)};
+            f=unit(f);return {t,r,cross(r,f),f,aspect*.414214f,.414214f};
+        }
         V eye=t+back*distance;
         eye.y=max(eye.y,s.ground(eye.x,eye.z)+19);
         V f=unit(t-eye),r=unit(cross(f,{0,1,0}));

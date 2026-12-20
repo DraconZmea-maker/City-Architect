@@ -143,8 +143,8 @@ inline void buildingTests(const ca::Surface &s){
     }
     assert(windowEmission(ct::Brick,.2f,night)==0&&windowEmission(ct::Door,.2f,night)>0);
     set<uint64_t> signatures;
-    for(int i=0;i<ct::Count;i++)for(int variant=0;variant<4;variant++){
-        ct::Site a;a.kind=ct::Kind(i);a.use=ct::types[i].use;a.style=variant;
+    for(int skin=0;skin<2;skin++)for(int i=0;i<ct::Count;i++)for(int variant=0;variant<4;variant++){
+        ct::Site a;a.design.arcade=skin;a.kind=ct::Kind(i);a.use=ct::types[i].use;a.style=variant;
         a.width=24;a.depth=24;a.phase=ct::Phase::Ready;a.across={1,0,0};a.back={0,0,1};
         a.low=-1;a.base=0;a.land.resize(9);
         ct::Kit details,far;details.build(a,0);far.build(a,2);assert(details.count()>far.count());
@@ -158,7 +158,7 @@ inline void buildingTests(const ca::Surface &s){
         signatures.insert(signature);
     }
     printf("Designs with distinct model signatures: %zu\n",signatures.size());
-    assert(signatures.size()>=100);
+    assert(signatures.size()>=200);
     rd::Graph network;
     for(int r=0;r<22;r++)for(int c=0;c<22;c++){
         V start{float(-1400+c*120),0,float(-1200+r*112)};

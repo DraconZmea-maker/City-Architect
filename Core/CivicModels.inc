@@ -5,6 +5,7 @@
             float height=5.5f+min(4,v.jobs/10)*2.8f;
             add(0,.01f,-8,23,.06f,7,coal,Concrete);
             add(-5,.08f,-8,7,.025f,5,gray,Sheet);
+            if(a.bays())add(width*.264f,.08f,-2-depth*.25f,7.44f,.025f,5,gray,Parking);
             if(v.role==civic::Grave){
                 add(0,0,3,23,.13f,16,stripe,Lawn);
                 add(0,.14f,3,1.3f,.03f,16,gray);

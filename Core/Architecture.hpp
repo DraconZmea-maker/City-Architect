@@ -101,6 +101,7 @@ struct Kit {
 #include "ExpansionModels.inc"
 #include "CivicModels.inc"
 #include "UtilityModels.inc"
+#include "ExtractionModels.inc"
         if(a.design.parking){
             float y=a.design.parking==3?-3.92f:0;
             add(0,y,0,23.6f,.04f,23.6f,coal,Concrete);
@@ -148,6 +149,25 @@ struct Kit {
             if(width>=16&&plaza>3.5f){
                 float lotWidth=width*.37f;
                 add(width*.264f,.008f,front-plaza*.5f,lotWidth,.04f,plaza-.5f,iron,Parking);
+            }
+        }
+        if(a.design.arcade){
+            // Projecting entrance arcade, sun shades and a service penthouse.
+            V frame=variant%2?white:V{.61f,.36f,.18f};
+            if(!a.design.tone)tint=tint*.58f+(variant%2?iron:white)*.42f;
+            float top=min(h,floor*2);
+            add(0,top-.24f,front-.36f,w+.42f,.26f,.89f,frame,Sheet);
+            for(float sign:{-1.f,1.f}){
+                add(w*.46f*sign,0,front-.64f,.25f,top,.26f,frame,Concrete);
+                if(lod<2)add(w*.32f*sign,0,front-.65f,.14f,top,.14f,frame);
+            }
+            if(a.floors()>2){
+                add(-w*.1f,h,z,w*.45f,2.1f,l*.4f,iron,Sheet);
+                add(-w*.1f,h+2.1f,z,w*.48f,.19f,l*.44f,frame);
+                if(!lod)for(int j=3;j<a.floors();j+=2)
+                    add(0,floor*j,front-.21f,w*.54f,.17f,.52f,frame);
+            }else if(!lod){
+                for(int j=-3;j<=3;j++)add(w*.14f*j,top,front-.48f,.1f,.14f,.88f,iron);
             }
         }
         Finish wall=a.office()?Curtain:variant==0?Brick:variant==1?Render:variant==2?Timber:Panel;

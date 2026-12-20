@@ -15,6 +15,8 @@ inline vector<Entry> directory(money::Economy &e){
     for(int i=0;i<city::Count*4;i++){
         zone::Blueprint b;b.model=i;
         add(i,city::category(i),string(city::types[i/4].title)+" «"+city::series[i%4]+"»",b);
+        b.arcade=true;
+        add(6000+i,city::category(i),string(city::types[i/4].title)+" «"+city::series[i%4]+" · Аркада»",b);
     }
     for(int i=0;i<trade::plants;i++){
         zone::Blueprint b;b.recipe=i;b.model=city::Plant*4+i%4;add(1000+i,7,trade::recipes[i].title,b);
@@ -30,6 +32,6 @@ inline vector<Entry> directory(money::Economy &e){
     return out;
 }
 inline int code(const zone::Blueprint &b){
-    return b.project>=0?5000+b.project:b.civic>=0?4000+b.civic:b.plant>=0?3000+b.plant:b.parking?2000+b.parking:b.recipe>=0?1000+b.recipe:b.model;
+    return b.project>=0?5000+b.project:b.civic>=0?4000+b.civic:b.plant>=0?3000+b.plant:b.parking?2000+b.parking:b.recipe>=0?1000+b.recipe:b.arcade?6000+b.model:b.model;
 }
 }

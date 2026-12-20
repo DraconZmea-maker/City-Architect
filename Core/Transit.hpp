@@ -71,6 +71,7 @@ constexpr const char *trams[]={"Малый","Стандартный","Длинн
 struct Line {
     int id=0,mode=0,color=0,count=1,interval=20,fare=15,period=0,variant=1,last=-5000;
     bool enabled=true,shared=false;
+    string disruption;
     string name;
     vector<Key> stops; // depot, service stops, implicit return to depot
     vector<Trace> legs;
@@ -110,6 +111,20 @@ struct Vehicle {
     vector<Id> passengers;
     int good=-1,cargo=0;
     Key recipient=0;
+    float speed=0;
+    bool queued=false;
+    const char *phase(const Line &l)const{
+        if(queued)return "Ждёт освобождения участка";
+        if(hold)return l.mode==6?"Наземное обслуживание":l.mode==5?"У причала":"На остановке";
+        if(l.mode==6){
+            auto &r=l.legs[leg];
+            if(r.ds.size()==10){
+                const char *steps[]={"К перрону","Руление","Разбег","Набор высоты","В полёте","Снижение","Пробег","К перрону","К терминалу"};
+                size_t i=1;while(i<9&&distance>=r.ds[i])++i;return steps[i-1];
+            }
+        }
+        return speed<.01f?"Ожидание":"В пути";
+    }
 };
 struct Transit {
     map<int,Line> lines;
@@ -187,7 +202,7 @@ struct Transit {
             if(r.length()<3)return fail("Нет связного маршрута между остановками");
             paths.push_back(std::move(r));
         }
-        l.legs=std::move(paths);error.clear();
+        l.legs=std::move(paths);error.clear();l.disruption.clear();
         routeMs+=chrono::duration<double,milli>(chrono::steady_clock::now()-begin).count();
         return true;
     }
@@ -249,6 +264,7 @@ struct Transit {
     static float energy(const Line &l){return l.length()*.001f*(l.mode==3||l.mode==4?6.f:l.mode==1?3.f:l.mode==2?.21f:1.45f);}
     const char *blocked(const Line &l,World w)const{
         if(!l.enabled)return "Отключена";
+        if(!l.disruption.empty())return l.disruption.c_str();
         if(!l.scheduled(w.now()))return "Вне расписания";
         if(!w.e.fund[budgets[Bus+l.mode]])return "Нет финансирования";
         for(auto k:l.stops){
@@ -348,6 +364,29 @@ struct Transit {
         return true;
     }
 
+    // Transfer through existing docks, stock reservations, truck orders and escrow.
+    // Only send cargo to a different mode that has an onward stop and lower stock.
+    void forwardCargo(World w,const Line &arrived,Key hub,int good,int amount){
+        if(!w.market.docks.count(hub)||w.market.busy.count(hub)||!w.p.places.count(hub))return;
+        auto &src=w.e.firms.at(hub).goods;
+        for(auto &entry:lines){
+            auto &other=entry.second;
+            if(other.mode<4||other.mode==arrived.mode||!other.enabled||!other.disruption.empty())continue;
+            for(size_t j=1;j+1<other.stops.size();++j){
+                Key next=other.stops[j],end=other.stops[j+1];
+                if(!freightHub(project(w,next))||!freightHub(project(w,end))||!w.e.firms.count(next)||
+                   !w.e.firms.count(end)||!w.p.places.count(next)||!w.market.docks.count(next)||
+                   flat(gate(w,hub)-gate(w,next))>450)continue;
+                auto &stock=w.e.firms.at(next).goods;
+                auto &last=w.e.firms.at(end).goods;
+                if(!trade::accepts(stock.recipe,good)||!trade::accepts(last.recipe,good))continue;
+                int n=min({amount,stock.free(),(src.available(good)-stock.available(good)-stock.incoming[good])/2,12});
+                if(n<=0||last.available(good)>=stock.available(good)+n)continue;
+                auto quote=w.market.quote(hub,next,good,n,w.e,w.p,w.sim);
+                if(w.market.dispatch(quote,good,n,w.e,w.p,w.sim))return;
+            }
+        }
+    }
     void stopAt(World w,Line &l,Vehicle &v,V eye){
         Key k=l.stops[v.leg];
         auto &pop=w.p;
@@ -372,7 +411,7 @@ struct Transit {
         if(!v.leg)return;
         if(v.cargo&&k==v.recipient&&w.e.firms.count(k)){
             auto &f=w.e.firms.at(k).goods;f.incoming[v.good]-=v.cargo;f.qty[v.good]+=v.cargo;
-            l.freight+=v.cargo;v.cargo=0;
+            l.freight+=v.cargo;forwardCargo(w,l,k,v.good,v.cargo);v.cargo=0;
         }
         if(l.mode>=4&&!v.cargo&&v.leg+1<int(l.stops.size())&&w.e.firms.count(k)){
             Key dest=l.stops[v.leg+1];
@@ -382,7 +421,8 @@ struct Transit {
                     if(!trade::accepts(to.recipe,g))continue;
                     int n=min({from.available(g)-to.available(g),to.free(),l.capacity()/4})/2;
                     if(n<=0||!to.hold(g,n))continue;
-                    from.consume(g,n);v.good=g;v.cargo=n;v.recipient=dest;break;
+                    if(!from.consume(g,n)){to.incoming[g]-=n;continue;}
+                    v.good=g;v.cargo=n;v.recipient=dest;break;
                 }
             }
         }
@@ -413,7 +453,11 @@ struct Transit {
         lastTick=w.now();
         if(epoch!=int(w.sim.topology)){
             epoch=int(w.sim.topology);
-            for(auto &it:lines)if(!build(it.second,w,s))it.second.enabled=false;
+            for(auto &it:lines){
+                auto &line=it.second;
+                if(!build(line,w,s))line.disruption=error;
+                else line.disruption.clear();
+            }
         }
         for(auto it=riders.begin();it!=riders.end();){
             auto &r=it->second;
@@ -444,9 +488,19 @@ struct Transit {
                 m.traction+=min(250.f*l.count,max(12.f,energy(l)*60/l.interval*1.25f));
             }
         }
+        map<Key,int> runway;
+        auto airport=[&](const Line &l,const Vehicle &v,float advance)->Key{
+            if(l.mode!=6)return 0;
+            auto &r=l.legs[v.leg];
+            float out=r.ds.size()==10?r.ds[3]:85,in=r.ds.size()==10?r.ds[6]:r.length()-85;
+            if(v.hold||v.distance<out+10)return l.stops[v.leg];
+            if(v.distance+advance>=in-35)return l.stops[(v.leg+1)%l.stops.size()];
+            return 0;
+        };
         map<int,int> busyCount;map<pair<Key,Key>,int> blocks;
         for(auto &v:cars){
             ++busyCount[v.line];auto &l=lines.at(v.line);
+            if(auto key=airport(l,v,0))if(v.distance>0||v.hold)runway.emplace(key,v.id);
             if(v.distance>0)blocks[minmax(l.stops[v.leg],l.stops[(v.leg+1)%l.stops.size()])]=v.id;
         }
         for(auto &it:lines){
@@ -476,11 +530,17 @@ struct Transit {
         }
         for(auto it=cars.begin();it!=cars.end();){
             auto &v=*it;auto &l=lines.at(v.line);
-            v.prior=v.distance;
+            v.prior=v.distance;v.queued=false;
+            if(!l.disruption.empty()){v.speed=0;++it;continue;}
             if(v.hold>0){--v.hold;++it;continue;}
             Key from=l.stops[v.leg],to=l.stops[(v.leg+1)%l.stops.size()];
             auto block=minmax(from,to);int &owner=blocks[block];
-            if(owner&&owner!=v.id){++it;continue;}
+            if(owner&&owner!=v.id){v.speed=0;v.queued=true;++it;continue;}
+            if(auto key=airport(l,v,.5f*l.speed())){
+                auto &lock=runway[key];
+                if(lock&&lock!=v.id){v.queued=true;v.speed=0;++it;continue;}
+                lock=v.id;
+            }
             owner=v.id;
             auto &path=l.legs[v.leg];float speed=l.speed();
             if((l.mode==1||l.mode==3||l.mode==4)&&(!w.d.lots.count(l.stops.front())||w.d.lots.at(l.stops.front()).meter.ratio(0)<.1f)){
@@ -488,14 +548,23 @@ struct Transit {
             }
             for(auto crossing:path.crossings)if(crossing.first>=v.distance&&crossing.first-v.distance<speed*.5f+2&&
                 crossing.second<w.sim.net.lanes.size()&&!w.sim.green(int(crossing.second)))speed=min(speed,max(0.f,(crossing.first-v.distance-1)*2));
-            if(l.mode==6&&(v.distance<85||path.length()-v.distance<85))speed=6;
+            if(l.mode==6){
+                if(path.ds.size()==10){
+                    if(v.distance<path.ds[2]||v.distance>=path.ds[7])speed=6;
+                    else if(v.distance<path.ds[3])speed=min(speed,9.f+(v.distance-path.ds[2])*.34f);
+                    else if(v.distance>=path.ds[6])speed=min(speed,6.f+(path.ds[7]-v.distance)*.37f);
+                }else if(v.distance<85||path.length()-v.distance<85)speed=6;
+            }
+            if(l.mode==5)speed=min(speed,1.3f+.08f*min(v.distance,path.length()-v.distance));
             if(l.mode<=2){
                 V pos=path.pos(v.distance);
                 for(auto &a:w.sim.agents)if(!a.foot&&a.step==traffic::Travel&&flat(a.p-pos)<12)speed=min(speed,max(1.f,a.speed));
             }
-            v.distance+=.5f*speed;
+            if(l.mode!=6)speed=min(speed,sqrtf(max(0.f,3.8f*(path.length()-v.distance)))+.3f);
+            v.speed=min(speed,v.speed+(l.mode==6?4.f:l.mode==5?.32f:1.75f));
+            v.distance+=.5f*v.speed;
             if(v.distance<path.length()){++it;continue;}
-            v.leg=(v.leg+1)%int(l.stops.size());v.prior=v.distance=0;v.hold=l.mode==6?24:4;
+            v.leg=(v.leg+1)%int(l.stops.size());v.prior=v.distance=v.speed=0;v.hold=l.mode==6?24:l.mode==5?12:4;
             stopAt(w,l,v,eye);
             if(!v.leg){++l.trips;it=cars.erase(it);}else ++it;
         }

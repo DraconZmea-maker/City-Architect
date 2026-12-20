@@ -6,6 +6,7 @@ using namespace metal;
 struct Frame {
     float4x4 vp,lightVP;
     float4 eye,right,up,forward,sun,light,params;
+    float quality[24];
 };
 struct Vertex {packed_float3 point,normal,tint;};
 struct Tree {float4 base,variation;};
@@ -29,6 +30,8 @@ vertex Raster forestVS(uint i [[vertex_id]],uint j [[instance_id]],device const 
     float3 localPos=float3(v.point);
     localPos.xz=rot*localPos.xz*t.variation.w;
     float3 p=t.base.xyz+localPos*t.base.w;
+    float gust=sin(dot(t.base.xz,float2(.045,.018))+f.params.x*1.7);
+    p.xz+=float2(.032,.009)*gust*max(0.f,p.y-t.base.y)*f.quality[4];
     float3 normal=float3(v.normal);
     normal.xz=rot*normal.xz/t.variation.w;
     return {f.vp*float4(p,1),p,normalize(normal),float3(v.tint)*t.variation.z,0.0};
@@ -37,6 +40,17 @@ struct Sky {float4 position [[position]];float2 uv;};
 vertex Sky skyVS(uint i [[vertex_id]]){
     float2 p=float2(i==1?3.0:-1.0,i==2?3.0:-1.0);
     return {float4(p,1,1),p};
+}
+float grit(float2 x){
+    float3 a=fract(float3(x.xyx)*float3(.1031,.11369,.13787));
+    a+=dot(a,a.yzx+19.19);
+    return fract((a.x+a.y)*a.z);
+}
+float grain(float2 uv){
+    float2 q=floor(uv),s=fract(uv);
+    s=s*s*(3-2*s);
+    return mix(mix(grit(q),grit(q+float2(1,0)),s.x),
+               mix(grit(q+float2(0,1)),grit(q+1),s.x),s.y)-.5;
 }
 float3 horizon(constant Frame& f) {
     float warmth=1.0-smoothstep(.0,.38,abs(f.sun.y));
@@ -52,7 +66,18 @@ float3 skyColor(float3 d,constant Frame& f) {
 }
 fragment float4 skyFS(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]){
     float3 d=normalize(f.forward.xyz+in.uv.x*f.right.xyz+in.uv.y*f.up.xyz);
-    return float4(skyColor(d,f),1);
+    float3 sky=skyColor(d,f);
+    if(d.y>.012 && f.quality[5]>.001){
+        float2 uv=d.xz/(d.y+.11);
+        float2 p=uv*2.7+float2(-.008,.003)*f.params.x;
+        float vapor=grain(p)+.53*grain(p*2.35)+.25*grain(p*5.6);
+        float cover=smoothstep(.22-f.quality[5]*.46,.46,vapor)*smoothstep(.012,.22,d.y);
+        float3 cloud=mix(float3(.075,.102,.164),float3(1,.95,.89),f.sun.w);
+        sky=mix(sky,cloud*(.84+.24*vapor),cover*.87);
+    }
+    float stars=grit(floor(d.xz/(.25+d.y*d.y)*410));
+    sky+=step(.998,stars)*smoothstep(.06,.3,d.y)*(1-f.sun.w)*f.quality[6];
+    return float4(sky,1);
 }
 float visibility(float3 p,float3 n,constant Frame& f,depth2d<float> shadowTex) {
     if(f.params.z==0)return 1;
@@ -62,24 +87,50 @@ float visibility(float3 p,float3 n,constant Frame& f,depth2d<float> shadowTex) {
     if(edge>=1)return 1;
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float s=shadowTex.sample_compare(cmp,uv,l.z-.00007);
+    if(f.quality[7]>.35&&f.params.z>1){
+        float r=(.35+f.quality[7]*1.6)/float(shadowTex.get_width());
+        float z=l.z-.00007;
+        s=(s*2+shadowTex.sample_compare(cmp,uv+float2(r,0),z)+shadowTex.sample_compare(cmp,uv-float2(r,0),z)
+             +shadowTex.sample_compare(cmp,uv+float2(0,r),z)+shadowTex.sample_compare(cmp,uv-float2(0,r),z))/6;
+    }
+    s=mix(1.f,s,.35+.65*f.quality[8]);
     return mix(s,1.0,smoothstep(.89,1.0,edge));
 }
 float3 haze(float3 c,float3 p,constant Frame& f){
     float d=distance(p,f.eye.xyz);
-    float amount=1-exp(-d*d*.000000092);
-    return mix(c,horizon(f),amount*.91);
+    float amount=1-exp(-d*d*.00000014*f.quality[9]);
+    float3 rgb=mix(c,horizon(f),amount*.91);
+    float y=dot(rgb,float3(.2126,.7152,.0722));
+    rgb=mix(float3(y),rgb,.45+f.quality[10]*1.1);
+    rgb*=.76+.48*f.quality[11];
+    return max(float3(0),rgb/(1.+max(float3(0),rgb-.7)*(.68*f.quality[12])));
 }
 fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
-                           depth2d<float> shadowTex [[texture(0)]],texture2d<float> mouths [[texture(2)]],constant uchar* deposits [[buffer(4)]]) {
+                           depth2d<float> shadowTex [[texture(0)]],texture2d<float> mouths [[texture(2)]],constant uchar* deposits [[buffer(4)]],texture2d<float> mineral [[texture(3)]],sampler detailSampler [[sampler(0)]]) {
     constexpr sampler cut(coord::normalized,address::clamp_to_edge,filter::linear);
     if(in.land>.5&&mouths.sample(cut,in.world.xz/4096+.5).r>.54)discard_fragment();
     if(f.params.y<0 && in.world.y<-.05)discard_fragment();
     float3 n=normalize(in.normal);
+    float4 stone=mineral.sample(detailSampler,in.world.xz/19.f);
+    if(in.land>.5)n=normalize(n+float3(stone.x-.5,0,stone.y-.5)*(.78*f.quality[13]));
     float lit=saturate(dot(n,f.light.xyz))*visibility(in.world,n,f,shadowTex);
     float3 ambient=mix(float3(.14,.205,.36),float3(.57,.64,.72),f.sun.w);
     float3 direct=mix(float3(.125,.188,.26),mix(float3(1,.52,.27),float3(.72,.655,.52),
                        smoothstep(.06,.62,f.sun.y)),f.sun.w);
     float3 c=in.tint*(ambient*(.84+.16*n.y)+direct*lit);
+    if(in.land>.5 && f.quality[13]>0.){
+        float2 p=in.world.xz;
+        float slope=1-saturate(n.y);
+        float clumps=grain(p*.37)+.5*grain(p*1.98);
+        float loose=grit(floor(p*16))-.5;
+        float small=1-smoothstep(40.,220.,distance(in.world,f.eye.xyz));
+        c*=.81+.22*stone.w;
+        c*=1+f.quality[13]*(.22*clumps+.29*loose*small);
+        float rock=smoothstep(.15,.55,slope+.13*clumps);
+        c=mix(c,c*float3(1.13,.97,.89),rock*f.quality[14]);
+        float bank=1-smoothstep(.15,2.4,in.world.y+.48*clumps);
+        c=mix(c,c*float3(1.25,1.05,.82),bank*f.quality[15]);
+    }
     if(f.up.w>0 && in.land>.5){
         uint2 cellIndex=uint2(clamp((in.world.xz+2048.0f)/128.0f,float2(0.0f),float2(31.0f)));
         float v=float(deposits[cellIndex.x+32*cellIndex.y])/255.0;
@@ -100,6 +151,7 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
     float2 q=in.world.xz;
     float2 wave=float2(sin(dot(q,float2(.24,.13))+t*1.58)+.46*sin(q.y*.66-t*1.95),
                        cos(dot(q,float2(.09,-.37))+t*1.72)+.4*sin(q.x*.82+t*2.6));
+    wave*=.25+1.12*f.quality[16];
     float3 n=normalize(float3(wave.x*.042,1,wave.y*.04));
     float3 v=normalize(f.eye.xyz-in.world);
     float3 ray=reflect(-v,n);
@@ -108,7 +160,7 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
         float4 h=f.vp*float4(in.world,1);
         float2 uv=h.xy/h.w*float2(.5,-.5)+.5;
-        reflected=mirror.sample(s,uv+wave*.0035).rgb;
+        reflected=mirror.sample(s,uv+wave*.006*f.quality[17]).rgb;
     }
     float3 bed=mix(float3(.32,.698,.631),float3(.034,.32,.43),smoothstep(0.,7.,in.tint.x));
     float sunlit=visibility(in.world,float3(0,1,0),f,shadowTex);
@@ -116,8 +168,8 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
     float3 c=bed*(.19+.81*f.sun.w)*(.66+.34*sunlit);
     c=mix(c,reflected,.235+.68*pow(saturate(1-dot(v,n)),3.0));
     float foam=(1.0-smoothstep(.03,1.75,in.tint.x))*smoothstep(-.2,.9,wave.x*.6+wave.y*.5);
-    c=mix(c,float3(.72,.93,.91)*(.28+.72*f.sun.w),.48*foam);
-    c+=float3(1,.902,.684)*shine*(.25+.72*f.sun.w);
+    c=mix(c,float3(.72,.93,.91)*(.28+.72*f.sun.w),.81*foam*f.quality[18]);
+    c+=float3(1,.902,.684)*shine*(.25+.72*f.sun.w)*f.quality[19]*1.6;
     return float4(haze(c,in.world,f),f.eye.w<0?.24:1.0);
 }
 
@@ -133,23 +185,12 @@ vertex Street streetVS(uint i [[vertex_id]],device const PaveVertex *v [[buffer(
     float3 p=float3(v[i].p);
     return {f.vp*float4(p,1),p,float3(v[i].n),float4(v[i].tag),float4(v[i].section)};
 }
-float grit(float2 x){
-    float3 a=fract(float3(x.xyx)*float3(.1031,.11369,.13787));
-    a+=dot(a,a.yzx+19.19);
-    return fract((a.x+a.y)*a.z);
-}
-float grain(float2 uv){
-    float2 q=floor(uv),s=fract(uv);
-    s=s*s*(3-2*s);
-    return mix(mix(grit(q),grit(q+float2(1,0)),s.x),
-               mix(grit(q+float2(0,1)),grit(q+1),s.x),s.y)-.5;
-}
 float paint(float dist,float width,float aa){
     return 1-smoothstep(width-aa,width+aa,abs(dist));
 }
 fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
                           depth2d<float> sm [[texture(0)]],device const float4 *lights [[buffer(2)]],
-                          constant float2 &traffic [[buffer(3)]]){
+                          constant float2 &traffic [[buffer(3)]],texture2d<float> mineral [[texture(3)]],sampler detailSampler [[sampler(0)]]){
     float x=in.tag.x,y=in.tag.y,a=abs(x);
     int mat=int(in.tag.z+.5),type=int(in.tag.w+.5);
     float w=in.section.x,m=in.section.y,lane=in.section.z;
@@ -206,6 +247,11 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     else if(mat==14)base=float3(1,.74,.085);
     if(mat==12&&f.eye.w<0)discard_fragment();
     float3 n=normalize(in.n);
+    float4 aggregate=mineral.sample(detailSampler,worldUV/12.f);
+    if(mat<=4){
+        n=normalize(n+.55*float3(aggregate.x-.5,0,aggregate.y-.5));
+        base*=.7+.35*aggregate.w;
+    }
     float lit=saturate(dot(n,f.light.xyz))*visibility(in.p,n,f,sm);
     float3 ambient=mix(float3(.16,.226,.34),float3(.615,.664,.722),f.sun.w);
     float3 beam=mix(float3(.12,.16,.215),float3(.71,.633,.49),f.sun.w);
@@ -213,7 +259,11 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     if(mat==0&&type<7){
         float wear=grain(worldUV*1.18)*.055;
         float patch=1-smoothstep(.0,.032,abs(fract(dot(worldUV,float2(.032,.038))+grain(worldUV*.33)*.02)-.5));
-        color+=(wear-patch*.048)*(.22+.78*f.sun.w);
+        color+=(wear-patch*.048)*(.22+.78*f.sun.w)*1.6*f.quality[20];
+        float ring=length(float2(a-m-lane*.38,fract(y/44.)*44.-22.));
+        float closeUp=1-smoothstep(.04,.18,pixel);
+        color=mix(color,float3(.11,.125,.13)*(.25+.75*f.sun.w),closeUp*(1-smoothstep(.32,.33+aa,ring)));
+        color+=.09*closeUp*paint(abs(ring-.25),.016,aa)*f.sun.w;
     }
     if(mat>=15&&mat<=20){
         int signal=(mat-15)%3;
@@ -315,7 +365,7 @@ float cityNoise(float2 cell){
     return fract((h.x+h.y)*h.z);
 }
 fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]],
-                        depth2d<float> shadowTex [[texture(0)]]){
+                        depth2d<float> shadowTex [[texture(0)]],texture2d<float> mineral [[texture(3)]],sampler detailSampler [[sampler(0)]]){
     if(f.params.y<0&&in.world.y<0)discard_fragment();
     float3 n=normalize(in.n),view=normalize(f.eye.xyz-in.world);
     float2 uv=in.uv;
@@ -371,6 +421,12 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
         base=mix(base,float3(.63,.663,.67),frame*nearFade);
         if(m==12)base*=.6;
     }
+    float4 relief=mineral.sample(detailSampler,uv/11.f);
+    if(m==1||m==2||m==8||m==9||m==15){
+        float3 t=abs(n.y)<.98?normalize(cross(float3(0,1,0),n)):float3(1,0,0);
+        n=normalize(n+(t*(relief.x-.5)+cross(n,t)*(relief.y-.5))*.44*nearFade*(1-glass));
+        base*=1+nearFade*(relief.w-.94)*.5;
+    }
     if(m==6)glass=vertical?1.:0.;
     if(m==11&&vertical){
         float2 edge=abs(grid-.5);
@@ -388,18 +444,27 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
         base=mix(base,paneTint,glass);
         float power=windowEmission(m,light,f.sun.w);
         float3 lamp=mix(float3(1.0,.593,.239),float3(.59,.82,1.),m==4?.74:light*.31);
-        glow+=lamp*glass*power;
+        glow+=lamp*glass*power*(.35+1.3*f.quality[22]);
     }
     if(m==7){
         float band=step(.2,grid.y)*step(grid.y,.8)*step(.28,fract(grid.x*15));
         glow=(base*.83+band*.45)*night;
         base+=band*.38;
     }
+    if(m==9||glass>.01){
+        float3 halfDir=normalize(view+f.light.xyz);
+        float metal=m==9?.73:.09;
+        float roughness=m==9?(.16+.48*relief.z):.20;
+        float spec=pow(saturate(dot(halfDir,n)),2./(roughness*roughness));
+        float3 F0=mix(float3(.04),base,metal);
+        float3 F=F0+(1.-F0)*pow(saturate(1.-dot(halfDir,view)),5.);
+        glow+=F*spec*f.sun.w*(m==9?1.:glass)*f.quality[21]*2.;
+    }
     float direct=saturate(dot(n,f.light.xyz))*visibility(in.world,n,f,shadowTex);
     float3 sky=mix(float3(.135,.19,.32),float3(.55,.61,.68),f.sun.w);
     float3 sun=mix(float3(.1,.15,.25),float3(.82,.71,.57),f.sun.w);
     if(in.detail.w<0)glow=float3(0);
-    float3 c=base*(sky*(.84+.16*n.y)+direct*sun)+glow;
+    float3 c=base*(sky*(.84+.16*n.y)*(.65+.7*f.quality[23])+direct*sun)+glow;
     return float4(haze(c,in.world,f),1);
 }
 

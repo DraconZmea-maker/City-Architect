@@ -145,6 +145,7 @@
     auto a=engine->placement.sample();engine->refreshPreview();
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     modelTitle.text=[NSString stringWithFormat:@"%@ «%@»",str(ca::city::types[a.kind].title),str(ca::city::series[a.style])];
+    if(a.design.arcade)modelTitle.text=[modelTitle.text stringByAppendingString:@" · Аркада"];
     if(a.design.project>=0)modelTitle.text=str(ca::metro::list[a.design.project].name);
     if(a.design.civic>=0)modelTitle.text=str(ca::civic::catalog[a.design.civic].name);
     if(a.design.plant>=0)modelTitle.text=str(ca::utility::catalog[a.design.plant].title);

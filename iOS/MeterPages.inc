@@ -42,7 +42,12 @@
             button([NSString stringWithFormat:@"По полю «%@»",sort[u.sortBy]],622,288,320);y+=46;
             auto &lots=engine->district.lots;
             u.displayed.clear();
-            for(auto &entry:lots)if(!u.producers||entry.second.design.plant>=0)u.displayed.push_back(entry.first);
+            toggle(@"Только с дефицитом услуг",u.filter,634);
+            for(auto &entry:lots){
+                auto &m=entry.second.meter;
+                if(u.filter&&std::min({m.ratio(0),m.ratio(1),m.ratio(2)})>=.999f)continue;
+                if(!u.producers||entry.second.design.plant>=0)u.displayed.push_back(entry.first);
+            }
             auto score=[&](auto key)->double{
                 auto &b=lots.at(key);auto &m=b.meter;
                 if(u.sortBy<3)return u.producers&&ca::utility::group(b.design.plant)==u.sortBy?m.rate:m.got[u.sortBy];

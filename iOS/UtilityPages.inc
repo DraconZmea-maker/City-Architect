@@ -9,14 +9,25 @@
         auto flow=[](float a,float b){return [NSString stringWithFormat:@"%.2f / %.2f",a,b];};
         NSArray *media=@[@"Электричество",@"Водоснабжение",@"Канализация"];
         if(financeTab==21){
+            note(@"После стройки проверьте путь в карточке здания. Подача и начисления обновляются каждые 15 игровых минут.");
             note(@"Старт · поставьте ВЭУ, скважину и очистные на одной улице. Реагенты привезут по дороге.");
             note(@"Крупные станции, морская ВЭУ и узел импорта требуют высоковольтную линию до подстанции. Малая солнечная станция и наземные ВЭУ питают улицы напрямую.");
             button(@"Линии и трубы",322,12,292);button(@"Тарифы и приоритеты",323,314,294);y+=46;
             button(@"Статистика",324,12,292);button(@"Слои и предупреждения",325,314,294);y+=46;
-            for(int group=0;group<3;++group){
-                note(media[group]);
+            button(@"Интернет и почта",337);y+=46;
+            for(int i=0;i<3;i++){toggle(media[i],u.catalogGroup==i,631+i);}
+            int group=u.catalogGroup;
+            NSArray *sections=group==0?@[@"Генерация",@"Трансформаторы",@"Накопители",@"Внешние подключения"]:
+                group==1?@[@"Источники",@"Очистка",@"Насосы",@"Хранение"]:@[@"Выпуски",@"Очистка",@"Насосы",@"Хранение"];
+            for(int part=0;part<4;++part){
+                note(sections[part]);
                 for(int i=0;i<ca::utility::Count;i++){
-                if(ca::utility::group(i)!=group)continue;
+                namespace util=ca::utility;
+                if(util::group(i)!=group)continue;
+                int section=group==0?(util::station(i)?1:util::battery(i)?2:i==util::GridGate?3:0):
+                    group==1?(i==util::Filter?1:i==util::Pump?2:i==util::Tank||i==util::Tower?3:0):
+                    util::lift(i)?2:util::raw(i)?0:i==util::Basin?3:1;
+                if(section!=part)continue;
                 auto &def=ca::utility::catalog[i];
                 button(str(def.title),400+i,12,298);
                 NSString *v=[NSString stringWithFormat:@"%d %@ · %d ₽",def.cap,group==0?@"кВт":@"м³/ч",def.cost*e.factor()/100];
@@ -35,6 +46,7 @@
             for(int i=0;i<3;i++)toggle(media[i],engine->editor.services&(1u<<i),610+i);
             note(@"Вручную · соедините точки двумя касаниями. Окончание ЛЭП у границы открывает обмен.");
             button([NSString stringWithFormat:@"Уровень %d · кабель %d м, вода %d м, стоки %d м",1+u.depth,1+4*u.depth,2+4*u.depth,3+4*u.depth],603);y+=47;
+            toggle(@"Автоматический выбор глубины",u.automaticDepth,630);
             toggle(@"Замена участка выбранной линией",u.replacement,604);
             toggle(@"Продолжать прокладку от конца линии",u.continuous,605);
             note(@"ВН соединяет мощные источники с подстанцией. Для домов используйте распределительные линии. Коснитесь здания для привязки.");
@@ -64,6 +76,8 @@
             for(int i=0;i<12;i++)slider(names[i],520+i,u.priority[i],0,10);
         }else if(financeTab==24){
             note(@"Последние 15 игровых минут · фактические показатели");
+            row(@"Спрос / обеспечено, кВт",flow(st.demand[0],st.served[0]));
+            row(@"Импорт / экспорт, кВт",flow(st.bought,st.sold));
             row(@"Номинал / доступно, кВт",flow(st.nominal,st.available));
             row(@"Генерация / потребление, кВт",flow(st.generation,st.served[0]));
             row(@"Запас / дефицит, кВт",flow(st.available-st.generation,st.demand[0]-st.served[0]));
@@ -125,3 +139,7 @@
             }
             button(@"Статистика ЖКХ",324);y+=46;
         }else note(@"Коснитесь действующего коммунального объекта на карте.");
+        if(financeTab==26&&engine->district.lots.count(utilityKey)){
+            note(@"Проверить подключение · путь выделяется бирюзовым");
+            for(int i=0;i<3;i++){button(media[i],640+i);y+=46;}
+        }

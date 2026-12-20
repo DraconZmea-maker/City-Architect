@@ -176,5 +176,5 @@ inline void trafficTests(const ca::Surface &s){
     rd::Editor ring;ring.mode=rd::Circle;ring.tap(s,p(0,0),3);assert(ring.commit(s));
     tr::Network circular;circular.build(s,ring.graph);
     for(auto &lane:circular.lanes)if(!lane.foot)assert(!lane.next.empty());
-    printf("OK | 108 catalogue models, 4 orientations, manual and selected lots, street lighting, lane routes, signal phases, density and parking\n");
+    printf("OK | 216 catalogue variants, 4 orientations, manual and selected lots, street lighting, lane routes, signal phases, density and parking\n");
 }

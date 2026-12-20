@@ -19,6 +19,12 @@
 -(void)tapUtility:(ca::V)point{
     auto &u=engine->networks;
     u.sync(engine->editor.graph,engine->district,engine->trafficSim.topology);
+    u.surface=&engine->surface;u.crossings.clear();
+    for(auto &entry:engine->growth.transit.lines){
+        auto &l=entry.second;if(l.mode!=3&&l.mode!=4)continue;
+        for(auto &leg:l.legs)for(size_t i=1;i<leg.p.size();++i)
+            u.crossings.push_back({leg.p[i-1],leg.p[i],l.mode==3?1:2});
+    }
     if(u.tool==ca::utility::LineCount||u.replacement){
         u.selection=-1;float range=14;
         for(int i=0;i<int(u.runs.size());i++){
@@ -39,8 +45,8 @@
     if(!u.start){u.start=snapped;utilityHint.text=@"Выберите конечный узел";return;}
     u.end=snapped;
     ca::utility::Run run{*u.start,*u.end,u.tool,u.depth};
-    auto reason=u.validateRun(run,engine->district,engine->editor.graph);
-    utilityHint.text=reason?[NSString stringWithUTF8String:reason]:[NSString stringWithFormat:@"%@ · %.0f м · %lld ₽\nПодтвердите или измените конец",CAString(profile.name),run.length(),run.quote(engine->economy)];
+    auto reason=u.plan(run,engine->district,engine->editor.graph);if(!reason)u.depth=run.depth;
+    utilityHint.text=reason?[NSString stringWithUTF8String:reason]:[NSString stringWithFormat:@"%@ · %.0f м · %lld ₽\n%d %@ · %.0f м · подтвердите ✓",CAString(profile.name),run.length(),run.quote(engine->economy),profile.cap,profile.channel%3?@"м³/ч":@"кВт",profile.depth+4*run.depth];
 }
 -(void)wireAction:(UIButton*)sender{
     auto &u=engine->networks;
@@ -93,7 +99,7 @@
             }];return;
         }
     }else if(tag>=700){
-        u.layer=tag-700;engine->growth.layer=u.layer==13||u.layer==14?39:0;u.painted=-1;engine->resourceDay=-1;
+        u.inspected=0;u.inspection.clear();u.layer=tag-700;engine->growth.layer=u.layer==13||u.layer==14?39:0;u.painted=-1;engine->resourceDay=-1;
         engine->industry.layer=engine->economy.layer=0;
         engine->economy.paint(engine->population,engine->district);
         layerText.hidden=!u.layer;
@@ -102,7 +108,17 @@
         [self closeFinance];return;
     }else if(tag>=600){
         if(tag==600)u.buy=!u.buy;if(tag==601)u.sell=!u.sell;if(tag==602)u.localFirst=!u.localFirst;
-        if(tag==603)u.depth=(u.depth+1)%3;
+        if(tag==603){u.depth=(u.depth+1)%3;u.automaticDepth=false;}
+        if(tag==630)u.automaticDepth=!u.automaticDepth;
+        if(tag>=631&&tag<=633)u.catalogGroup=tag-631;
+        if(tag==634){u.filter=!u.filter;u.page=0;}
+        if(tag>=640&&tag<=642){
+            u.sync(g.graph,engine->district,engine->trafficSim.topology);
+            u.inspect(utilityKey,tag-640,engine->district);
+            u.layer=2+2*(tag-640);u.painted=-1;engine->growth.layer=0;
+            engine->industry.layer=engine->economy.layer=0;
+            layerText.text=CAString(u.diagnosis.c_str());layerText.hidden=NO;[self closeFinance];return;
+        }
         if(tag==604)u.replacement=!u.replacement;
         if(tag==605)u.continuous=!u.continuous;
         if(tag>=610&&tag<=612){g.services^=(1u<<(tag-610));u.autoMask=g.services;[NSUserDefaults.standardUserDefaults setInteger:u.autoMask forKey:@"autoNetworks"];}

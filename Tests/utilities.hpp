@@ -59,6 +59,15 @@ inline void utilityTests(const ca::Surface &surface){
     auto tick=[&](){p.minute+=15;e.now=p.minute;sys.tick(g,e,p,d,sim,market);assert(e.total()==e.initial);};
     tick();
     assert(home.got[0]>0&&home.got[1]>0&&home.got[2]>0&&sys.stats.treated>0);
+    for(int c=0;c<3;c++){sys.inspect(1,c,d);assert(sys.inspection.size()>1);}
+    {
+        u::Run test{roadAt(-640),roadAt(-590),u::Pipe};
+        auto q=roadAt(-615);q.y-=4;
+        sys.surface=&surface;sys.crossings={{q,q,1}};
+        assert(sys.validateRun(test,d,g));
+        assert(!sys.plan(test,d,g)&&test.depth==2);
+        sys.crossings.clear();
+    }
     assert(sys.stats.pumped>sys.stats.served[1]&&sys.stats.stored>0&&sys.stats.bought==0);
     assert(fuel.incoming[trade::NaturalGas]>0&&!fuel.qty[trade::NaturalGas]);
     assert(d.lots.at(7).meter.rate==0);
@@ -95,7 +104,9 @@ inline void utilityTests(const ca::Surface &surface){
     e.funding(3,100);d.lots.at(2).meter.enabled=true;
     sys.runs.clear();g.edges[0].services=6;sys.changed=true;tick();assert(!home.got[0]);
     assert(sys.install({d.lots.at(2).streetGate,d.lots.at(1).streetGate,u::Cable},d,g,e));
-    sys.tariffs[0][0]=12;sys.subsidy[0]=50;tick();
+    sys.sync(g,d,sim.topology);sys.inspect(1,0,d);
+    assert(sys.awaitingFlow&&sys.inspection.size()>1&&u::affected(sys,0)>0);
+    sys.tariffs[0][0]=12;sys.subsidy[0]=50;tick();assert(!sys.awaitingFlow);
     assert(home.got[0]>0&&home.bill[0]>0&&e.month.lines[money::Discount]<0);
     auto balance=e.cash;sys.tick(g,e,p,d,sim,market);assert(e.cash==balance);
     auto edges=sys.net.arcs.size();sys.changed=true;sys.sync(g,d,sim.topology);assert(sys.net.arcs.size()==edges);
@@ -141,9 +152,15 @@ inline void utilityTests(const ca::Surface &surface){
     acc.design.plant=u::Well;acc.center=d.lots.at(3).center;acc.meter={};
     auto &aquifer=sys.terrain[u::cell(acc.center)];aquifer.maxVolume=aquifer.aquifer=.05f;
     sys.changed=true;tick();assert(aquifer.aquifer>=0&&sys.stats.pumped*.25f<=.0501f);
+    acc.meter.enabled=false;
+    aquifer.maxVolume=aquifer.aquifer=100;
+    tick();assert(d.lots.at(3).meter.rate>0&&home.got[1]>0);
+    g.edges[0].services=5;sys.changed=true;tick();assert(!home.got[1]&&home.got[0]>0);
+    g.edges[0].services=7;sys.changed=true;tick();assert(home.got[1]>0);
     sys.autoMask=4;g.edges.front().corridor=1;
+    sys.automaticDepth=false;sys.depth=2;
     auto section=u::archive(sys,g,d,e);
     assert(u::restore(section,restored,g,d,e)&&restored.autoMask==4&&g.edges.front().corridor==1);
-    assert(restored.lifetime.steps==sys.lifetime.steps);
+    assert(restored.lifetime.steps==sys.lifetime.steps&&!restored.automaticDepth&&restored.depth==2);
     puts("Utilities | demolition, frontage, auto lines, meters, fuel delivery, HV, trade, tank, sewage, outages, finance OK");
 }

@@ -28,8 +28,13 @@ inline void migrationTests(const ca::Surface &s){
             for(int j=0;j<5;j++)sim.advance(s,.1f,{});
             p.advance(sim,d,.5,{});
             if(i==699)first=p.arrivedFamilies;
+            for(auto &v:sim.agents)if(p.pending.count(v.person)){
+                assert(!v.foot&&v.externalTaxi&&v.passengers>0);
+                assert(!sim.net.lanes[v.route.front()].foot);
+            }
         }
-        assert(first>0&&p.arrivedFamilies>first);
+        if(!rate){assert(!p.arrivedFamilies&&p.pending.empty());return 0;}
+        assert(first>0&&p.arrivedFamilies>first&&p.taxiArrivals==p.arrivedFamilies);
         for(auto &entry:p.places){
             auto &a=entry.second;assert(a.occupied+a.reserved<=a.capacity&&int(a.families.size())+a.waiting<=a.apartments);
         }
@@ -37,7 +42,8 @@ inline void migrationTests(const ca::Surface &s){
         return p.arrivedFamilies;
     };
     run(100,true,true);
+    run(0,true,false);run(50,true,false);run(100,true,false);run(200,true,false);run(500,true,false);
     int slow=run(25,false,false),fast=run(300,true,false);
     assert(fast>slow&&slow==run(25,true,false));
-    printf("Migration | 3200 min on foot at 25 / 300 percent: %d / %d families | display independent, expiry, 3200 minutes OK\n",slow,fast);
+    printf("Migration | 3200 min by external taxi at 25 / 300 percent: %d / %d families | display independent, expiry, 3200 minutes OK\n",slow,fast);
 }

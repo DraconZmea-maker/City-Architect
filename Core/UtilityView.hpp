@@ -93,6 +93,22 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
             for(float sign:{-1.f,1.f})segment(mid+dir*2,mid-dir+road::side(dir)*sign*1.6f,.37f,{1,1,1},19);
         }
     }
+    if(underground){
+        for(size_t j=0;j<u.inspection.size();j++){
+            auto at=[&](size_t i){V p=u.net.nodes[u.inspection[i]].p;p.y=s.ground(p.x,p.z)+4;return p;};
+            V p=at(j);
+            if(j)segment(at(j-1),p,.9f,{.4f,1,.76f},19);
+            if(!j||j+1==u.inspection.size()){
+                a.face(p,{1,0,0});a.part({0,0,0},{3,6,3},j?V{1,1,1}:V{.4f,1,.76f},19,city::Tube);
+            }
+        }
+        if(u.tool==High||u.tool==HighCable||u.layer==2)for(float side:{-2047.f,2047.f})for(int i=-7;i<=7;i++)for(int axis:{0,1}){
+            V p=axis?V{side,0,256.f*i}:V{256.f*i,0,side};
+            if(!near(p,30))continue;
+            p.y=max(0.f,s.ground(p.x,p.z));a.face(p,{1,0,0});
+            a.part({0,2,0},{3,20,3},{1,.82f,.12f},19,city::Tube);
+        }
+    }
     if(u.tool>=0&&u.start){
         a.face(*u.start,{1,0,0});a.part({0,2,0},{2,4,2},{.3f,1,.62f},19,city::Tube);
         if(u.end)line(*u.start,*u.end,lines[u.tool].channel,false,{.3f,1,.62f},true);
@@ -107,7 +123,10 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
             auto &node=u.net.nodes[n];V p=node.p;
             p.y=s.ground(p.x,p.z)+1;
             a.face(site.center,site.back);
-            a.part({0,.32f,0},{site.width,.23f,site.depth},{.23f,.31f,.39f},19);
+            for(float side:{-1.f,1.f}){
+                a.part({side*site.width*.5f,.32f,0},{.22f,.13f,site.depth},{.7f,.85f,.88f},19);
+                a.part({0,.32f,side*site.depth*.5f},{site.width,.13f,.22f},{.7f,.85f,.88f},19);
+            }
             a.face(p,site.back);
             a.part({0,0,0},{2.5f,2,2.5f},node.arcs.empty()?V{1,.14f,.06f}:palette[c],19,city::Tube);
         }

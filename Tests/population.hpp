@@ -82,7 +82,7 @@ inline void populationTests(const ca::Surface &s){
         if(i%10==0){
             for(auto &family:pop.families)assert(family.away>=0&&family.away<=family.cars);
             queue=max(queue,sim.stats.queued);walk=max(walk,sim.stats.walking);cars=max(cars,sim.stats.moving);
-            for(auto &v:sim.agents)if(v.step!=traffic::Done)assert(pop.alive(v.person)||pop.pending.count(v.person));
+            for(auto &v:sim.agents)if(v.step!=traffic::Done)assert(pop.alive(v.person)||pop.pending.count(v.person)||(v.externalTaxi&&!v.passengers&&!v.person));
             visible.collect(sim,orbit.frame(s,2));
             for(auto &item:visible.visiblePeople){
                 assert(!pop.people[item.second].name().empty());

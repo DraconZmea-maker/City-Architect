@@ -84,7 +84,39 @@ struct System {
     int last=-1,painted=-1;
     float maintenance=0,importFraction=0,exportFraction=0;
     int accidentRate=100,autoMask=7;
-    bool continuous=true,replacement=false;
+    bool continuous=true,replacement=false,automaticDepth=true;
+    int catalogGroup=0,filter=0;
+    const Surface *surface=nullptr;
+    vector<int> inspection;
+    string diagnosis;
+    Key inspected=0;int inspectedChannel=0;
+    bool awaitingFlow=false;
+    struct Obstacle {V a,b;int kind;};
+    vector<Obstacle> crossings;
+    float groundAt(V p)const{return surface?surface->ground(p.x,p.z):Surface::height(p.x,p.z);}
+    const char *obstruction(const Run &r,V a,V b,int kind,float radius)const{
+        // Sample actual cover at the crossing. Endpoint elevation is unrelated to burial.
+        int steps=max(1,int(ceil(road::flat(b-a)/max(1.f,radius))));
+        for(int i=0;i<=steps;i++){
+            V v=a+(b-a)*(float(i)/steps);
+            V q=r.a+(r.b-r.a)*road::fraction(road::horizontal(v),road::horizontal(r.a),road::horizontal(r.b));
+            if(road::flat(q-v)>radius)continue;
+            float cover=groundAt(v)-v.y;
+            if(cover<3||fabsf(cover-lines[r.type].depth-4*r.depth)>2.3f)continue;
+            return kind==1?"Пересечение с метро":kind==2?"Пересечение с ж/д тоннелем":"Пересечение с автотоннелем";
+        }
+        return nullptr;
+    }
+    const char *plan(Run &r,const District &d,const road::Graph &g)const{
+        const char *why=validateRun(r,d,g);
+        if(!why||!automaticDepth||r.type<0||r.type>=LineCount||lines[r.type].depth<0)return why;
+        int initial=r.depth;
+        for(int level=0;level<3;level++){
+            if(level==initial)continue;
+            r.depth=level;if(!validateRun(r,d,g))return nullptr;
+        }
+        r.depth=initial;return why;
+    }
     int window=3,metric=1,sortBy=0,page=0;bool producers=false;
     vector<Key> displayed;
     System(){
@@ -104,15 +136,14 @@ struct System {
                 auto &b=item.second;if(b.design.parking!=3||burial>6)continue;
                 if(road::flat(b.center-r.a-(r.b-r.a)*road::fraction(b.center,r.a,r.b))<16)return "Подземная парковка · измените глубину";
             }
-            for(auto &e:g.edges)for(V v:e.path){
-                V point=r.a+(r.b-r.a)*road::fraction(v,r.a,r.b);
-                if(road::flat(point-v)<e.frontage()&&v.y<point.y-3&&fabsf(point.y-burial-v.y)<2.5f)return "Тоннель · измените глубину";
-            }
+            for(auto &e:g.edges)for(size_t i=1;i<e.path.size();++i)
+                if(auto why=obstruction(r,e.path[i-1],e.path[i],0,e.frontage()))return why;
+            for(auto &c:crossings)if(auto why=obstruction(r,c.a,c.b,c.kind,3))return why;
         }
         return nullptr;
     }
     bool install(Run r,const District &d,const road::Graph &g,Economy &e){
-        if(validateRun(r,d,g)||!e.spend(r.quote(e),money::Networks))return false;
+        if(plan(r,d,g)||!e.spend(r.quote(e),money::Networks))return false;
         runs.push_back(r);changed=true;return true;
     }
     bool upgrade(int idx,int type,int level,const District &d,const road::Graph &g,Economy &e){
@@ -122,19 +153,55 @@ struct System {
         next.type=type;next.depth=lines[type].depth<0?0:level;
         if(old.type==next.type&&old.depth==next.depth)return false;
         runs.erase(runs.begin()+idx);
-        bool ok=!validateRun(next,d,g)&&e.spend(next.quote(e),money::Networks);
+        bool ok=!plan(next,d,g)&&e.spend(next.quote(e),money::Networks);
         runs.insert(runs.begin()+idx,ok?next:old);changed|=ok;return ok;
     }
     void resetTool(){start.reset();end.reset();selection=-1;}
     void sync(const road::Graph &g,District &d,uint64_t version){
         if(!changed&&generation==d.generation&&version==topology)return;
-        net.build(g,d,runs);generation=d.generation;topology=version;changed=false;painted=-1;
+        inspection.clear();diagnosis.clear();net.build(g,d,runs);awaitingFlow=true;generation=d.generation;topology=version;changed=false;painted=-1;
         clients.clear();plants.clear();alerts.clear();
         for(auto &it:net.ports){
             clients.push_back(it.first);
             if(d.lots.at(it.first).design.plant>=0)plants.push_back(it.first);
         }
         sort(clients.begin(),clients.end());sort(plants.begin(),plants.end());
+        // Retain a structural preview while the next metered interval is pending.
+        // Never bill, consume fuel or count this preview as delivered utility flow.
+        for(Key k:plants){
+            auto &site=d.lots.at(k);auto &m=site.meter;int t=site.design.plant;
+            if(!m.enabled)continue;
+            int c=group(t);
+            if(generator(t)||t==GridGate||(battery(t)&&m.stored>0)||
+               t==Well||riverIntake(t)||bore(t)||((t==Tank||t==Tower)&&m.stored>0)||sink(t))
+                net.feed({k,net.ports.at(k).point[high(t)?3:c],0,1,0,t==GridGate});
+        }
+        if(buy)for(int n:net.borders)if(net.nodes[n].supply<0)net.feed({0,n,0,1,0,true});
+        if(inspected)inspect(inspected,inspectedChannel,d);
+    }
+    void inspect(Key key,int c,const District &d){
+        inspected=key;inspectedChannel=c;
+        inspection.clear();diagnosis="Нет готовой точки подключения";
+        if(!net.ports.count(key)||!d.lots.count(key))return;
+        int n=net.ports.at(key).point[c];auto &m=d.lots.at(key).meter;
+        if(n<0||n>=int(net.nodes.size()))return;
+        inspection=net.pathToSupply(n,c,-2,true);
+        if(inspection.empty())inspection=net.pathToSupply(n,c);
+        if(inspection.empty()){
+            inspection.push_back(n);
+            if(net.nodes[n].arcs.empty())diagnosis="Разрыв у здания · подведите линию";
+            else if(net.sources.empty())diagnosis="Ждём расчёта · включите время";
+            else diagnosis=c==0?"Нет связи с генерацией · проверьте подстанцию":c==1?"Нет связи с работающим водозабором":"Нет связи с выпуском или очистными";
+            return;
+        }
+        auto &src=net.sources[net.nodes[inspection.front()].supply];
+        diagnosis=src.external?"Импорт":c==2?"Приём стоков":"Источник";
+        if(src.site&&d.lots.count(src.site)){
+            int t=d.lots.at(src.site).design.plant;
+            diagnosis+=" · ";diagnosis+=t<0?"ТЭЦ отходов":catalog[t].title;
+        }
+        if(awaitingFlow){diagnosis+=" · путь есть, ждём расчёта";return;}
+        diagnosis+=m.need[c]<.00001f?" · нет спроса":" · "+to_string(int(100*m.ratio(c)))+"%";
     }
     static int tier(const Site &s){
         int t=s.design.plant;
@@ -582,11 +649,13 @@ struct System {
         }
         e.transfer(e.cash,e.external,Money(maintenance),money::Operation);
         stats.cost+=Money(maintenance);maintenance-=floorf(maintenance);
-        record();painted=-1;
+        record();painted=-1;awaitingFlow=false;
+        if(inspected)inspect(inspected,inspectedChannel,d);
     }
     const char *warning(const Site &s,const Population &p,const Economy &e)const{
         auto &m=s.meter;int t=s.design.plant;
         if(!s.roadUID)return "Нет дорожного доступа";
+        if(awaitingFlow)return "Сеть изменена · включите время до следующего расчёта";
         if(!m.enabled)return "Отключено вручную";
         if(m.wear<60)return "Износ оборудования";
         if(t>=0&&(!m.funding||e.fund[group(t)+2]<50))return "Недостаточное финансирование";
@@ -622,25 +691,26 @@ struct System {
 }
 namespace ca::utility {
 inline int affected(const System &u,int remove){
-    auto &net=u.net;
-    vector<int> visited(net.nodes.size());
-    auto reach=[&](int origin,int mark){
-        vector<int> queue{origin};visited[origin]=mark;
-        for(size_t h=0;h<queue.size();h++){
-            int n=queue[h];
+    if(remove<0||remove>=int(u.runs.size()))return 0;
+    const auto &net=u.net;
+    int c=lines[u.runs[remove].type].channel%3;
+    vector<int> reached(net.nodes.size(),0);
+    for(int pass=1;pass<=2;pass++){
+        vector<int> q;
+        for(auto &src:net.sources)if(net.nodes[src.node].channel%3==c){
+            q.push_back(src.node);reached[src.node]|=pass;
+        }
+        for(size_t h=0;h<q.size();++h){
+            int n=q[h];
             for(int i:net.nodes[n].arcs){
-                auto &a=net.arcs[i];if(a.run==remove)continue;
-                int next=a.a==n?a.b:a.a;
-                if(!visited[next]){visited[next]=mark;queue.push_back(next);}
+                auto &e=net.arcs[i];if((pass==2&&e.run==remove)||e.cap<=0)continue;
+                int next=e.a==n?e.b:e.a;if(reached[next]&pass)continue;
+                reached[next]|=pass;q.push_back(next);
             }
         }
-    };
-    for(auto &a:net.arcs)if(a.run==remove){
-        reach(a.a,1);if(visited[a.b])return 0;
-        reach(a.b,2);
-        int n=0;for(auto &entry:net.ports)if(visited[entry.second.point[a.channel%3]])++n;
-        return n;
     }
-    return 0;
+    int result=0;
+    for(auto &entry:net.ports)if(reached[entry.second.point[c]]==1)++result;
+    return result;
 }
 }

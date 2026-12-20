@@ -56,7 +56,7 @@
             int found=0;
             for(auto &v:entries){
                 if(cityGroup&&v.section!=cityGroup)continue;
-                if(cityFilter&&v.section==1){int sub[]={1,1,2,3,4,5,6,7,5};if(sub[v.code/4]!=cityFilter)continue;}
+                if(cityFilter&&v.section==1){int sub[]={1,1,2,3,4,5,6,7,5};if(sub[v.plan.model/4]!=cityFilter)continue;}
                 if(cityDensity&&cityDensity!=v.density)continue;
                 NSString *title=str(v.name.c_str());BOOL star=[starIDs containsObject:@(v.code)];
                 if(cityQuery.length&&![title localizedCaseInsensitiveContainsString:cityQuery])continue;
@@ -184,6 +184,10 @@
                 row(str(v.model()),[NSString stringWithFormat:@"%.2f км · %d машин · %d мин.",v.length()*.001,v.count,v.interval]);
                 row(@"Загрузка / переполнения",[NSString stringWithFormat:@"%.1f%% / %d",100.*v.passengersAtStops/std::max(1.,double(v.stopsVisited)*v.capacity()),v.missed]);
                 row(@"Энергия и топливо",[NSString stringWithFormat:@"%.1f кВт·ч · %.1f л",v.power,v.litres]);
+                if(l.id==v.id)for(auto &vehicle:tr.cars)if(vehicle.line==v.id){
+                    row([NSString stringWithFormat:@"№%d · %@",vehicle.id,str(vehicle.phase(v))],
+                        [NSString stringWithFormat:@"%.0f км/ч · %zu пасс. · %d ед.",vehicle.speed*3.6,vehicle.passengers.size(),vehicle.cargo]);
+                }
                 if(l.id==v.id)for(size_t j=1;j<v.stops.size();++j){
                     int eta=-1;
                     for(auto &car:tr.cars)if(car.line==v.id&&car.leg<int(j)){

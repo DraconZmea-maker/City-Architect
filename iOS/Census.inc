@@ -123,6 +123,8 @@
         line(@"С начала игры",true);
         line([NSString stringWithFormat:@"Прибыло %d    ·    Уехало %d",s.in,s.out]);
         line([NSString stringWithFormat:@"Родилось %d    ·    Умерло %d",s.born,s.died]);
+        line([NSString stringWithFormat:@"Прирост · миграция %+d, естественный %+d",s.in-s.out,s.born-s.died]);
+        line([NSString stringWithFormat:@"Семей на авто %d · на такси %d",pop.carArrivals,pop.taxiArrivals]);
         line(@"Возрастные группы",true);
         NSArray *ages=@[@"Младенцы",@"Дети",@"Подростки",@"Молодёжь",@"Взрослые",@"Пожилые"];
         for(int i=0;i<6;i++)line([NSString stringWithFormat:@"%@     %d",ages[i],s.ages[i]]);

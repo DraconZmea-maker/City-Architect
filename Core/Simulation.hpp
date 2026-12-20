@@ -18,6 +18,7 @@ struct Agent {
     }
     uint32_t id=0,driverOf=0,person=0;
     uint32_t family=0,freight=0;int passengers=0,rig=-1;
+    bool externalTaxi=false;int pickupCount=0;vector<int> taxiRoute;
     Port onward;bool returning=false;int kind=0;
     bool foot=false,braking=false;
     Step step=Travel;
@@ -45,11 +46,30 @@ struct Simulation {
     Network net;
     Settings settings;
     Statistics stats;
-    vector<Agent> agents;
+    vector<Agent> agents,displaced;
+    // Keep ownership even when the underlying parking lot is redeveloped.
+    void rehouse(){
+        for(auto it=displaced.begin();it!=displaced.end();){
+            int slot=-1;float best=80;
+            for(auto &bay:net.spaces)if(!bay.owner&&!bay.dock){
+                float d=flat(bay.p-it->p);
+                if(d<best){best=d;slot=bay.entry.space;}
+            }
+            if(slot<0){++it;continue;}
+            auto &b=net.spaces[slot];b.owner=it->id;
+            it->p=b.p;it->heading=b.axis;it->goal=b.entry;it->step=Parked;
+            it->route={b.entry.track};it->hop=0;it->previous=-1;it->returning=false;it->driverOf=0;
+            agents.push_back(std::move(*it));it=displaced.erase(it);
+        }
+    }
     deque<Request> reroute;
     struct Event {uint32_t person;bool success;int space;};
     vector<Event> events;
     vector<pair<uint32_t,bool>> deliveries;
+    int findSlot(V p,uint64_t site)const{
+        for(auto &sp:net.spaces)if(!sp.dock&&sp.entry.site==site&&flat(sp.p-p)<.2f)return sp.entry.space;
+        return -1;
+    }
     int findSpace(V p,bool dock)const{
         for(auto &sp:net.spaces)if(!sp.owner&&sp.dock==dock&&flat(sp.p-p)<.2f)return sp.entry.space;
         return -1;
@@ -100,6 +120,7 @@ struct Simulation {
                     auto &sp=net.spaces[slot];sp.owner=a.id;a.goal=sp.entry;
                     a.route={sp.entry.track};a.hop=0;a.previous=-1;agents.push_back(std::move(a));
                 }else if(a.freight)deliveries.push_back({a.freight,false});
+                else if(a.family)displaced.push_back(std::move(a));
                 continue;
             }
             Port target=a.returning?a.onward:a.goal;
@@ -109,13 +130,21 @@ struct Simulation {
                 auto &bay=prior.spaces[target.space];int slot=findSpace(bay.p,bay.dock);
                 end=slot>=0?net.spaces[slot].entry:Port{};
             }
+            Port resume;vector<int> onward;
+            if(a.externalTaxi&&!a.taxiRoute.empty()&&end.track>=0){
+                for(auto boundary:net.outbound)if(!net.lanes[boundary.track].foot){
+                    onward=net.route(end,boundary);
+                    if(!onward.empty()){resume=boundary;break;}
+                }
+                if(a.pickupCount&&onward.empty()){events.push_back({a.person,false,-1});continue;}
+            }
             if(start.track>=0&&end.track>=0&&launch(start,end,a.kind,a.id,a.person)){
-                auto &next=agents.back();next.family=a.family;next.passengers=a.passengers;
+                auto &next=agents.back();next.onward=resume;next.taxiRoute=std::move(onward);next.externalTaxi=a.externalTaxi;next.pickupCount=a.pickupCount;next.family=a.family;next.passengers=a.passengers;
                 next.rig=a.rig;next.freight=a.freight;next.speed=a.speed;next.disabled=a.disabled;
             }else if(a.freight)deliveries.push_back({a.freight,false});
             else if(a.person)events.push_back({a.person,false,-1});
         }
-        index();
+        rehouse();index();
         background.assign(net.lanes.size(),0);
         generation=district.generation;
         stats={};
@@ -151,10 +180,12 @@ struct Simulation {
                 if(a.returning&&a.onward.space>=0)net.spaces[a.onward.space].owner=0;
                 if(a.freight)deliveries.push_back({a.freight,false});
                 else if(a.person&&a.step!=Parked)events.push_back({a.person,false,-1});
+                if(a.step==Parked&&a.family&&!a.returning)displaced.push_back(a);
                 a.person=0;
                 a.freight=0;a.step=Done;
             }
         }
+        rehouse();
     }
     bool occupied(V p,float radius,uint32_t ignore=0)const{
         for(auto &v:agents)if(!v.foot&&v.step!=Done&&v.id!=ignore&&flat(v.p-p)<radius&&fabsf(v.p.y-p.y)<3)return true;
@@ -202,6 +233,7 @@ struct Simulation {
     }
     void cancel(uint32_t person){
         for(auto &a:agents)if(a.step!=Done&&a.person==person){
+            if(a.step==Parked&&a.family&&!a.returning){a.driverOf=0;continue;}
             if(a.returning&&a.onward.space>=0)net.spaces[a.onward.space].owner=0;
             if(a.goal.space>=0)net.spaces[a.goal.space].owner=0;
             a.person=0;a.step=Done;
@@ -241,7 +273,7 @@ struct Simulation {
     }
     bool change(int k,int target){
         Agent &a=agents[k];auto &old=net.lanes[a.track()];auto &lane=net.lanes[target];
-        if(a.previous>=0||a.step!=Travel||a.foot||a.cooldown>0||old.edge!=lane.edge||old.from!=lane.from)return false;
+        if((a.externalTaxi&&a.next()<0)||a.previous>=0||a.step!=Travel||a.foot||a.cooldown>0||old.edge!=lane.edge||old.from!=lane.from)return false;
         if(net.lanes[target].reserved)return false;
         if(find(old.adjacent.begin(),old.adjacent.end(),target)==old.adjacent.end())return false;
         if(a.next()>=0&&find(lane.next.begin(),lane.next.end(),a.next())==lane.next.end())return false;
@@ -350,6 +382,12 @@ struct Simulation {
             a.steering=road::det(a.heading,heading);a.heading=heading;
             if(end-a.distance>.003f||!permit)return;
             if(a.next()<0){
+                if(a.externalTaxi&&!a.taxiRoute.empty()){
+                    if(a.pickupCount)a.passengers=a.pickupCount;
+                    else{events.push_back({a.person,true,-1});a.person=0;a.passengers=0;}
+                    a.route.swap(a.taxiRoute);a.taxiRoute.clear();a.goal=a.onward;
+                    a.hop=0;a.speed=0;a.wait=0;return;
+                }
                 if(a.unit)a.apron(a.pullOff,Entering,l);else if(a.goal.space>=0)parkingPath(a,true);else{a.step=Done;finished++;}
                 return;
             }
