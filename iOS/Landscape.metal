@@ -83,7 +83,7 @@ fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]]
     if(f.up.w>0 && in.land>.5){
         uint2 cellIndex=uint2(clamp((in.world.xz+2048.0f)/128.0f,float2(0.0f),float2(31.0f)));
         float v=float(deposits[cellIndex.x+32*cellIndex.y])/255.0;
-        c=mix(c*.44,mix(float3(.12,.46,.54),float3(1,.75,.13),v),v>0?.76:0.);
+        c=mix(c*.44,mix(float3(.12,.46,.54),float3(1,.75,.13),v),v>0?f.up.w:0.);
     }
     if(f.forward.w>0&&in.land>.5){
         float2 gridDist=abs(fract(in.world.xz/8+.5)-.5)*8;
@@ -115,6 +115,8 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
     float shine=pow(saturate(dot(ray,f.light.xyz)),220.0)*sunlit;
     float3 c=bed*(.19+.81*f.sun.w)*(.66+.34*sunlit);
     c=mix(c,reflected,.235+.68*pow(saturate(1-dot(v,n)),3.0));
+    float foam=(1.0-smoothstep(.03,1.75,in.tint.x))*smoothstep(-.2,.9,wave.x*.6+wave.y*.5);
+    c=mix(c,float3(.72,.93,.91)*(.28+.72*f.sun.w),.48*foam);
     c+=float3(1,.902,.684)*shine*(.25+.72*f.sun.w);
     return float4(haze(c,in.world,f),f.eye.w<0?.24:1.0);
 }

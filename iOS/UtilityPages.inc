@@ -27,11 +27,11 @@
             button([NSString stringWithFormat:@"Уровень %d · кабель %d м, вода %d м, стоки %d м",1+u.depth,1+4*u.depth,2+4*u.depth,3+4*u.depth],603);y+=47;
             for(int i=0;i<7;i++){
                 auto &v=ca::utility::lines[i];
-                button([NSString stringWithFormat:@"%s · %d %@ · %.1f ₽/м",v.name,v.cap,v.channel%3?@"м³/ч":@"кВт",(v.price+(v.depth>0?u.depth*2:0))*e.factor()/100.],500+i);y+=46;
+                button([NSString stringWithFormat:@"%@ · %d %@ · %.1f ₽/м",CAString(v.name),v.cap,v.channel%3?@"м³/ч":@"кВт",(v.price+(v.depth>0?u.depth*2:0))*e.factor()/100.],500+i);y+=46;
             }
             button(@"Снести ручной участок",507);y+=46;
             for(auto &a:u.net.arcs)if(a.run>=0&&a.run<int(u.runs.size())){
-                auto &r=u.runs[a.run];row([NSString stringWithFormat:@"%s · %.0f м · %.0f%%",ca::utility::lines[r.type].name,r.length(),r.condition],flow(a.use,a.cap));
+                auto &r=u.runs[a.run];row([NSString stringWithFormat:@"%@ · %.0f м · %.0f%%",CAString(ca::utility::lines[r.type].name),r.length(),r.condition],flow(a.use,a.cap));
             }
         }else if(financeTab==23){
             note(@"Финансирование служб · 100% соответствует обычному режиму");
@@ -82,7 +82,7 @@
             for(int i=0;i<std::min(80,int(u.alerts.size()));i++){
                 if(!engine->district.lots.count(u.alerts[i]))continue;
                 auto &site=engine->district.lots.at(u.alerts[i]);
-                button([NSString stringWithFormat:@"%s · %s",site.design.plant<0?ca::city::types[site.kind].title:ca::utility::catalog[site.design.plant].title,u.warning(site,p,e)],900+i);y+=46;
+                button([NSString stringWithFormat:@"%@ · %@",CAString(site.design.plant<0?ca::city::types[site.kind].title:ca::utility::catalog[site.design.plant].title),CAString(u.warning(site,p,e))],900+i);y+=46;
             }
         }else if(engine->district.lots.count(utilityKey)&&engine->district.lots.at(utilityKey).design.plant>=0){
             auto &site=engine->district.lots.at(utilityKey);int t=site.design.plant;

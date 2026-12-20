@@ -1,0 +1,376 @@
+#pragma once
+#include "CivicView.hpp"
+#include <string>
+namespace ca::metro {
+using life::Key;
+using life::Id;
+using civic::World;
+using road::flat;
+using traffic::Trace;
+constexpr int speeds[]={12,14,16,23,32,8,90};
+constexpr int seats[]={40,75,4,150,210,90,120};
+constexpr const char *modes[]={"Автобус","Трамвай","Такси","Метро","Поезд","Судно","Самолёт"};
+constexpr V colors[]={{.12f,.63f,.99f},{1,.27f,.1f},{.98f,.77f,.06f},{.49f,.31f,.96f},{.15f,.76f,.46f},{.12f,.84f,.87f},{.93f,.41f,.68f}};
+inline int project(World w,Key k){
+    auto it=w.d.lots.find(k);return it==w.d.lots.end()?-1:it->second.design.project;
+}
+inline V gate(World w,Key k){return w.p.places.at(k).p;}
+inline bool usable(World w,Key k){
+    if(!w.p.places.count(k)||!w.d.lots.count(k))return false;
+    auto &a=w.p.places.at(k);auto &b=w.d.lots.at(k);
+    return a.edge>=0&&!a.closed&&(!a.jobs||!a.workers.empty())&&b.meter.reliability>.12f&&b.meter.enabled;
+}
+inline Trace street(World w,const Surface &s,Key a,Key b){
+    Trace out;
+    if(!w.p.places.count(a)||!w.p.places.count(b))return out;
+    auto j=w.p.routes.best(w.sim.net,w.p.places.at(a),w.p.places.at(b),false);
+    if(!j)return out;
+    out.add(gate(w,a));
+    for(size_t t=0;t<j.path.size();t++){
+        auto &l=w.sim.net.lanes[j.path[t]];
+        float from=t?0:j.from.d,to=t+1==j.path.size()?j.to.d:l.length();
+        out.add(l.pos(from));
+        for(size_t i=0;i<l.p.size();i++)if(l.ds[i]>from&&l.ds[i]<to)out.add(l.p[i]);
+        out.add(l.pos(to));
+        if(t+1<j.path.size()){
+            auto turn=w.sim.net.turn(j.path[t],j.path[t+1],s);
+            for(V q:turn.p)out.add(q);
+        }
+    }
+    out.add(gate(w,b));return out;
+}
+inline bool berth(const Surface &s,V &p){
+    float best=92;V hit{};
+    for(int j=0;j<32;j++){
+        float a=j*pi/16;
+        for(float d=0;d<best;d+=4){
+            V q=p+V{cosf(a),0,sinf(a)}*d;
+            if(s.ground(q.x,q.z)<-1.6f){best=d;hit=q;break;}
+        }
+    }
+    if(best>=92)return false;
+    p={hit.x,.3f,hit.z};return true;
+}
+struct Strip {Key hub=0;V a{},b{},apron{};};
+struct Line {
+    int id=0,mode=0,color=0,count=1,interval=20,fare=15,period=0,variant=1,last=-5000;
+    bool enabled=true,shared=false;
+    string name;
+    vector<Key> stops; // depot, service stops, implicit return to depot
+    vector<Trace> legs;
+    vector<V> bends;
+    int trips=0,riders=0,freight=0,transfers=0,wait=0,minutes=0;
+    long long earned=0,expense=0;
+    int capacity()const{return mode==2?4:seats[mode]*(variant+1)/2;}
+    bool scheduled(int t)const{return enabled&&(period==0||((t%1440>=360&&t%1440<1320)?1:2)==period);}
+};
+struct RideLeg {int first;Key second,from;};
+struct Rider {
+    Key target=0,stop=0;
+    int since=0,vehicle=0,boarded=0;
+    life::Activity purpose=life::Home;
+    vector<RideLeg> legs;
+};
+struct Vehicle {
+    int id=0,line=0,leg=0,hold=0;
+    float distance=0,prior=0;
+    vector<Id> passengers;
+    int good=-1,cargo=0;
+    Key recipient=0;
+};
+struct Transit {
+    map<int,Line> lines;
+    map<Key,Strip> strips;
+    vector<Vehicle> cars;
+    unordered_map<Id,Rider> riders;
+    map<Key,int> waiting;
+    int nextLine=1,nextCar=1,lastTick=-1,epoch=-1;
+    bool feeder=false;
+    string error;
+    double routeMs=0;
+    bool build(Line &l,World w,const Surface &s){
+        auto begin=chrono::steady_clock::now();
+        auto fail=[&](const char *why){error=why;return false;};
+        if(l.mode<0||l.mode>6||l.stops.size()<3||l.stops.size()>48)return fail("Нужны депо и минимум две остановки");
+        vector<Trace> paths;
+        for(size_t i=0;i<l.stops.size();++i){
+            Key a=l.stops[i],b=l.stops[(i+1)%l.stops.size()];
+            int k=project(w,a);
+            if(a==b||!w.p.places.count(a)||!w.p.places.count(b)||k<0||list[k].group!=Bus+l.mode||
+               (!i?!depot(k):!station(k)))return fail("Проверьте тип, готовность и порядок объектов");
+            V x=gate(w,a),y=gate(w,b);Trace r;
+            if(l.mode==0||l.mode==2||(l.mode==1&&l.shared))r=street(w,s,a,b);
+            else if(l.mode==5){
+                if(!berth(s,x)||!berth(s,y))return fail("Нужна глубокая вода в пределах 92 м");
+                auto water=[&](V u,V v){
+                    int n=max(1,int(ceil(flat(v-u)/3)));
+                    for(int t=0;t<=n;t++){
+                        V q=u+(v-u)*(float(t)/n);
+                        if(s.ground(q.x,q.z)>-.7f)return false;
+                        r.add(q);
+                    }
+                    return true;
+                };
+                if(!water(x,y)){
+                    r={};V u=x;
+                    int n=max(2,int(fabsf(y.z-x.z)/5));
+                    for(int t=0;t<=n;t++){
+                        float z=x.z+(y.z-x.z)*float(t)/n;V v{Surface::river(z),.3f,z};
+                        if(!water(u,v))return fail("Нет судоходного пути");
+                        u=v;
+                    }
+                    if(!water(u,y))return fail("Причал отделён сушей");
+                }
+            }else if(l.mode==6){
+                if(!strips.count(a)||!strips.count(b))return fail("Задайте ВПП и перрон для каждого узла");
+                auto &u=strips.at(a);auto &v=strips.at(b);
+                auto high=[](V q){return V{q.x,530,q.z};};
+                r.add(x);r.add(u.apron);r.add(u.a);r.add(u.b);
+                r.add(high(u.b+unit(u.b-u.a)*370));r.add(high(v.a-unit(v.b-v.a)*370));
+                r.add(v.a);r.add(v.b);r.add(v.apron);r.add(y);
+            }else{
+                auto height=[&](int t){return t==Elevated?9.f:t==SurfaceStop?0.f:l.mode==3?-13.f:l.mode==4&&l.shared?8.f:0.f;};
+                V c=i<l.bends.size()&&flat(l.bends[i])>.1f?l.bends[i]:(x+y)*.5f;
+                int n=max(3,int((flat(c-x)+flat(y-c))/5));
+                for(int j=0;j<=n;j++){
+                    float t=float(j)/n;
+                    V q=x*((1-t)*(1-t))+c*(2*t*(1-t))+y*(t*t);
+                    float h=s.ground(q.x,q.z),z=mix(height(k),height(project(w,b)),t);
+                    q.y=(z<0?h:max(0.f,h))+z+.17f;
+                    if(h<0&&z==0)q.y=5;
+                    r.add(q);
+                }
+            }
+            if(r.length()<3)return fail("Нет связного маршрута между остановками");
+            paths.push_back(std::move(r));
+        }
+        l.legs=std::move(paths);error.clear();
+        routeMs+=chrono::duration<double,milli>(chrono::steady_clock::now()-begin).count();
+        return true;
+    }
+    bool serves(Key key)const{
+        for(auto &entry:lines){
+            auto &stops=entry.second.stops;
+            if(find(stops.begin(),stops.end(),key)!=stops.end())return true;
+        }
+        return false;
+    }
+    long long price(const Line &l)const{
+        if(l.mode!=1&&l.mode!=3&&l.mode!=4)return 0;
+        auto found=lines.find(l.id);
+        // Keep track already paid for when editing fares, fleet or timetable.
+        long long cost=0;
+        for(size_t i=0;i<l.legs.size();i++){
+            const auto &path=l.legs[i];
+            bool reused=false;
+            if(found!=lines.end()&&found->second.mode==l.mode){
+                auto &old=found->second;
+                for(size_t j=0;j<old.stops.size();++j){
+                    if(l.stops[i]!=old.stops[j]||l.stops[(i+1)%l.stops.size()]!=old.stops[(j+1)%old.stops.size()])continue;
+                    auto &prev=old.legs[j];
+                    if(prev.p.size()==path.p.size()&&equal(path.p.begin(),path.p.end(),prev.p.begin(),[](V a,V b){
+                        return flat(a-b)<.01f&&fabsf(a.y-b.y)<.01f;
+                    })){reused=true;break;}
+                }
+            }
+            if(!reused)cost+=int(path.length())*(l.mode==3?94:27);
+        }
+        return cost;
+    }
+    bool commit(Line l,World w,const Surface &s){
+        if(!build(l,w,s))return false;
+        int k=project(w,l.stops[0]);
+        int size=0;for(auto &it:lines)if(it.first!=l.id&&it.second.stops.front()==l.stops.front())size+=it.second.count;
+        if(l.count+size>list[k].capacity){error="Не хватает мест в депо";return false;}
+        if(l.id&&busy(l.id)){error="Отключите линию и дождитесь возврата машин";return false;}
+        long long cost=price(l);
+        if(!w.e.afford(cost)){error="Не хватает денег на пути";return false;}
+        w.e.transfer(w.e.cash,w.e.external,cost,money::Road,l.stops.front());
+        if(!l.id)l.id=nextLine++;
+        if(l.name.empty())l.name=string(modes[l.mode])+" №"+to_string(l.id);
+        lines[l.id]=std::move(l);return true;
+    }
+    bool busy(int id)const{
+        for(auto &c:cars)if(c.line==id)return true;
+        for(auto &it:riders)for(auto &leg:it.second.legs)if(leg.first==id)return true;
+        return false;
+    }
+    bool active(const Line &l,World w)const{
+        if(!l.scheduled(w.now())||!w.e.fund[budgets[Bus+l.mode]])return false;
+        for(Key k:l.stops)if(!usable(w,k))return false;
+        return true;
+    }
+    bool walk(World w,life::Citizen &p,Key to,life::Activity goal,V eye){
+        feeder=w.p.onlyWalk=true;bool ok=w.p.start(p,to,goal,w.sim,eye);feeder=w.p.onlyWalk=false;return ok;
+    }
+    bool choose(World w,life::Citizen &p,Key to,life::Activity purpose,V eye){
+        if(feeder||lines.empty()||riders.count(p.id)||p.family>=w.e.budgets.size())return false;
+        auto &a=w.p.places.at(p.where);auto &b=w.p.places.at(to);
+        if(flat(a.p-b.p)<85)return false;
+        auto begin=chrono::steady_clock::now();
+        struct Choice {float score=1e8f;Key start=0;vector<RideLeg> legs;};
+        map<Key,Choice> best;
+        auto walkCost=[&](Key x,Key y)->float{
+            if(x==y)return 0;
+            if(flat(gate(w,x)-gate(w,y))>170)return 1e9f;
+            return w.p.routes.best(w.sim.net,w.p.places.at(x),w.p.places.at(y),true).seconds;
+        };
+        vector<Line*> available;
+        for(auto &it:lines)if(active(it.second,w)){
+            auto &l=it.second;available.push_back(&l);
+            for(size_t i=1;i<l.stops.size();i++){
+                Key k=l.stops[i];float cost=walkCost(p.where,k);
+                if(cost<best[k].score)best[k]={cost,k,{}};
+            }
+        }
+        // Relax ordered stops. A transfer requires a reachable pedestrian link.
+        for(int pass=0;pass<3;++pass){
+            auto prior=best;
+            for(auto l:available)for(size_t i=1;i+1<l->stops.size();i++){
+                Key k=l->stops[i];Choice src;
+                for(auto &entry:prior){
+                    if((entry.second.legs.empty()&&entry.first!=k)||entry.second.score>=src.score)continue;
+                    float cost=entry.second.score+walkCost(entry.first,k);
+                    if(cost<src.score){src=entry.second;src.score=cost;}
+                }
+                if(!src.start||waiting[k]>=list[project(w,k)].capacity)continue;
+                float t=src.score+l->interval*.25f+l->fare*.38f+waiting[k]*.5f;
+                for(size_t j=i+1;j<l->stops.size();j++){
+                    t+=l->legs[j-1].length()/speeds[l->mode]+2;
+                    auto &dst=best[l->stops[j]];
+                    if(t>=dst.score)continue;
+                    dst=src;dst.score=t;dst.legs.push_back({l->id,l->stops[j],k});
+                }
+            }
+        }
+        float score=w.p.routes.best(w.sim.net,a,b,true).seconds;
+        if(w.p.families[p.family].cars)score=min(score,flat(a.p-b.p)/9+64);
+        Choice out;
+        for(auto &it:best)if(!it.second.legs.empty()){
+            float t=it.second.score+walkCost(it.first,to);if(t<score){score=t;out=it.second;}
+        }
+        routeMs+=chrono::duration<double,milli>(chrono::steady_clock::now()-begin).count();
+        if(out.legs.empty())return false;
+        int amount=0;for(auto leg:out.legs)amount+=lines.at(leg.first).fare;
+        if(w.e.budgets[p.family].cash<amount||!walk(w,p,out.start,life::Visit,eye))return false;
+        p.inTransit=true;riders[p.id]={to,out.start,w.now(),0,0,purpose,out.legs};++waiting[out.start];
+        return true;
+    }
+
+    void stopAt(World w,Line &l,Vehicle &v,V eye){
+        Key k=l.stops[v.leg];
+        auto &pop=w.p;
+        for(auto it=v.passengers.begin();it!=v.passengers.end();){
+            Id id=*it;
+            if(!pop.alive(id)||!riders.count(id)){it=v.passengers.erase(it);continue;}
+            auto &r=riders.at(id);
+            if(r.legs.front().second!=k){++it;continue;}
+            it=v.passengers.erase(it);
+            auto &p=pop.people[id];p.where=k;p.moving=false;p.target=0;
+            l.minutes+=w.now()-r.boarded;
+            r.legs.erase(r.legs.begin());r.vehicle=0;r.since=w.now();
+            if(r.legs.empty()){
+                Key dest=r.target;auto goal=r.purpose;p.inTransit=false;riders.erase(id);
+                walk(w,p,dest,goal,eye);
+            }else{
+                r.stop=r.legs.front().from;
+                if(walk(w,p,r.stop,life::Visit,eye)){++waiting[r.stop];++l.transfers;}
+                else{p.inTransit=false;riders.erase(id);}
+            }
+        }
+        if(!v.leg)return;
+        if(v.cargo&&k==v.recipient&&w.e.firms.count(k)){
+            auto &f=w.e.firms.at(k).goods;f.incoming[v.good]-=v.cargo;f.qty[v.good]+=v.cargo;
+            l.freight+=v.cargo;v.cargo=0;
+        }
+        if(l.mode>=4&&!v.cargo&&v.leg+1<int(l.stops.size())&&w.e.firms.count(k)){
+            Key dest=l.stops[v.leg+1];
+            if(freightHub(project(w,k))&&freightHub(project(w,dest))&&w.e.firms.count(dest)){
+                auto &from=w.e.firms.at(k).goods,&to=w.e.firms.at(dest).goods;
+                for(int g=0;g<trade::Count;g++){
+                    if(!trade::accepts(to.recipe,g))continue;
+                    int n=min({from.available(g)-to.available(g),to.free(),l.capacity()/4})/2;
+                    if(n<=0||!to.hold(g,n))continue;
+                    from.consume(g,n);v.good=g;v.cargo=n;v.recipient=dest;break;
+                }
+            }
+        }
+        if(!waiting[k])return;
+        for(auto &entry:riders){
+            auto &r=entry.second;Id id=entry.first;
+            if(r.vehicle||r.stop!=k||r.legs[0].first!=l.id||!pop.alive(id))continue;
+            auto &p=pop.people[id];
+            if(p.moving||p.where!=k||p.caseID||p.family>=w.e.budgets.size())continue;
+            auto &h=w.e.budgets.at(p.family);
+            if(h.cash<l.fare||int(v.passengers.size())>=l.capacity())continue;
+            w.e.transfer(h.cash,w.e.cash,l.fare,money::Sale,k);h.travel+=l.fare;
+            l.earned+=l.fare;++l.riders;l.wait+=w.now()-r.since;
+            --waiting[k];r.vehicle=v.id;r.boarded=w.now();v.passengers.push_back(id);
+            p.mode=l.mode==2?life::Cab:life::Transit;p.moving=true;p.started=w.now();p.target=r.legs.front().second;
+        }
+    }
+    void tick(World w,const Surface &s,V eye){
+        if(w.now()==lastTick)return;
+        lastTick=w.now();
+        if(epoch!=int(w.sim.topology)){
+            epoch=int(w.sim.topology);
+            for(auto &it:lines)if(!build(it.second,w,s))it.second.enabled=false;
+        }
+        for(auto it=riders.begin();it!=riders.end();){
+            auto &r=it->second;
+            auto &p=w.p;
+            if(!p.alive(it->first)||p.people[it->first].caseID||(!r.vehicle&&(!p.places.count(r.stop)||w.now()-r.since>360))){
+                if(!r.vehicle&&waiting[r.stop]>0)--waiting[r.stop];
+                if(p.alive(it->first))p.people[it->first].inTransit=false;
+                it=riders.erase(it);continue;
+            }
+            auto &q=p.people[it->first];
+            if(!r.vehicle&&!q.moving&&q.where==r.stop)q.until=w.now()+45;
+            ++it;
+        }
+        map<int,int> busyCount;map<pair<Key,Key>,int> blocks;
+        for(auto &v:cars){
+            ++busyCount[v.line];auto &l=lines.at(v.line);
+            if(v.distance>0)blocks[minmax(l.stops[v.leg],l.stops[(v.leg+1)%l.stops.size()])]=v.id;
+        }
+        for(auto &it:lines){
+            auto &l=it.second;
+            if(!active(l,w)||w.now()-l.last<l.interval)continue;
+            Key depotKey=l.stops.front();
+            int allot=min(l.count,int(w.p.places.at(depotKey).workers.size())*2);
+            if(busyCount[l.id]>=min(allot,(l.count*w.e.fund[budgets[Bus+l.mode]]+99)/100))continue;
+            if(l.mode==2&&!waiting[l.stops[1]])continue;
+            long long price=0;for(auto &r:l.legs)price+=int(1+r.length()*(l.mode==6?.3f:.04f)*(l.variant+1));
+            if(!w.e.afford(price))continue;
+            if(l.mode==6){
+                Key fuel=0;
+                for(auto &site:w.d.lots)if(site.second.design.project==AirFuel&&flat(site.second.center-gate(w,depotKey))<250&&w.e.firms.count(site.first)
+                    &&w.e.firms.at(site.first).goods.consume(trade::Fuel,2)){fuel=site.first;break;}
+                if(!fuel)continue;
+            }
+            w.e.transfer(w.e.cash,w.e.external,price,money::Operation,depotKey);l.expense+=price;
+            l.last=w.now();Vehicle v;v.id=nextCar++;v.line=l.id;cars.push_back(v);
+        }
+        for(auto it=cars.begin();it!=cars.end();){
+            auto &v=*it;auto &l=lines.at(v.line);
+            v.prior=v.distance;
+            if(v.hold>0){--v.hold;++it;continue;}
+            Key from=l.stops[v.leg],to=l.stops[(v.leg+1)%l.stops.size()];
+            auto block=minmax(from,to);int &owner=blocks[block];
+            if(owner&&owner!=v.id){++it;continue;}
+            owner=v.id;
+            auto &path=l.legs[v.leg];float speed=speeds[l.mode]*(.8f+.2f*l.variant);
+            if(l.mode==6&&(v.distance<85||path.length()-v.distance<85))speed=6;
+            if(l.mode<=2){
+                V pos=path.pos(v.distance);
+                for(auto &a:w.sim.agents)if(!a.foot&&a.step==traffic::Travel&&flat(a.p-pos)<12)speed=min(speed,max(1.f,a.speed));
+            }
+            v.distance+=.5f*speed;
+            if(v.distance<path.length()){++it;continue;}
+            v.leg=(v.leg+1)%int(l.stops.size());v.prior=v.distance=0;v.hold=l.mode==6?24:4;
+            stopAt(w,l,v,eye);
+            if(!v.leg){++l.trips;it=cars.erase(it);}else ++it;
+        }
+    }
+};
+}

@@ -5,6 +5,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 app="$out/Payload/CityArchitect.app"
 mkdir -p "$app" dist
+python3 Tests/unicode.py
 sw_vers -productVersion
 uname -m
 xcodebuild -version
@@ -26,7 +27,7 @@ sips -z 180 180 iOS/Icon.png --out "$app/Icon60@3x.png" >/dev/null
 xcrun lipo "$app/CityArchitect" -verify_arch arm64
 test -s "$app/default.metallib"
 test -x "$app/CityArchitect"
-ipa="$PWD/dist/City-Architect-0.11-unsigned.ipa"
+ipa="$PWD/dist/City-Architect-0.12-unsigned.ipa"
 (cd "$out" && zip -q -r build.ipa Payload)
 mv "$out/build.ipa" "$ipa"
 unzip -t "$ipa"

@@ -2,6 +2,7 @@
 #include "Zoning.hpp"
 #include "UtilityTypes.hpp"
 #include "CivicTypes.hpp"
+#include "ExpansionTypes.hpp"
 
 namespace ca::city {
 using zone::Use;
@@ -27,6 +28,14 @@ inline constexpr Design types[]={
     {Use::HighOffice,"Офисная башня",15},{Use::HighOffice,"Стеклянный небоскрёб",30},
     {Use::Mixed,"Дом с торговым этажом",5}
 };
+inline constexpr int category(int id){
+    return id>=2000?6:id>=1000?3:int(zone::catalog[int(types[id/4].use)].sector);
+}
+inline int modelFor(int i){
+    auto &spec=metro::list[i];
+    int kind=spec.group==metro::Retail||spec.group==metro::Auto?Market:spec.jobs==0?Store:spec.jobs>=12||metro::depot(i)?Plant:Workshop;
+    return kind*4+i%4;
+}
 static_assert(sizeof(types)/sizeof(*types)==Count);
 inline constexpr const char *series[]={"Берег","Север","Маяк","Сады"};
 struct Production {zone::Specialization specialization=zone::Specialization::General; int recipe=-1;};
@@ -49,7 +58,7 @@ struct Site {
     utility::Meter meter{};
     bool blackout=false;
     bool municipal=false,paid=false;
-    int overlay=-1;
+    int overlay=-1,amenity=0,internet=0;float areaYield=0,rotor=0;V sourcePoint{};
     int tile()const{return zone::bucket(center,128);}
     V point(float x,float y,float z)const{return center+across*x+back*z+V{0,y,0};}
     bool industrial()const{return use==Use::Industry;}
@@ -66,7 +75,7 @@ struct Site {
     float height()const{return design.civic>=0?19:design.plant==utility::Wind?27:design.plant>=0?18:story()*floors();}
     float span()const{return min(width-1.8f,width*(.72f+.035f*style));}
     float length()const{return min(depth-2.25f,depth*(.57f+.04f*((style+2)%4)));}
-    float setback()const{return design.civic>=0?-4.f:design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
+    float setback()const{return design.project>=0?-depth*.2f:design.civic>=0?-4.f:design.plant>=0?-5.f:-.5f*depth+(depth-length())*.65f;}
     int bays()const{
         if(design.civic>=0)return 0;
         if(design.parking)return 7;
@@ -83,6 +92,7 @@ struct Site {
     V ramp()const{return local(0,.08f,-10.5f);}
     int area()const{return int(land.size())*64;}
     int units(bool residential)const{
+        if(design.project>=0)return residential?0:metro::list[design.project].jobs;
         if(design.civic>=0)return residential?0:civic::catalog[design.civic].jobs;
         if(design.plant>=0)return residential?0:utility::catalog[design.plant].jobs;
         if(design.parking)return 0;
@@ -218,7 +228,7 @@ struct District {
         a.kind=pickKind(a.use,cols,rows,seed>>5);
         a.style=int((seed>>11)%4);
         if(a.design.model>=0){a.kind=Kind(a.design.model/4);a.style=a.design.model%4;}
-        if(a.industrial()&&!a.design.parking&&a.design.plant<0&&a.design.civic<0){
+        if(a.industrial()&&a.design.project<0&&!a.design.parking&&a.design.plant<0&&a.design.civic<0){
             a.production.recipe=a.design.recipe;
             if(a.production.recipe<0){
                 constexpr int defaults[]={23,17,13,trade::stores+6,trade::stores,30};

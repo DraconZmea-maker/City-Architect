@@ -23,6 +23,7 @@
     if(inMenu||editingRoads||zoningUI||!guide.hidden)return;
     CGSize size=canvas.bounds.size;CGPoint p=[sender locationInView:canvas];
     auto camera=engine->camera.frame(engine->surface,size.width/size.height);
+    if(cityTool){auto point=ca::road::pick(engine->surface,camera,p.x/size.width,p.y/size.height,.29f);if(point)[self markCity:*point];return;}
     [self closeLife];
     CGFloat best=20;uint32_t hit=0;
     for(auto &pair:engine->visibleResidents()){
@@ -49,15 +50,15 @@
     auto &srv=engine->response;
     if(unit&&srv.units.count(unit)&&srv.posts.count(srv.units.at(unit).base)){
         auto v=srv.units.at(unit);auto &post=srv.posts.at(v.base);
-        NSString *title=[NSString stringWithFormat:@"%s №%u",ca::civic::vehicles[v.model],unit];
-        NSString *msg=[NSString stringWithFormat:@"%s · %s\nВызов №%u · цель №%llu\nСостояние %.0f%% · в пути ещё ~%d мин.",ca::civic::catalog[post.type].name,ca::civic::stages[v.stage],v.call,(unsigned long long)(v.target%10000),v.condition,std::max(0,v.due-engine->population.minute)];
+        NSString *title=[NSString stringWithFormat:@"%@ №%u",CAString(ca::civic::vehicles[v.model]),unit];
+        NSString *msg=[NSString stringWithFormat:@"%@ · %@\nВызов №%u · цель №%llu\nСостояние %.0f%% · в пути ещё ~%d мин.",CAString(ca::civic::catalog[post.type].name),CAString(ca::civic::stages[v.stage]),v.call,(unsigned long long)(v.target%10000),v.condition,std::max(0,v.due-engine->population.minute)];
         [self confirmMoney:title detail:msg run:^{self->followTruck=0;self->followUnit=unit;self->engine->target.distance=65;}];return;
     }
     if(freight&&engine->industry.orders.count(freight)){
         auto job=engine->industry.orders.at(freight);
         auto address=[](uint64_t key){return key?[NSString stringWithFormat:@"№%llu",(unsigned long long)(key%10000)]:@"Внешний рынок";};
-        NSString *title=[NSString stringWithFormat:@"%s · рейс %u",ca::trade::trucks[job.rig],freight];
-        NSString *msg=[NSString stringWithFormat:@"%@ → %@\n%s · %d / %d ед.\n%s · прогноз %d мин.\nПеревозка %lld ₽",address(job.from),address(job.to),ca::trade::names[job.good],job.phase==ca::trade::Load?0:job.n,ca::trade::payload[job.rig],ca::trade::stages[job.phase],std::max(0,job.eta-engine->population.minute),job.fee];
+        NSString *title=[NSString stringWithFormat:@"%@ · рейс %u",CAString(ca::trade::trucks[job.rig]),freight];
+        NSString *msg=[NSString stringWithFormat:@"%@ → %@\n%@ · %d / %d ед.\n%@ · прогноз %d мин.\nПеревозка %lld ₽",address(job.from),address(job.to),CAString(ca::trade::names[job.good]),job.phase==ca::trade::Load?0:job.n,ca::trade::payload[job.rig],CAString(ca::trade::stages[job.phase]),std::max(0,job.eta-engine->population.minute),job.fee];
         UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"Следить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
             self->followTruck=freight;self->engine->target.distance=65;
@@ -89,6 +90,7 @@
     shownPhase=stamp;propertyPanel.hidden=NO;
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     propertyName.text=[NSString stringWithFormat:@"«%@» · %llu",str(ca::city::series[a.style]),(unsigned long long)(inspected%10000)];
+    if(a.design.project>=0)propertyName.text=str(ca::metro::list[a.design.project].name);
     if(a.design.civic>=0)propertyName.text=str(ca::civic::catalog[a.design.civic].name);
     if(a.design.plant>=0)propertyName.text=str(ca::utility::catalog[a.design.plant].title);
     if(a.design.parking)propertyName.text=str(ca::city::parkingNames[a.design.parking]);
@@ -109,12 +111,12 @@
     }
     if(complete&&!a.design.parking){
         auto &m=a.meter;
-        state=[NSString stringWithFormat:@"%s · ⚡ %.0f%% · 💧 %.0f%% · ◉ %.0f%%",engine->networks.warning(a,engine->population,engine->economy),100*m.ratio(0),100*m.ratio(1),100*m.ratio(2)];
+        state=[NSString stringWithFormat:@"%@ · ⚡ %.0f%% · 💧 %.0f%% · ◉ %.0f%%",CAString(engine->networks.warning(a,engine->population,engine->economy)),100*m.ratio(0),100*m.ratio(1),100*m.ratio(2)];
         propertyFacts.text=[NSString stringWithFormat:@"%@ · ур. %d · %d этаж. · %d м²\n%@\n%@\n⚡ %.1f / %.1f кВт · %lld ₽\n💧 %.2f / %.2f м³/ч · %lld ₽\n◉ %.2f / %.2f м³/ч · %lld ₽\nСостояние %d%% · качество воды %.0f%%",str(ca::city::types[a.kind].title),a.level,a.floors(),a.area(),capacity,state,m.got[0],m.need[0],m.bill[0],m.got[1],m.need[1],m.bill[1],m.got[2],m.need[2],m.bill[2],a.condition,m.got[1]>0?100*m.quality:0];
         return;
     }
     propertyFacts.text=[NSString stringWithFormat:@"%@\n%@\nУровень %d / 5   ·   Этажей %d\nУчасток %d м²  ·  Подъезд %@\nПроектная вместимость\n%@\nСостояние здания %d%%",
-        a.design.parking?@"Городская парковка":str(ca::city::types[a.kind].title),state,a.level,a.floors(),a.area(),access?@"есть":@"⚠ потерян",capacity,a.condition];
+        a.design.project>=0?str(ca::metro::sections[ca::metro::list[a.design.project].group]):a.design.parking?@"Городская парковка":str(ca::city::types[a.kind].title),state,a.level,a.floors(),a.area(),access?@"есть":@"⚠ потерян",capacity,a.condition];
 }
 -(void)upgradeSite{
     if(!engine->district.lots.count(inspected))return;
@@ -131,6 +133,7 @@
 }
 -(void)removeSite{
     auto &w=*engine;
+    if([self protectStop:inspected])return;
     if(w.district.demolish(w.zones,inspected)){
         for(auto it=w.industry.orders.begin();it!=w.industry.orders.end();){
             auto job=(it++)->second;

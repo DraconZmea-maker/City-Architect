@@ -118,7 +118,7 @@ inline void industryTests(const ca::Surface &s){
     market.release(order,false,e,p,d,sim);market.release(order,false,e,p,d,sim);
     assert(!e.escrow&&shop.cash==beforeRefund&&!shop.goods.incoming[t::Milk]&&e.total()==e.initial);
     auto stream=t::snapshot(market,e,sim,p);
-    assert(stream.find("CA-TRADE 11 ")==0&&stream.find("END ")!=string::npos);
+    assert(stream.find("CA-TRADE 12 ")==0&&stream.find("END ")!=string::npos);
     g={};refresh();assert(!d.lots.at(1).roadUID&&p.people[person].work==2&&p.places.at(1).occupied==1);
     printf("Industry | alley protection, depletion, production, local freight, import/export, retail OK | deliveries %d | drift %lld\n",market.totals.delivered,e.total()-e.initial);
 }

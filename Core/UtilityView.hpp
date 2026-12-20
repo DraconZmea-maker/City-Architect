@@ -58,7 +58,13 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
             }
             if(j){
                 if(overhead&&!underground){
-                    for(float k:{-1.6f,1.6f})segment(prev+road::side(axis)*k,v+road::side(axis)*k,.09f,{.16f,.19f,.23f},0);
+                    for(float k:{-1.6f,1.6f}){
+                        V start=prev+road::side(axis)*k,end=v+road::side(axis)*k,last=start;
+                        for(int h=1;h<=5;h++){
+                            float t=h*.2f;V sag=start+(end-start)*t-V{0,3*t*(1-t),0};
+                            segment(last,sag,.09f,{.16f,.19f,.23f},0);last=sag;
+                        }
+                    }
                 }else segment(prev,v,highlight?1.55f:.86f,tint,19);
             }
             prev=v;
@@ -84,8 +90,9 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         if(!near(b.center,25))continue;
         a.face(b.center,b.facing());
         if(t==Wind){
+            a.face(b.point(0,0,1.5f),unit(metro::wind(b.center,u.stats.minute)));
             for(int j=0;j<3;j++){
-                float angle=j*2*pi/3+(m.rate>0?time*1.52f:0);
+                float angle=j*2*pi/3+b.rotor;
                 a.part({4.3f*sinf(angle),19+4.3f*cosf(angle),-.6f},{.52f,8.6f,.18f},{.94f,.95f,.97f},0,city::Block,pi*.5f,angle);
             }
         }
@@ -94,7 +101,8 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         if(t<=Nuclear||t==Biomass){
             for(int i=0;i<4;i++){
                 float h=fmodf(time*2+i*2,8.f),r=1.1f+.15f*h;
-                a.part({(t==Nuclear?5.8f:3.6f)+.36f*h,(t==Nuclear?15:17+t%4)+h,t==Nuclear?3.f:7.f},{r,r*.8f,r},
+                V drift=metro::wind(b.center,u.stats.minute)*(.065f*h);
+                a.part({(t==Nuclear?5.8f:3.6f)+dot(drift,a.right),(t==Nuclear?15:17+t%4)+h,(t==Nuclear?3.f:7.f)+dot(drift,a.front)},{r,r*.8f,r},
                     t==Nuclear?V{.84f,.89f,.91f}:V{.42f,.44f,.47f},0,city::Tube);
             }
         }else if(t>=Intake&&t!=Tower&&t!=Tank){

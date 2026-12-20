@@ -11,7 +11,7 @@ inline string snapshot(const Industry &m,const Economy &e,const Simulation &sim,
     auto vector3=[&](V v){row(v.x,v.y,v.z);};
     auto port=[&](Port x){row(x.track,x.d,x.site,x.space);};
     auto list=[&](auto &v){o<<v.size();for(auto &x:v)o<<' '<<x;o<<'\n';};
-    row("CA-TRADE",11,Count,plants,m.serial,sim.serial,p.minute,m.marketDay,e.escrow,m.resources.seed);
+    row("CA-TRADE",12,Count,plants,m.serial,sim.serial,p.minute,m.marketDay,e.escrow,m.resources.seed);
     list(m.quota);row(m.resources.changed.size());
     for(auto &it:m.resources.changed)row(it.first,it.second.density,it.second.remaining,it.second.last);
     for(auto &r:recipes)row(r.product,r.source,r.a,r.b,r.second,r.output,r.minutes,r.staff,r.cost,r.unitsA,r.unitsB,r.power,r.water,r.effluent,r.pollution);

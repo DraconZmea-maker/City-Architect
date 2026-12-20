@@ -1,4 +1,5 @@
 -(void)buildEconomy{
+    [self setupExpansion];
     difficulty=[[UISegmentedControl alloc] initWithItems:@[@"Лёгкий",@"Стандарт",@"Сложный",@"Песочница"]];
     difficulty.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;difficulty.selectedSegmentIndex=1;
     [difficulty setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
@@ -27,12 +28,12 @@
     financePanel=plate();financePanel.hidden=YES;[self.view addSubview:financePanel];
     financeTabs=[UIScrollView new];financeTabs.showsHorizontalScrollIndicator=YES;
     place(financePanel,financeTabs,8,6,571,49);
-    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Балансы ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение"];
+    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Балансы ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение",@"Город",@"Каталог",@"Учёба",@"Потребности",@"CityFeed",@"Связь и почта",@"Транспорт",@"Территории",@"Карты",@"Динамика города",@"Обращения"];
     CGFloat x=0;
     for(int i=0;i<int(titles.count);i++){
-        NSString *title=titles[i];CGFloat width=MAX(83.,title.length*10+21);
+        NSString *title=titles[i];CGFloat width=MAX(94.,ceil([title sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:18]}].width)+36);
         UIButton *b=[self button:title symbol:@"circle.fill" action:@selector(selectFinance:) primary:NO];
-        UIButtonConfiguration *cfg=b.configuration;cfg.image=nil;b.configuration=cfg;
+        UIButtonConfiguration *cfg=b.configuration;cfg.image=nil;cfg.imagePadding=0;b.configuration=cfg;b.titleLabel.numberOfLines=1;
         b.tag=i;place(financeTabs,b,x,1,width,42);x+=width+6;
     }
     financeTabs.contentSize=CGSizeMake(x,46);
@@ -66,7 +67,7 @@
     if(!financeButton.hidden&&!hub.calls.empty()&&hub.calls.rbegin()->first>lastCall){
         auto &c=hub.calls.rbegin()->second;lastCall=c.id;
         if(c.type!=ca::civic::Beat){
-            noticeText.text=[NSString stringWithFormat:@"№%u · %s · %s",c.id,c.name(),c.why?ca::civic::reasons[c.why]:ca::civic::states[c.state]];
+            noticeText.text=[NSString stringWithFormat:@"№%u · %@ · %@",c.id,CAString(c.name()),CAString(c.why?ca::civic::reasons[c.why]:ca::civic::states[c.state])];
             noticeEnd=CACurrentMediaTime()+4;
         }
     }
@@ -104,7 +105,7 @@
     auto &e=engine->economy;
     int k=int(sender.tag),n=int(lroundf(sender.value));
     auto &u=engine->networks;
-    if(k>=90){[self serviceSlider:k value:n];}
+    if(k>=500)[self setCityParameter:k value:n];else if(k>=200)e.funding(k-200,n);else if(k>=90){[self serviceSlider:k value:n];}
     else if(k>=80&&engine->district.lots.count(utilityKey)){
         auto &m=engine->district.lots.at(utilityKey).meter;
         if(k==80)m.funding=n;else m.limit=n;
@@ -119,7 +120,7 @@
     else if(k==25){loanSize=n*10000;n=loanSize;}
     else loanMonths=n;
     UILabel *v=(UILabel*)[financeBody viewWithTag:300+k];
-    v.text=[NSString stringWithFormat:@"%d %@",n,(k>=70&&k<78)?@"":(k==40||k==41)?@"кВт":(k<21||k>=62)?@"%":k==26?@"мес.":@"₽"];
+    v.text=[NSString stringWithFormat:@"%d %@",n,(k>=500|| (k>=70&&k<78))?@"":(k==40||k==41)?@"кВт":(k<21||k>=62)?@"%":k==26?@"мес.":@"₽"];
     [self financeForecast];
     if(financeTab==5){
         long long total=e.aid[0]*engine->population.stats.families;
@@ -178,6 +179,7 @@
         UIButton *b=(UIButton*)v;UIButtonConfiguration *c=b.configuration;
         c.baseBackgroundColor=b.tag==financeTab?mint():[UIColor colorWithWhite:1 alpha:.105];
         c.baseForegroundColor=b.tag==financeTab?ink():cloud();b.configuration=c;
+        if(b.tag==financeTab)[financeTabs scrollRectToVisible:CGRectInset(b.frame,-6,0) animated:NO];
     }
     for(UIView *v in financeBody.subviews.copy)if(![v isKindOfClass:UIImageView.class])[v removeFromSuperview];
     financeBody.contentOffset=CGPointZero;[self financeForecast];
@@ -190,7 +192,9 @@
         place(financeBody,v,362,y,248,30);y+=31;
     };
     auto rub=[&](NSString *title,long long amount){row(title,[NSString stringWithFormat:@"%lld ₽",amount]);};
-    auto note=[&](NSString *title){place(financeBody,label(title,13,UIFontWeightMedium,mint()),12,y,600,27);y+=28;};
+    auto note=[&](NSString *title){UILabel *hint=label(title,14,UIFontWeightMedium,mint());hint.numberOfLines=0;hint.lineBreakMode=NSLineBreakByWordWrapping;
+        CGFloat h=MAX(27.,ceil([hint sizeThatFits:CGSizeMake(596,CGFLOAT_MAX)].height)+6);
+        place(financeBody,hint,12,y,596,h);y+=h+2;};
     auto action=[&](NSString *title,int tag,CGFloat x,CGFloat width){
         UIButton *b=[self button:title symbol:@"chevron.right" action:@selector(financeAction:) primary:NO];
         b.tag=tag;place(financeBody,b,x,y,width,41);
@@ -201,7 +205,7 @@
         s.tag=code;s.value=n;s.accessibilityLabel=name;
         [s addTarget:self action:@selector(financeSlider:) forControlEvents:UIControlEventValueChanged];
         place(financeBody,s,225,y,271,40);
-        auto v=label([NSString stringWithFormat:@"%d %@",code==25?n*10000:n,(code>=70&&code<78)?@"":(code==40||code==41)?@"кВт":(code<21||code>=62)?@"%":code==26?@"мес.":@"₽"],14,UIFontWeightBold,mint());
+        auto v=label([NSString stringWithFormat:@"%d %@",code==25?n*10000:n,(code>=500|| (code>=70&&code<78))?@"":(code==40||code==41)?@"кВт":(code<21||code>=62)?@"%":code==26?@"мес.":@"₽"],14,UIFontWeightBold,mint());
         v.tag=300+code;v.textAlignment=NSTextAlignmentRight;place(financeBody,v,500,y,110,40);y+=43;
     };
     auto date=[](int minute){
@@ -209,7 +213,9 @@
         return [NSString stringWithFormat:@"%02d.%02d.%d %02d:%02d",t.day,t.month,t.year,minute/60%24,minute%60];
     };
     auto &m=e.month;
-    if(financeTab==0){
+    if(financeTab>=32){
+#include "ExpansionPages.inc"
+    }else if(financeTab==0){
         action(@"Производство, ресурсы и торговля",50,12,598);y+=47;
         row(@"Казна",e.unlimited()?@"Песочница · ∞":[NSString stringWithFormat:@"%lld ₽",e.cash],YES);
         rub(@"Доходы с начала месяца",m.revenue);rub(@"Расходы с начала месяца",m.expense);
@@ -233,7 +239,7 @@
         for(int i=0;i<6;i++)slider(str(ca::money::titles[i]),i,e.rates[i],0,30);
     }else if(financeTab==3){
         note(@"Недофинансирование замедляет движение и снижает комфорт городского жилья.");
-        for(int i:{0,2,3,4,5,6,7,8,9,11,14,15,16,17})slider(str(ca::money::services[i]),i<15?i+6:i+100,e.fund[i],0,150);
+        for(int i=0;i<29;i++)if(e.active(i))slider(str(ca::money::services[i]),200+i,e.fund[i],0,150);
         row(@"Состояние дорог",[NSString stringWithFormat:@"%d%%",e.wear]);
         for(int i=1;i<14;i++)if(!e.active(i))row(str(ca::money::services[i]),@"Запланировано · 0 ₽");
     }else if(financeTab==4){

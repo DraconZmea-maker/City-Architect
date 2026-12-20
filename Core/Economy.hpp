@@ -14,9 +14,9 @@ inline constexpr const char *titles[]={"НДФЛ","Жилая недвижимо
     "Дорожные работы","Застройка","Парковки","Отмена работ","Содержание дорог и света","Городские объекты","Кредит","Основной долг","Проценты",
     "Субсидии","Аренда","Покупки","Зарплата","Закупки","Внешние заказы","Транспорт","Капитал","Семейный резерв","Покупка жилья","Эксплуатация","Инженерные сети","Электричество","Вода","Канализация","Импорт энергии","Экспорт энергии","Обслуживание сетей","Льготы ЖКХ"};
 inline constexpr const char *services[]={"Дороги и освещение","Общественный транспорт","Электричество","Водоснабжение","Канализация","Здравоохранение",
-    "Полиция","Пожарная охрана","Спасатели","Похоронные службы","Образование","Вывоз мусора","Парки","Социальные программы","Городские здания","Скорая помощь","Дорожные службы","Исправительные учреждения"};
+    "Полиция","Пожарная охрана","Спасатели","Похоронные службы","Образование","Вывоз мусора","Парки","Социальные программы","Городские здания","Скорая помощь","Дорожные службы","Исправительные учреждения","Почта","Связь","Цифровая инфраструктура","Трамваи","Такси","Метро","Железные дороги","Водный транспорт","Авиация","Спорт","Культура"};
 inline constexpr const char *brackets[]={"Малообеспеченная","Низкий доход","Средний доход","Обеспеченная","Высокий доход"};
-inline constexpr const char *roles[]={"Без работы","Продавец","Повар","Оператор","Инженер","Специалист","Аналитик","Кладовщик"};
+inline constexpr const char *roles[]={"Без работы","Продавец","Повар","Оператор","Инженер","Специалист","Аналитик","Кладовщик","Учитель","Программист","Водитель","Врач","Полицейский","Пожарный","Спасатель","Научный сотрудник","Медицинский работник","Техник"};
 enum Alert {Broke,Deficit,Due,Unemployment,Failure,Slow,TaxRise,Growth,Underfunded,AlertCount};
 inline constexpr const char *messages[]={"Недостаточно средств для строительства","Расходы выше доходов","Завтра платёж по кредиту",
     "Выросла безработица","Предприятие обанкротилось","Спрос на жильё снизился","Налоговые поступления выросли","Население выросло","Снижено финансирование инфраструктуры"};
@@ -78,8 +78,28 @@ struct Treasury {
     Money cash=0,external=0,developers=0,initial=0,roads=0,publicCost=0,creditBase=0;
     Money roadRemainder=0,careRemainder=0;
     int now=510,lastHour=8,failed=0,wear=100,layer=0;
-    bool begun=false;
-    int rates[6]={10,10,10,10,10,10},fund[18]{},aid[4]{};
+    bool begun=false,expanded=false;
+    int level=1;
+    array<int,15> unlocks{};
+    int required(const Site &a)const{
+        auto &b=a.design;
+        if(b.project>=0)return metro::list[b.project].level;
+        if(b.civic>=0)return clamp(civic::catalog[b.civic].price/85000,1,7);
+        if(b.plant>=0)return b.plant==utility::Nuclear?9:b.plant<4?3:1;
+        if(b.recipe>=0)return b.recipe>=35&&b.recipe<trade::stores?5:1;
+        return a.kind==city::GlassTower?9:a.kind==city::Condo?7:a.kind==city::HighFlat?4:a.kind==city::Mall?3:1;
+    }
+    bool open(int rank)const{return !expanded||unlimited()||rank<=level;}
+    void progress(int count){
+        if(!expanded){expanded=true;copy_n(metro::thresholds,15,unlocks.begin());}
+        while(level<15&&count>=unlocks[level]){
+            ++level;
+            if(!unlimited())transfer(external,cash,metro::bonus(level),Grant,level);
+            notify(Growth);
+        }
+    }
+    int roadLevel(int kind)const{return road::types[kind].express?4:kind==2?3:1;}
+    int rates[6]={10,10,10,10,10,10},fund[29]{},aid[4]{};
     int lastNote[AlertCount]{};
     Flow month,today,previous;
     Stats stats;
@@ -98,7 +118,7 @@ struct Treasury {
         if(begun)return;
         mode=choice;begun=true;
         cash=initial=mode==Easy?5000000:mode==Hard?500000:1000000;
-        fill_n(fund,18,100);fill_n(lastNote,AlertCount,-10000);
+        fill_n(fund,29,100);fill_n(lastNote,AlertCount,-10000);
         transfer(external,developers,25000000,Capital);
     }
     void notify(Alert code){
@@ -124,7 +144,7 @@ struct Treasury {
         transfer(cash,external,n,why,ref);return true;
     }
     void tax(int group,int value){if(group>=0&&group<6)rates[group]=clamp(value,0,30);}
-    bool active(int service)const{return service>=0&&service<18&&service!=1&&service!=10&&service!=12&&service!=13;}
+    bool active(int service)const{return service>=0&&service<29&&service!=13&&(expanded||(service<18&&service!=1&&service!=10&&service!=12));}
     double efficiency(int service)const{return active(service)?fund[service]/100.:0.;}
     void funding(int group,int value){
         if(!active(group))return;
@@ -187,7 +207,7 @@ struct Treasury {
         return {n+pipes(r),roadService(n+lights)+pipes(r)/100};
     }
     bool build(road::Editor &r,const Surface &s){
-        if(!r.ready())return false;
+        if(!r.ready()||(r.mode!=road::Remove&&!open(roadLevel(r.kind))))return false;
         auto q=quote(r,s);
         if(!afford(q.price)){notify(Broke);return false;}
         Money pipesCharge=pipes(r);
@@ -230,6 +250,10 @@ struct Treasury {
     Money infrastructure()const{return roadService(roads+bayCost()*Money(bays.size()));}
     Money facilities()const{return publicCost*fund[14]/10000;}
     Quote quote(const Site &a)const{
+        if(a.design.project>=0){
+            auto &v=metro::list[a.design.project];Money price=v.price*factor()/100;
+            return {price,price*fund[v.budget()]/10000};
+        }
         if(a.design.civic>=0){
             auto &v=civic::catalog[a.design.civic];Money price=v.price*factor()/100;
             return {price,price*fund[civic::budget(a.design.civic)]*a.meter.funding/500000};
@@ -293,12 +317,13 @@ struct Economy: Treasury {
         };
         district.finance=[this](Site &b){
             Money cost=quote(b).price;
-            if(cost>developers)return false;
+            if(cost>developers||!open(required(b)))return false;
             transfer(developers,external,cost,Building,b.key);b.paid=true;return true;
         };
     }
     bool place(city::Placement &a,zone::Grid &z,District &d,const Surface &s,bool municipal){
-        if(!a.valid)return false;
+        if(!a.valid||!open(required(a.preview)))return false;
+        if(metro::publicSite(a.preview.design.project))municipal=true;
         if(a.preview.design.parking||a.preview.design.civic>=0||a.preview.design.plant>=0)municipal=true;
         auto cost=quote(a.preview).price;
         if(municipal&&!afford(cost)){notify(Broke);return false;}
@@ -320,6 +345,21 @@ struct Economy: Treasury {
     }
     static int sector(const Site &a){return a.use==zone::Use::Mixed?Mixed:a.industrial()?Industry:a.office()?Offices:Commerce;}
     static int occupation(const Site &a,int study){
+        if(a.design.project>=0){
+            auto &v=metro::list[a.design.project];
+            if(v.group==metro::School)return a.design.project==metro::Research?15:8;
+            if(v.group==metro::Compute)return study>=5?15:9;
+            if(v.group==metro::Radio)return 17;
+            if(v.group==metro::Post||(v.group>=metro::Bus&&v.group<=metro::Air))return 10;
+        }
+        if(a.design.civic>=0){
+            int branch=civic::catalog[a.design.civic].branch;
+            if(branch==civic::Medicine||branch==civic::Medic)return study>=4?11:16;
+            if(branch==civic::Police)return 12;
+            if(branch==civic::Fire)return 13;
+            if(branch==civic::Rescue)return 14;
+            return 17;
+        }
         if(a.kind==city::Warehouse)return 7;
         if(a.industrial())return study>1?4:3;
         if(a.office())return study>=3?6:5;
@@ -357,14 +397,18 @@ struct Economy: Treasury {
         estates.clear();
         for(auto &entry:p.places){
             Key key=entry.first;auto &a=entry.second;auto &b=d.lots.at(key);
-            if(b.municipal&&b.design.plant<0&&b.design.civic<0)publicCost+=quote(b).price;
+            if(b.municipal&&b.design.project<0&&b.design.plant<0&&b.design.civic<0)publicCost+=quote(b).price;
             if(a.capacity)appraise(key,p,d);
             int jobs=b.units(false);
             if(!jobs)continue;
             auto [it,fresh]=firms.try_emplace(key);Firm &f=it->second;
             if(fresh){
-                if(b.design.plant<0&&b.design.civic<0)transfer(external,f.cash,40000+min(500,jobs)*5000,Capital,key);
+                if(!metro::publicSite(b.design.project)&&b.design.plant<0&&b.design.civic<0)transfer(external,f.cash,40000+min(500,jobs)*5000,Capital,key);
                 f.goods.recipe=b.production.recipe;
+                if(metro::freightHub(b.design.project)){
+                    f.goods.recipe=trade::stores+(b.design.project==metro::Tanker?4:6);
+                    if(afford(6000))transfer(cash,f.cash,6000,Capital,key);
+                }
                 f.goods.limit=b.design.plant>=0?48:f.goods.recipe>=trade::stores?600:b.shop()?96:180;
                 f.capacity=jobs;
             }else if(f.capacity<jobs&&!a.closed)a.jobs+=jobs-f.capacity;
@@ -381,7 +425,7 @@ struct Economy: Treasury {
     void appraise(Key key,Population &p,District &d){
         auto &a=p.places.at(key);auto &b=d.lots.at(key);auto &e=estates[key];
         int access=(a.gate.track>=0?10:0)+min(12,int(p.employers.size()))+wear/10;
-        int desirability=-a.sanitation-int((1-b.meter.reliability)*30)+access+min(20,p.stats.happy/5)+d.pressure[city::market(b.use)]/4;
+        int desirability=b.amenity-a.sanitation-int((1-b.meter.reliability)*30)+access+min(20,p.stats.happy/5)+d.pressure[city::market(b.use)]/4;
         int sqm=max(14,int(b.width*b.depth*b.floors())/max(1,a.apartments));
         int quality=b.use==zone::Use::Affordable?62:b.home()?106:94;
         e.value=Money(180000+sqm*4100)*(65+desirability+6*b.level)*quality/10000;
@@ -407,14 +451,14 @@ struct Economy: Treasury {
     void buy(Population &p,District &d,const life::Population::Receipt &r){
         if(!p.alive(r.buyer))return;
         auto &person=p.people[r.buyer];auto &h=budgets[person.family];
-        if(r.car){
+        if(r.car&&!expanded){
             Money n=min(35LL,h.cash);
             transfer(h.cash,external,n,Fuel,r.buyer);h.travel+=n;personal[r.buyer].spent+=n;
         }
         bool meal=r.purpose==life::Dining;
         if((!meal&&r.purpose!=life::Groceries)||!firms.count(r.place)||!p.places.count(r.place)||p.places.at(r.place).closed)return;
         auto &f=firms.at(r.place);
-        if(!d.lots.at(r.place).shop()||d.lots.at(r.place).meter.reliability<.15f)return;
+        if((d.lots.at(r.place).design.project>=0&&!trade::edible(metro::list[d.lots.at(r.place).design.project].good))||!d.lots.at(r.place).shop()||d.lots.at(r.place).meter.reliability<.15f)return;
         auto &inventory=f.goods;
         int g=-1;
         for(int i=0;i<trade::Count;i++){
@@ -443,11 +487,13 @@ struct Economy: Treasury {
         for(Id id:a.workers){
             auto &worker=p.people[id];auto &pay=personal[id];
             pay.role=occupation(b,worker.education);pay.employer=key;
-            int baseRate=47+8*pay.role+11*worker.education+2*b.level;
+            int baseRate=47+8*min(7,pay.role)+11*worker.education+2*b.level;
+            if((pay.role==11&&worker.specialty==metro::Medical)||(pay.role==12&&worker.specialty==metro::Academy)||
+               (pay.role==9&&worker.specialty==metro::Technology))baseRate+=40;
             int wage=baseRate*(f.losses?85:f.wins>=2?110:100)/100;
             if(worker.caseID)wage=0;
-            if(b.design.plant>=0||b.design.civic>=0){
-                int groupIndex=b.design.civic>=0?civic::budget(b.design.civic):2+utility::group(b.design.plant);
+            if(metro::publicSite(b.design.project)||b.design.plant>=0||b.design.civic>=0){
+                int groupIndex=b.design.project>=0?metro::list[b.design.project].budget():b.design.civic>=0?civic::budget(b.design.civic):2+utility::group(b.design.plant);
                 wage=wage*min(100,fund[groupIndex]*b.meter.funding/100)/100;
                 if(b.design.civic>=0&&(!b.meter.enabled||worker.caseID))wage=0;
                 if(afford(wage))transfer(cash,f.cash,wage,Wages,key);
@@ -459,17 +505,17 @@ struct Economy: Treasury {
             worker.income+=int(take);auto &h=budgets[worker.family];
             transfer(pay.cash,h.cash,take*4/5,Reserve,worker.family);h.net+=take;
             if(b.office()&&!worker.caseID&&!worker.moving&&worker.where==key&&worker.doing==life::Job)
-                sales+=Money((580+50*worker.education)*b.meter.reliability);
+                sales+=Money((580+50*worker.education)*b.meter.reliability*(expanded?.55f+.0045f*b.internet:1.f));
         }
         transfer(external,f.cash,sales,Export,key);c.sales+=sales;
         if(sales)saleCosts(key,group,sales);
-        if(b.design.plant>=0||b.design.civic>=0)return;
+        if(metro::publicSite(b.design.project)||b.design.plant>=0||b.design.civic>=0)return;
         Money rent=min(max(0LL,f.cash),Money(9+f.capacity/3+b.area()/32+b.level*2));
         transfer(f.cash,b.municipal?cash:developers,rent,Rent,key);c.care+=rent;
     }
     void closeFirm(Key key,Population &p,District &d){
         auto &a=p.places.at(key);auto &f=firms.at(key);auto &b=d.lots.at(key);
-        if(b.design.plant>=0||b.design.civic>=0){f.last=f.current;f.current={};return;}
+        if(metro::publicSite(b.design.project)||b.design.plant>=0||b.design.civic>=0){f.last=f.current;f.current={};return;}
         if(a.closed){
             if(day()<f.reopen||d.pressure[city::market(b.use)]<8)return;
             if(f.cash<0)transfer(external,f.cash,-f.cash,Capital,key);
@@ -514,7 +560,7 @@ struct Economy: Treasury {
         w.arrears=w.rent<rent||w.tax<tax?w.arrears+1:0;
         h.stress=clamp((2-w.grade)*3+rates[Income]/3+rates[Property]/4-6+12*w.arrears+(building.municipal?(100-fund[14])/6:0),-6,65);
         h.expenses=int(w.out());h.income=int(w.net);
-        if(!h.away&&!w.arrears&&w.grade>=2&&w.cash>18000&&h.cars<(w.grade==4?2:1)&&!purchasing.count(h.id)){
+        if(!expanded&&!h.away&&!w.arrears&&w.grade>=2&&w.cash>18000&&h.cars<(w.grade==4?2:1)&&!purchasing.count(h.id)){
             auto &home=p.places.at(h.home);
             if(home.gate.track>=0&&!sim.net.lanes[home.gate.track].foot){
                 auto trip=p.toBay(sim,home.gate,home);

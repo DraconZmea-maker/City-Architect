@@ -67,7 +67,10 @@
     auto &sites=engine->district.lots;
     if(!sites.count(key))return @"—";
     const auto &a=sites.at(key);
-    if(a.design.civic>=0)return [NSString stringWithFormat:@"%s №%llu",ca::civic::catalog[a.design.civic].name,(unsigned long long)(key%10000)];
+    if(a.design.plant>=0)return CAString(ca::utility::catalog[a.design.plant].title);
+    if(a.production.recipe>=0)return CAString(ca::trade::recipes[a.production.recipe].title);
+    if(a.design.project>=0)return CAString(ca::metro::list[a.design.project].name);
+    if(a.design.civic>=0)return [NSString stringWithFormat:@"%@ №%llu",CAString(ca::civic::catalog[a.design.civic].name),(unsigned long long)(key%10000)];
     return [NSString stringWithFormat:@"%@ · %@ %llu",[NSString stringWithUTF8String:ca::city::types[a.kind].title],[NSString stringWithUTF8String:ca::city::series[a.style]],(unsigned long long)(key%10000)];
 }
 -(void)refreshCensus{
@@ -116,7 +119,7 @@
         line([NSString stringWithFormat:@"Прибыло семей %d · в пути %zu",pop.arrivedFamilies,pop.pending.size()]);
         line([NSString stringWithFormat:@"Мест %d · броней квартир %d",s.capacity,s.reserved]);
         line([NSString stringWithFormat:@"Доступных квартир с въездом %d",s.reachable]);
-        if(pop.canceled)line([NSString stringWithFormat:@"Отмены %d · %s",pop.canceled,pop.lastCancel]);
+        if(pop.canceled)line([NSString stringWithFormat:@"Отмены %d · %@",pop.canceled,CAString(pop.lastCancel)]);
         line(@"С начала игры",true);
         line([NSString stringWithFormat:@"Прибыло %d    ·    Уехало %d",s.in,s.out]);
         line([NSString stringWithFormat:@"Родилось %d    ·    Умерло %d",s.born,s.died]);
@@ -174,21 +177,21 @@
             auto &inv=firm.goods;
             if(inv.recipe>=0){
                 auto &r=ca::trade::recipes[inv.recipe];
-                line([NSString stringWithFormat:@"%s · %s",r.title,ca::trade::statuses[inv.state]],true);
+                line([NSString stringWithFormat:@"%@ · %@",CAString(r.title),CAString(ca::trade::statuses[inv.state])],true);
                 if(r.product>=0){
-                    line([NSString stringWithFormat:@"%s · до %d за %d мин. · выпущено %d",ca::trade::names[r.product],r.output,r.minutes,inv.produced]);
-                    if(r.source>=0)line([NSString stringWithFormat:@"Участок · %s",ca::trade::minerals[r.source]]);
-                    if(r.a>=0)line([NSString stringWithFormat:@"Вход · %s × %d",ca::trade::names[r.a],r.unitsA]);
-                    if(r.b>=0)line([NSString stringWithFormat:@"Вход · %s × %d",ca::trade::names[r.b],r.unitsB]);
+                    line([NSString stringWithFormat:@"%@ · до %d за %d мин. · выпущено %d",CAString(ca::trade::names[r.product]),r.output,r.minutes,inv.produced]);
+                    if(r.source>=0)line([NSString stringWithFormat:@"Участок · %@",CAString(ca::trade::minerals[r.source])]);
+                    if(r.a>=0)line([NSString stringWithFormat:@"Вход · %@ × %d",CAString(ca::trade::names[r.a]),r.unitsA]);
+                    if(r.b>=0)line([NSString stringWithFormat:@"Вход · %@ × %d",CAString(ca::trade::names[r.b]),r.unitsB]);
                 }
             }
             if(inv.recipe>=0||engine->district.lots.at(roster).shop()){
-                line([NSString stringWithFormat:@"Запас %d / %d · %s",inv.used(),inv.limit,ca::trade::statuses[inv.state]]);
+                line([NSString stringWithFormat:@"Запас %d / %d · %@",inv.used(),inv.limit,CAString(ca::trade::statuses[inv.state])]);
                 for(int g=0;g<ca::trade::Count;g++)if(inv.qty[g]||inv.incoming[g])
-                    line([NSString stringWithFormat:@"%s · %d   в пути %d   резерв %d",ca::trade::names[g],inv.qty[g],inv.incoming[g],inv.reserved[g]]);
+                    line([NSString stringWithFormat:@"%@ · %d   в пути %d   резерв %d",CAString(ca::trade::names[g]),inv.qty[g],inv.incoming[g],inv.reserved[g]]);
                 for(auto &pair:engine->industry.orders){
                     auto &j=pair.second;if(j.from!=roster&&j.to!=roster)continue;
-                    line([NSString stringWithFormat:@"№%u · %s × %d · %s",j.id,ca::trade::names[j.good],j.n,ca::trade::stages[j.phase]]);
+                    line([NSString stringWithFormat:@"№%u · %@ × %d · %@",j.id,CAString(ca::trade::names[j.good]),j.n,CAString(ca::trade::stages[j.phase])]);
                 }
             }
             NSString *state=a.closed?(firm.failed?@"Банкротство":@"Приостановлено"):c.profit()<0?@"Убыток":@"Открыто";
@@ -225,9 +228,10 @@
         lifeTitle.text=[NSString stringWithFormat:@"%@  %@",face,[NSString stringWithUTF8String:p.name().c_str()]];
         line([NSString stringWithFormat:@"%d лет  ·  %02d.%02d.%04d  ·  %@",int(p.age),b.day,b.month,b.year,str(ca::life::status[p.relation])]);
         line([NSString stringWithFormat:@"Счастье %d%%   ·   Здоровье %d%%",p.happy,p.health],true);
+        if(p.schoolKey&&engine->district.lots.count(p.schoolKey)&&engine->district.lots.at(p.schoolKey).design.project>=0)line([NSString stringWithFormat:@"Учёба · %@ · %d%%",CAString(ca::metro::list[engine->district.lots.at(p.schoolKey).design.project].name),p.study/30]);
         line([NSString stringWithFormat:@"Образование   %@",str(ca::life::school[p.education])]);
         if(p.moving){
-            line([NSString stringWithFormat:@"%@   →   %@",p.mode==ca::life::Car?@"На машине":@"Пешком",str(ca::life::activity[p.goal])],true);
+            line([NSString stringWithFormat:@"%@   →   %@",p.mode==ca::life::Transit?@"На линии":p.mode==ca::life::Cab?@"Такси":p.mode==ca::life::Car?@"На машине":@"Пешком",str(ca::life::activity[p.goal])],true);
             line([self addressName:p.target]);
         }else line([NSString stringWithFormat:@"Сейчас   %@",str(ca::life::activity[p.doing])],true);
         if(p.caseID){

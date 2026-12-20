@@ -128,6 +128,7 @@
     else if(i==8)r.reset();
     else if(i==9){
         auto keys=engine->district.conflicts(r);
+        for(auto key:keys)if([self protectStop:key])return;
         void (^apply)(void)=^{
             auto &world=*self->engine;
             if(world.economy.build(world.editor,world.surface)){
@@ -147,7 +148,7 @@
         NSMutableString *detail=[NSMutableString stringWithString:@"Снос необратим. Затронуты здания"];
         for(auto k:keys){
             auto &b=engine->district.lots.at(k);
-            [detail appendFormat:@"\n%s «%s» №%llu",ca::city::types[b.kind].title,ca::city::series[b.style],(unsigned long long)(k%10000)];
+            [detail appendFormat:@"\n%@ «%@» №%llu",CAString(ca::city::types[b.kind].title),CAString(ca::city::series[b.style]),(unsigned long long)(k%10000)];
         }
         [self confirmMoney:@"Снести и построить дорогу?" detail:detail run:apply];
     }else if(i==10){[self toggleRoads];return;}
@@ -218,6 +219,9 @@
         hint=[self moneyQuote:q];
         if(bank.pipes(r))hint=[NSString stringWithFormat:@"Сети +%lld ₽ включены · %@",bank.pipes(r),hint];
         if(!bank.afford(q.price))roadHint.textColor=UIColor.systemOrangeColor;
+    }
+    if(r.mode!=ca::road::Remove&&!bank.open(bank.roadLevel(r.kind))){
+        hint=[NSString stringWithFormat:@"🔒 Дорога откроется на уровне %d",bank.roadLevel(r.kind)];roadActions[9].enabled=NO;
     }
     roadHint.text=hint;
 }

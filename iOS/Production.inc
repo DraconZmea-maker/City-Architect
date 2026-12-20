@@ -28,11 +28,11 @@
                 row(str(r.title),[NSString stringWithFormat:@"%d шт. · %d ед.",sites,n],sites>0);
                 if(r.product>=0){
                     NSMutableString *flow=[NSMutableString string];
-                    if(r.source>=0)[flow appendFormat:@"%s ",ca::trade::minerals[r.source]];
-                    if(r.a>=0)[flow appendFormat:@"%s × %d ",ca::trade::names[r.a],r.unitsA];
-                    if(r.b>=0)[flow appendFormat:@"+ %s × %d ",ca::trade::names[r.b],r.unitsB];
-                    [flow appendFormat:@"→ %s × %d · %d мин.",ca::trade::names[r.product],r.output,r.minutes];
-                    if(r.second>=0)[flow appendFormat:@" + %s",ca::trade::names[r.second]];
+                    if(r.source>=0)[flow appendFormat:@"%@ ",CAString(ca::trade::minerals[r.source])];
+                    if(r.a>=0)[flow appendFormat:@"%@ × %d ",CAString(ca::trade::names[r.a]),r.unitsA];
+                    if(r.b>=0)[flow appendFormat:@"+ %@ × %d ",CAString(ca::trade::names[r.b]),r.unitsB];
+                    [flow appendFormat:@"→ %@ × %d · %d мин.",CAString(ca::trade::names[r.product]),r.output,r.minutes];
+                    if(r.second>=0)[flow appendFormat:@" + %@",CAString(ca::trade::names[r.second])];
                     note(flow);
                 }
             }
@@ -45,7 +45,7 @@
             note(@"Нажмите на грузовик на карте, чтобы открыть карточку и следовать за ним.");
             for(auto &entry:mkt.orders){
                 auto &j=entry.second;
-                row([NSString stringWithFormat:@"№%u · %s × %d",j.id,ca::trade::names[j.good],j.n],str(ca::trade::stages[j.phase]));
+                row([NSString stringWithFormat:@"№%u · %@ × %d",j.id,CAString(ca::trade::names[j.good]),j.n],str(ca::trade::stages[j.phase]));
             }
         }else if(financeTab<=19){
             if(financeTab==17)rub(@"Оплаченный импорт",stats.spent);

@@ -111,7 +111,7 @@ struct System {
                 }
             }else if(e.firms.count(s.key)){
                 auto &f=e.firms.at(s.key);
-                if(s.design.civic>=0){
+                if(s.design.civic>=0||metro::publicSite(s.design.project)){
                     if(e.afford(total))e.transfer(e.cash,f.cash,total,money::PublicCare,s.key);
                     group=1;
                 }
@@ -138,6 +138,10 @@ struct System {
             m.need[0]=level*(1+a.occupied*.48f+workers*(s.industrial()?3.1f:1.35f));
             m.need[1]=level*(a.occupied*.009f+workers*.012f+.02f);
             if(t<0){
+                if(s.design.project>=0){
+                    auto &v=metro::list[s.design.project];float load=v.group==metro::Compute?float(v.capacity):v.capacity*.04f;
+                    m.need[0]+=load;m.need[1]+=load*.009f;
+                }
                 if(s.design.civic>=0){
                     auto &v=civic::catalog[s.design.civic];
                     m.need[0]+=v.jobs*.9f+v.fleet*2;m.need[1]+=v.jobs*.018f;
@@ -172,8 +176,8 @@ struct System {
             if(t<Transformer){
                 stats.nominal+=spec.cap;
                 if(spec.water)scale*=waterBefore;
-                if(t==Solar)scale*=max(0.f,sinf((p.minute%1440-360)*pi/720));
-                if(t==Wind)scale*=.56f+.31f*sinf(p.minute*.008f+s.center.x*.01f);
+                if(t==Solar)scale*=(p.expanded?.15f+.85f*s.areaYield:1.f)*max(0.f,sinf((p.minute%1440-360)*pi/720));
+                if(t==Wind)scale*=clamp(road::flat(metro::wind(s.center,p.minute))/11.f,.12f,1.f);
                 stats.available+=spec.cap*scale;
                 auto &pt=net.ports.at(k);int entry=pt.point[3]>=0?pt.point[3]:pt.point[0];
                 if(scale>0)net.feed({k,entry,spec.cap*scale});

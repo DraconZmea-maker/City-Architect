@@ -98,6 +98,7 @@ struct Kit {
             }
             return;
         }
+#include "ExpansionModels.inc"
 #include "CivicModels.inc"
 #include "UtilityModels.inc"
         if(a.design.parking){

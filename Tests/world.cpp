@@ -1,3 +1,4 @@
+#include "expansion.hpp"
 #include "civic.hpp"
 #include "migration.hpp"
 #include "utilities.hpp"
@@ -18,6 +19,7 @@ float clip(Mat m,V p,int k){
     return p.x*at(m.cols[0])+p.y*at(m.cols[1])+p.z*at(m.cols[2])+at(m.cols[3]);
 }
 int main(){
+    for(int id=0;id<108;++id){int k=id/4;assert(ca::city::category(id)==(k<9?1:k<15?2:k<21?3:k<26?4:5));}
     Surface s;
     roadTests(s);
     advanced(s);
@@ -28,7 +30,7 @@ int main(){
     economyTests(s);
     industryTests(s);
     utilityTests(s);
-    migrationTests(s);civicTests(s);
+    migrationTests(s);civicTests(s);expansionTests(s);
     float lo=0,hi=0;
     for(auto mesh:{&s.land,&s.water,&s.pine}){
         assert(!mesh->indices.empty()&&mesh->indices.size()%3==0);

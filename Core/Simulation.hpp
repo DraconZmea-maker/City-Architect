@@ -34,7 +34,7 @@ struct Agent {
     float steering=0;
     int track()const{return route[hop];}
     int next()const{return hop+1<route.size()?route[hop+1]:-1;}
-    float length()const{return foot?.5f:rig==3?10.8f:rig==2?8.5f:body(kind);}
+    float length()const{return foot?.5f:rig==3?10.8f:rig==8?9.f:rig==2?8.5f:body(kind);}
 };
 struct Request {V start,dest;bool foot;uint32_t id;int kind;uint32_t person;};
 struct Statistics {
@@ -359,6 +359,12 @@ struct Simulation {
             nearLane[a.next()].push_back(k);return;
         }
         float pace=a.step==Turning?(a.foot?1.45f:min(6.8f,l.limit)):1.65f;
+        if(!a.foot&&a.step==Turning){
+            float look=clamp(a.length()*.5f,1.5f,5.f);
+            V nose=a.connector.axis(a.distance),ahead=a.connector.axis(a.distance+look);
+            float curvature=flat(ahead-nose)/look;
+            pace=min(pace,sqrtf(2.4f/max(curvature,.01f)));
+        }
         float stopAt=a.reversing?a.reverseEnd:a.connector.length();
         if(a.step!=Turning){
             float bend=1-dot(a.connector.axis(a.distance),a.connector.axis(min(stopAt,a.distance+1)));
@@ -455,10 +461,20 @@ struct Simulation {
                 a.deferred=dt;continue;
             }
             float elapsed=dt+a.deferred;a.deferred=0;
+            V before=a.p,forward=a.heading;
+            bool reverseMotion=a.reversing,vehicle=!a.foot;
             V hitch=a.p+a.heading*2.15f;
             V tail=flat(a.trailer)>.5f?a.trailer:a.heading;
             bool articulated=a.rig==3;
             move(int(k),elapsed,s,eye);
+            // Use the signed displacement after lane blending, including the last step
+            // of a connector. move() can append a walker and reallocate agents.
+            auto &moved=agents[k];
+            V shift=horizontal(moved.p-before);
+            if(vehicle&&flat(shift)>.0001f){
+                moved.heading=unit(shift)*(reverseMotion?-1.f:1.f);
+                moved.steering=road::det(forward,moved.heading);
+            }
             if(articulated){
                 // Constrain the trailer axle to a fixed drawbar length.
                 auto &truck=agents[k];

@@ -1,0 +1,95 @@
+#pragma once
+#include "../Core/ExpansionArchive.hpp"
+#include <cassert>
+inline void expansionTests(const ca::Surface &s){
+    using namespace ca;
+    namespace m=ca::metro;
+    money::Economy e;e.begin(money::Normal);
+    e.progress(0);
+    for(int i=1;i<=15;i++){
+        e.progress(m::thresholds[i-1]);assert(e.level==i);
+        auto cash=e.cash;e.progress(0);e.progress(m::thresholds[i-1]);assert(e.level==i&&cash==e.cash);
+    }
+    money::Economy sandbox;sandbox.begin(money::Free);sandbox.progress(0);assert(sandbox.open(15)&&sandbox.afford(1000000000));
+    std::unordered_set<int> unique;
+    for(auto &entry:m::directory(e)){
+        assert(unique.insert(entry.code).second&&m::code(entry.plan)==entry.code&&entry.price>0);
+        city::Placement p;p.choice=entry.plan;auto a=p.sample();
+        city::Kit kit;kit.build(a,0);assert(!kit.parts[city::Block].empty());
+        if(entry.plan.project>=0)assert(a.units(false)==m::list[entry.plan.project].jobs);
+    }
+    road::Graph g;city::District d;zone::Grid z;traffic::Simulation sim;life::Population p;trade::Industry market;
+    utility::System networks;civic::Dispatch dispatch;
+    auto pt=[&](float x){return road::onGround(s,{x,0,300});};
+    g.add(0,road::route(s,{pt(-2047),pt(-1120)},road::Line));
+    e.attach(p,d);civic::World w{p,d,sim,e,market,g};
+    m::Expansion x;x.attach(w);
+    auto put=[&](int k,int type){
+        auto &b=d.lots[k];b.key=b.frontageKey=k;b.kind=type<0?city::Condo:city::Kind(city::modelFor(type)/4);
+        b.use=city::types[b.kind].use;b.phase=city::Phase::Ready;b.paid=true;b.municipal=type>=0;b.roadUID=g.edges[0].uid;b.design.project=type;
+        b.width=b.depth=24;b.across={1,0,0};b.back={0,0,1};b.streetGate=pt(-2046+50*k)+V{0,0,6};
+        b.center=b.streetGate+V{0,0,12};b.base=b.low=b.center.y;
+        for(int i=0;i<3;i++)b.meter.need[i]=b.meter.got[i]=2;
+    };
+    put(1,-1);put(2,m::Garage);put(3,m::Stop);put(10,m::Shelter);put(11,-1);put(5,m::Primary);put(6,m::Branch);
+    put(7,m::Exchange);put(8,m::Data);put(9,m::Budget);put(12,m::Park);
+    sim.rebuild(s,g,z,d);p.sync(sim,d);
+    for(int k:{2,5,6,7,8,9,12}){
+        life::Family h;h.id=p.families.size();h.home=k==12?11:1;
+        auto id=p.create(h,31,false,life::Solo);auto &q=p.people[id];q.where=q.home=h.home;q.work=k;q.education=4;
+        p.places.at(k).workers.push_back(id);p.families.push_back(h);p.settle(p.families.back(),h.home);
+    }
+    e.sync(p,d,sim);market.sync(e,sim);
+    x.facilities(w);x.digital(w);assert(x.online>0);
+    e.firms.at(8).goods.qty[trade::Electronics]=3;x.supply(w);assert(x.operations>0);
+    auto &kid=p.people[2];kid.education=0;kid.age=8;x.schools(w);assert(kid.schoolKey==5);
+    kid.where=5;kid.study=2999;x.lessons(w);assert(x.graduates==1);
+    auto &tr=x.transit;
+    m::Line l;l.stops={2,3,10};assert(tr.commit(l,w,s));assert(!tr.commit(m::Line{},w,s));
+    auto &r=p.people[1];r.where=3;r.moving=false;
+    assert(tr.choose(w,r,10,life::Visit,{}));auto cash=e.budgets[1].cash;
+    tr.lines.at(1).name="Ёлочная № 7 · 15 ₽";auto saved=m::save(x,w);assert(!saved.empty());assert(!m::restore(x,w,saved.substr(0,saved.size()/2)));assert(m::restore(x,w,saved));assert(tr.lines.at(1).name=="Ёлочная № 7 · 15 ₽");
+    for(int i=0;i<650;i++){++p.minute;tr.tick(w,s,{});x.mail(w,s);}
+    assert(tr.lines.at(1).riders==1&&tr.lines.at(1).trips>0&&p.people[1].where==10&&e.budgets[1].cash<cash);
+    // Check full depot loops for every graph on the same known corridor.
+    auto loop=[&](int mode,int depot,int one,int two,bool shared=false){
+        d.lots.at(2).design.project=depot;d.lots.at(3).design.project=one;d.lots.at(10).design.project=two;
+        m::Line test;test.mode=mode;test.stops=l.stops;test.shared=shared;
+        return tr.build(test,w,s)&&test.legs.size()==3;
+    };
+    assert(loop(1,m::TramDepot,m::TramStop,m::TramStop));
+    assert(loop(1,m::TramDepot,m::TramStop,m::TramStop,true));
+    assert(loop(2,m::TaxiPark,m::TaxiRank,m::TaxiRank));
+    assert(loop(3,m::MetroDepot,m::Underground,m::Elevated));
+    assert(loop(4,m::RailDepot,m::Platform,m::CentralRail));
+    m::Transit rail;m::Line train;train.mode=4;train.stops=l.stops;
+    auto before=e.cash;assert(rail.commit(train,w,s)&&rail.serves(3)&&e.cash<before);
+    before=e.cash;train=rail.lines.at(1);train.fare=0;
+    assert(rail.commit(train,w,s)&&before==e.cash);
+    assert(!loop(6,m::Hangar,m::Airport,m::FreightAir));
+    for(auto k:l.stops){
+        auto v=m::gate(w,k);
+        tr.strips[k]={k,v+V{10,0,0},v+V{10,0,150},v+V{4,0,0}};
+    }
+    assert(loop(6,m::Hangar,m::Airport,m::FreightAir));
+    tr.strips.clear();
+    assert(!loop(5,m::Pier,m::Ferry,m::Port));
+    std::map<life::Key,V> backup;
+    for(auto k:l.stops){
+        backup[k]=m::gate(w,k);float z=10.f*k;
+        p.places.at(k).p={Surface::river(z),0,z};
+    }
+    assert(loop(5,m::Pier,m::Ferry,m::Port));
+    for(auto kv:backup)p.places.at(kv.first).p=kv.second;
+    assert(loop(0,m::Garage,m::Stop,m::Shelter));
+    assert(x.delivered>0);
+    auto &land=x.land;
+    V at=pt(-1800)+V{0,0,85};land.scatter(w,s,at);assert(land.plant(w));land.erase(at);assert(land.trees.empty());
+    d.lots[12].design.plant=utility::Solar;
+    m::Area area;for(float i:{-32.f,32.f})for(float j:{-32.f,32.f})area.points.push_back(at+V{i,0,j});
+    std::swap(area.points[2],area.points[3]);assert(land.survey(12,area,w,s).empty());assert(area.hectares>.4f);
+    land.areas[12]=area;land.geology(w,s);assert(d.lots[12].areaYield>0);
+    x.assess(w,networks,dispatch);x.record(w,networks,dispatch);
+    assert(x.history.size()==1&&x.demand[0]>0);assert(e.total()==e.initial);
+    printf("Expansion | %zu entries, ranks, 7 route modes, bus, attendance, telecom, compute, trees, area, finance | mail %d\n",unique.size(),x.delivered);
+}

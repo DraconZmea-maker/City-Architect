@@ -15,11 +15,12 @@
     modelList.showsVerticalScrollIndicator=YES;modelList.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:modelList];
     NSArray *sections=@[@"Частные дома",@"Коттеджи",@"Таунхаусы",@"Многоквартирные",@"Высотное жильё",@"Небоскрёбы",@"Магазины и кафе",@"Торговые центры",@"Промышленность",@"Склады",@"Офисы",@"Смешанные",@"Парковки"];
-    const int group[]={0,0,1,2,3,3,4,5,3,6,6,6,6,7,7,8,8,8,9,9,8,10,10,10,10,5,11};
+    const int group[]={0,0,1,2,3,3,4,5,3,6,6,6,6,7,7,8,8,8,9,9,8,10,10,10,10,10,11};
     static_assert(sizeof(group)/sizeof(*group)==ca::city::Count);
     CGFloat y=50;modelItems=[NSMutableArray array];
+    UIButton *search=[self button:@"Найти" symbol:@"magnifyingglass" action:@selector(showCityCatalog) primary:NO];search.tag=499;place(modelList,search,7,5,75,41);
     UIButton *filter=[self button:@"Все категории" symbol:@"line.3.horizontal.decrease.circle" action:@selector(filterModels:) primary:NO];
-    filter.tag=500;place(modelList,filter,7,5,194,41);
+    filter.tag=500;place(modelList,filter,84,5,118,41);
     for(int c=0;c<12;c++){
         place(modelList,label(sections[c],15,UIFontWeightBold,mint()),12,y,185,29);y+=32;
         for(int kind=0;kind<ca::city::Count;kind++)if(group[kind]==c){
@@ -113,7 +114,7 @@
     flowSettings.hidden=YES;[self syncPanels];
 }
 -(void)openLibrary{
-    if(engine->placement.choice.plant>=0||engine->placement.choice.civic>=0)engine->placement.choice={0,0,0,0};
+    if(engine->placement.choice.project>=0||engine->placement.choice.plant>=0||engine->placement.choice.civic>=0)engine->placement.choice={0,0,0,0};
     engine->placement.active=false;engine->gallery=true;[self syncPanels];[self describeModel];
 }
 -(void)filterModels:(UIButton*)sender{
@@ -122,13 +123,11 @@
     UIButtonConfiguration *c=sender.configuration;c.title=names[filter];sender.configuration=c;
     CGFloat y=50;
     for(UIView *v in modelList.subviews){
-        if(v==sender)continue;
+        if(v==sender||v.tag==499)continue;
         if([v isKindOfClass:UILabel.class]){
             v.hidden=filter!=0;if(v.hidden)continue;
         }else if([v isKindOfClass:UIButton.class]){
-            int kind=v.tag>=1000?ca::city::Plant:int(v.tag/4);
-            auto use=ca::city::types[kind].use;
-            int category=v.tag>=2000?6:1+int(ca::zone::catalog[int(use)].sector);
+            int category=ca::city::category(int(v.tag));
             v.hidden=filter&&filter!=category;if(v.hidden)continue;
         }else continue;
         CGRect r=v.frame;r.origin.y=y;v.frame=r;y+=r.size.height+3;
@@ -136,7 +135,7 @@
     modelList.contentSize=CGSizeMake(208,y+6);modelList.contentOffset=CGPointZero;
 }
 -(void)loadModel:(UIButton*)sender{
-    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.civic=choice.plant=-1;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
+    int idx=int(sender.tag);auto &choice=engine->placement.choice;choice.project=choice.civic=choice.plant=-1;choice.parking=idx>=2000?idx-2000:0;choice.recipe=!choice.parking&&idx>=1000?idx-1000:-1;
     choice.model=idx<1000?idx:(idx%3==0?ca::city::Plant:idx%3==1?ca::city::Factory:ca::city::Works)*4+idx%4;engine->galleryScale=1;[self describeModel];
 }
 -(void)setTone:(UISegmentedControl*)sender{
@@ -146,18 +145,27 @@
     auto a=engine->placement.sample();engine->refreshPreview();
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     modelTitle.text=[NSString stringWithFormat:@"%@ «%@»",str(ca::city::types[a.kind].title),str(ca::city::series[a.style])];
+    if(a.design.project>=0)modelTitle.text=str(ca::metro::list[a.design.project].name);
+    if(a.design.civic>=0)modelTitle.text=str(ca::civic::catalog[a.design.civic].name);
+    if(a.design.plant>=0)modelTitle.text=str(ca::utility::catalog[a.design.plant].title);
     if(a.design.parking)modelTitle.text=str(ca::city::parkingNames[a.design.parking]);
     if(a.design.recipe>=0)modelTitle.text=str(ca::trade::recipes[a.design.recipe].title);
     NSString *capacity=a.units(true)?[NSString stringWithFormat:@"%d кв. · до %d чел.",a.home()?1:(a.units(true)+2)/3,a.units(true)]:@"";
     if(a.units(false))capacity=[capacity stringByAppendingFormat:@"%@До %d рабочих мест",capacity.length?@"\n":@"",a.units(false)];
     modelInfo.text=[NSString stringWithFormat:@"%@\n%d × %d м  ·  %d этаж.\nУровень 1 / 5\n%@",a.design.parking?@"Городская парковка":str(ca::zone::catalog[int(a.use)].name),int(a.width),int(a.depth),a.floors(),capacity];
+    if(a.design.project>=0){
+        auto &spec=ca::metro::list[a.design.project];
+        modelInfo.text=[NSString stringWithFormat:@"%@ · ур. %d\n%d × %d м · мест работы %d\n%@ · %d",
+            str(ca::metro::sections[spec.group]),spec.level,int(a.width),int(a.depth),spec.jobs,
+            spec.group==ca::metro::Radio?@"Мбит/с":ca::metro::depot(a.design.project)?@"Парк":spec.group==ca::metro::Compute?@"Вычисления":@"Вместимость",spec.capacity];
+    }
     auto quote=engine->economy.quote(a);
     modelInfo.text=[modelInfo.text stringByAppendingFormat:@"\n%lld ₽ · %lld ₽/мес.\nПарковка на участке · %d",quote.price,quote.upkeep,a.bays()];
-    for(UIButton *b in modelItems)b.backgroundColor=b.tag==(a.design.parking?2000+a.design.parking:a.design.recipe>=0?1000+a.design.recipe:a.design.model)?[mint() colorWithAlphaComponent:.24]:UIColor.clearColor;
+    for(UIButton *b in modelItems)b.backgroundColor=b.tag==ca::metro::code(a.design)?[mint() colorWithAlphaComponent:.24]:UIColor.clearColor;
     toneControl.selectedSegmentIndex=a.design.tone;
 }
 -(void)paintModel{
-    if(engine->placement.choice.parking){[self placeModel];return;}
+    if(engine->placement.choice.project>=0||engine->placement.choice.civic>=0||engine->placement.choice.plant>=0||engine->placement.choice.parking){[self placeModel];return;}
     auto &z=engine->zones;z.selectTool(ca::zone::Single);
     z.setUse(engine->placement.sample().use);z.selected=engine->placement.choice;
     z.selected.rotation=0;z.selected.anchor=0;
@@ -172,13 +180,13 @@
 -(void)updatePlacement{
     auto &a=engine->placement;placeHint.text=[NSString stringWithUTF8String:a.reason];
     placeHint.textColor=!a.pointed?cloud():a.valid?mint():[UIColor systemOrangeColor];
-    if(a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)payerButton.hidden=YES;
+    if(ca::metro::publicSite(a.choice.project)||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)payerButton.hidden=YES;
     if(a.valid&&a.choice.plant==ca::utility::Well&&engine->networks.terrain[ca::utility::cell(a.preview.center)].maxVolume==0){
         a.valid=false;placeHint.text=@"Нет водоносного слоя";placeHint.textColor=UIColor.systemOrangeColor;
     }
     if(a.valid){
         auto &bank=engine->economy;auto q=bank.quote(a.preview);
-        if(municipal||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
+        if(municipal||ca::metro::publicSite(a.choice.project)||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)placeHint.text=[NSString stringWithFormat:@"Стройка %lld ₽\n%@",q.price,[self moneyQuote:q]];
         else{
             BOOL ok=engine->district.pressure[ca::city::market(a.preview.use)]&&bank.developers>=q.price;
             placeHint.text=[NSString stringWithFormat:@"Частные средства %lld ₽\n%@",q.price,ok?@"Из казны 0 ₽ · подтвердите":@"Нет спроса или финансирования"];
@@ -187,11 +195,11 @@
     }
     if(a.valid&&a.choice.civic>=0){
         auto &v=ca::civic::catalog[a.choice.civic];auto q=engine->economy.quote(a.preview);
-        placeHint.text=[NSString stringWithFormat:@"%s · %lld ₽\n%d мест · %d машин · %lld ₽/мес.",v.name,q.price,v.jobs,v.fleet,q.upkeep];
+        placeHint.text=[NSString stringWithFormat:@"%@ · %lld ₽\n%d мест · %d машин · %lld ₽/мес.",CAString(v.name),q.price,v.jobs,v.fleet,q.upkeep];
     }
     if(a.valid&&a.choice.plant>=0){
         auto &spec=ca::utility::catalog[a.choice.plant];auto price=engine->economy.quote(a.preview);
-        placeHint.text=[NSString stringWithFormat:@"%s · %lld ₽\n%d %@ · %lld ₽/мес.",spec.title,price.price,spec.cap,a.choice.plant<10?@"кВт":@"м³/ч",price.upkeep];
+        placeHint.text=[NSString stringWithFormat:@"%@ · %lld ₽\n%d %@ · %lld ₽/мес.",CAString(spec.title),price.price,spec.cap,a.choice.plant<10?@"кВт":@"м³/ч",price.upkeep];
     }
     if(a.valid&&(a.choice.recipe>=0||a.choice.parking)){
         auto &v=a.preview;
@@ -199,19 +207,25 @@
         if(v.frontageKey!=v.key){
             a.valid=false;placeHint.text=@"Нужен первый ряд с воротами к улице";
         }else if(resource>=0&&!engine->industry.resources.sample(engine->surface,v.center,resource,engine->population.day()).remaining){
-            a.valid=false;placeHint.text=[NSString stringWithFormat:@"Нет ресурса · %s",ca::trade::minerals[resource]];
+            a.valid=false;placeHint.text=[NSString stringWithFormat:@"Нет ресурса · %@",CAString(ca::trade::minerals[resource])];
         }
         if(!a.valid)placeHint.textColor=UIColor.systemOrangeColor;
+    }
+    if(!engine->economy.open(engine->economy.required(a.sample()))){
+        a.valid=false;placeHint.text=[NSString stringWithFormat:@"🔒 Доступно с уровня %d",engine->economy.required(a.sample())];placeHint.textColor=UIColor.systemOrangeColor;
+    }
+    if(a.valid&&a.choice.project>=0&&ca::metro::list[a.choice.project].group==ca::metro::Sea){
+        ca::V shore=a.preview.streetGate;if(!ca::metro::berth(engine->surface,shore)){a.valid=false;placeHint.text=@"Нужен судоходный берег";}
     }
     placeConfirm.enabled=a.valid;engine->refreshPreview();
 }
 -(void)siteAction:(UIButton*)b{
     auto &a=engine->placement;
-    if(b.tag==0){if(a.choice.civic>=0){[self closeExtra];[self openServices];}else if(a.choice.plant>=0){[self closeExtra];[self openUtilities];}else [self openLibrary];return;}
+    if(b.tag==0){if(a.choice.project>=0){[self closeExtra];[self utilityPage:33];}else if(a.choice.civic>=0){[self closeExtra];[self openServices];}else if(a.choice.plant>=0){[self closeExtra];[self openUtilities];}else [self openLibrary];return;}
     if(b.tag==3){[self closeExtra];return;}
     if(b.tag==4){
-        if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
-        else placeHint.text=(municipal||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
+        if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){[self rememberModel];a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
+        else placeHint.text=(municipal||ca::metro::publicSite(a.choice.project)||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
         return;
     }
     if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;

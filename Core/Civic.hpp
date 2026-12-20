@@ -135,13 +135,22 @@ struct Dispatch {
     void provision(World w,Key k,Post &f,bool hourly){
         auto &v=catalog[f.type];auto &b=w.d.lots.at(k);auto &a=w.p.places.at(k);
         auto &m=b.meter;auto &firm=w.e.firms.at(k);
-        int employees=0;for(Id id:a.workers)if(!w.p.people[id].caseID)++employees;
+        int employees=0,trained=0;
+        for(Id id:a.workers){
+            const auto &q=w.p.people[id];
+            if(q.caseID)continue;
+            ++employees;
+            if(v.branch==Medicine||v.branch==Medic)trained+=q.specialty==metro::Medical||q.education>=5;
+            else if(v.branch==Police||v.branch==Prison)trained+=q.specialty==metro::Academy||q.education>=5;
+            else trained+=q.education>=3;
+        }
         float budget=w.e.fund[budgetIndex(f)]*m.funding*.0001f;
         f.staff=min(employees,int(ceilf(v.jobs*min(1.f,budget))));
         float power=m.ratio(0);
         if(hourly&&v.branch<=Rescue&&power>=.99f&&budget>0&&f.battery<3&&w.e.spend(15,money::PublicCare,k)){f.battery+=1;f.cost+=15;}
         if(power<.5f&&f.battery>=1){power=.7f;if(hourly)f.battery-=1;}
         f.efficiency=m.enabled&&b.roadUID&&f.staff?min(1.f,budget*min(1.f,.5f+float(f.staff)/v.jobs)*power*(.35f+.65f*min(m.ratio(1),m.ratio(2)))):0;
+        if(w.p.expanded&&employees)f.efficiency*=.75f+.25f*trained/employees;
         f.available=min({f.limit,f.staff,int(ceilf(f.efficiency*f.fleet))});
         if(!hourly||!m.enabled)return;
         f.carry+=w.e.quote(b).upkeep/720.f+f.available*budget*2;

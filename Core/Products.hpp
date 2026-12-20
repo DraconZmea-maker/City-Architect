@@ -4,11 +4,11 @@
 namespace ca::trade {
 enum Good {Grain,Greens,Meat,Milk,Logs,Oil,Coal,Ore,Rock,Sand,Clay,Board,Flour,Food,Sausage,Cheese,
     Fuel,Plastic,Metal,Brick,Cement,Glass,Chem,Panel,Bread,Drink,Furniture,Clothes,Goods,Electronics,
-    Tools,Parts,Pack,Wire,Textile,Machine,NaturalGas,AtomicFuel,MedicineBox,Bandages,MedKit,Count};
+    Tools,Parts,Pack,Wire,Textile,Machine,NaturalGas,AtomicFuel,MedicineBox,Bandages,MedKit,Chip,Battery,MotorCar,EV,UsedCar,Count};
 inline constexpr const char *names[]={"Зерно","Овощи","Скот","Молоко","Брёвна","Нефть","Уголь","Руда","Камень",
     "Песок","Глина","Доски","Мука","Консервы","Мясо","Сыр","Топливо","Полимеры","Металл","Кирпич","Цемент",
     "Стекло","Реагенты","Панели","Хлеб","Напитки","Мебель","Одежда","Бытовые товары","Электроника","Инструменты",
-    "Автодетали","Упаковка","Провод","Ткань","Механизмы","Природный газ","Ядерное топливо","Медикаменты","Медматериалы","Медтехника"};
+    "Автодетали","Упаковка","Провод","Ткань","Механизмы","Природный газ","Ядерное топливо","Медикаменты","Медматериалы","Медтехника","Микрочипы","Аккумуляторы","Автомобили","Электромобили","Авто с пробегом"};
 enum Resource {Field,Forest,Crude,Carbon,Iron,Stone,Silica,Earth};
 inline constexpr const char *minerals[]={"Почвы","Лес","Нефть","Уголь","Железо","Камень","Песок","Глина"};
 struct Recipe {
@@ -33,6 +33,11 @@ inline constexpr Recipe recipes[]={
     {"Инструмент «Зубр»",Tools,-1,Metal,Board},{"Детали «Привод»",Parts,-1,Metal,Plastic},
     {"Тара «Контур»",Pack,-1,Board,Plastic},{"Кабель «Виток»",Wire,-1,Metal,Plastic},
     {"Текстиль «Нить»",Textile,-1,Plastic,Chem},{"Сборка «Мотор»",Machine,-1,Parts,Electronics},
+    {"Микрочипы «Кристалл»",Chip,-1,Sand,Chem,-1,8,90,3,200,6,3,120,40},
+    {"Аккумуляторы «Ион»",Battery,-1,Metal,Chem,-1,5,100,2,170,6,4,100,30},
+    {"Автозавод «Вектор»",MotorCar,-1,Parts,Electronics,-1,2,150,4,600,8,4,140,50},
+    {"Электрокары «Вольт»",EV,-1,MotorCar,Battery,-1,2,120,4,540,2,2,160,50},
+    {"Электроника «Схема»",Electronics,-1,Chip,Wire,-1,8,90,3,160},
     {"База сырья «Груз»",-1},{"Склад изделий «Дом»",-1},{"Продукты «Запас»",-1},{"Холодильник «Иней»",-1},
     {"Нефтебаза «Поток»",-1},{"Элеватор «Башня»",-1},{"Логистический центр «Узел»",-1}
 };
@@ -50,7 +55,7 @@ inline bool accepts(int recipe,int g){
         default:return false;
     }
 }
-inline int base(int g){return g==MedKit?510:g==MedicineBox?145:g==AtomicFuel?2200:g==NaturalGas?42:g<=Clay?26:g<=Panel?52:80;}
+inline int base(int g){return g==MotorCar?2800:g==EV?4000:g==UsedCar?1900:g==Chip?180:g==Battery?350:g==MedKit?510:g==MedicineBox?145:g==AtomicFuel?2200:g==NaturalGas?42:g<=Clay?26:g<=Panel?52:80;}
 using Basket=array<int,Count>;
 enum Status {Idle,Running,NoLand,NoHands,NoInput,Full,NoRoad,NoCash,Closed,NoService};
 inline constexpr const char *statuses[]={"Ожидание","Выпуск","Нет ресурса","Нет работников","Нужно сырьё","Склад заполнен","Нет подъезда","Нет средств","Закрыто","Нет коммуникаций"};

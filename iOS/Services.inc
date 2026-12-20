@@ -31,7 +31,7 @@
         engine->economy.layer=engine->industry.layer=engine->networks.layer=0;
         s.layer=k-400;s.painted=-1;engine->economy.paint(p,engine->district);
         layerText.hidden=!s.layer;
-        layerText.text=[NSString stringWithFormat:@"%s\nКрасный — проблема · зелёный — норма",ca::civic::maps[s.layer]];
+        layerText.text=[NSString stringWithFormat:@"%@\nКрасный — проблема · зелёный — норма",CAString(ca::civic::maps[s.layer])];
         [self closeFinance];return;
     }
     if(k>=300){

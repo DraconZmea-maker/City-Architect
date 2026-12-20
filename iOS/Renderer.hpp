@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/CivicView.hpp"
+#include "../Core/Directory.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -154,7 +154,7 @@ class Renderer {
         u.vp=depthOnly?u.lightVP:camera.projection();
         bool xray=editing&&!mirrored&&!depthOnly&&(editor.underground||editor.level<0);
         u.eye=vec(camera.eye,xray?-1.f:1.f);u.right=vec(camera.right*camera.tx,0);
-        u.up=vec(camera.up*camera.ty,(industry.layer==1||utility::groundLayer(networks.layer))?1.f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
+        u.up=vec(camera.up*camera.ty,(industry.layer==1||utility::groundLayer(networks.layer))?growth.transparency*.01f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
         u.params.y=mirrored?-1:1;
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];
         if(!depthOnly){
@@ -239,6 +239,10 @@ public:
     trade::Industry industry;
     utility::System networks;
     civic::Dispatch response;
+    metro::Expansion growth;
+    metro::Line draftLine;
+    vector<V> survey;
+    int overlayMinute=-1;
     const auto &visibleUnits()const{return actors.visibleUnits;}
     civic::World civicWorld(){return {population,district,trafficSim,economy,industry,editor.graph};}
     array<uint8_t,1024> distribution{};
@@ -445,6 +449,7 @@ public:
         industry.tick(surface,economy,population,district,trafficSim);
         networks.tick(editor.graph,economy,population,district,trafficSim,industry);
         response.tick(civicWorld());
+        if(economy.begun)growth.tick(civicWorld(),surface,networks,response,f.eye);
         trafficSim.showUnits=response.visible;trafficSim.unitAnimations=response.animations;
         industry.visual(economy,district,trafficSim,population.minute);
         if(industry.layer==1&&(resourceDay!=population.minute/30||resourceKind!=industry.resource)){
@@ -466,8 +471,16 @@ public:
                 actors.part({0,.35f,0},{.18f,.68f,.18f},{.35f,.4f,.45f});
                 actors.part({0,.7f,0},{2.1f,.1f,.29f},{.88f,.77f,.4f},0,city::Block,trafficSim.time*2.6f);
             }
+            for(auto k:networks.plants)if(district.lots.count(k)){
+                auto &b=district.lots.at(k);
+                if(b.design.plant==utility::Wind&&b.meter.rate>0)b.rotor=fmodf(b.rotor+float(elapsed)*(.5f+b.meter.rate/425.f),2*pi);
+            }
             utility::draw(networks,district,actors,f,surface,trafficSim.time);
             civic::draw(response,civicWorld(),actors,f);
+            if(growth.layer&&overlayMinute!=population.minute/6){
+                metro::paint(growth,civicWorld());overlayMinute=population.minute/6;
+            }
+            metro::draw(growth,civicWorld(),actors,f,surface,survey);
             mobile.upload(actors.shapes,dev);
         }
         float extent=clamp(camera.distance*1.25f,180.f,3100.f);

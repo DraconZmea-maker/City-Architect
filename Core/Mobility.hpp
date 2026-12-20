@@ -44,7 +44,13 @@ struct Actors {
             part({0,.23f+height+h*.5f,z},{w*.87f,h,len*cabin},glass,6);
             part({0,.24f+height+h,z},{w*.89f,.09f,len*cabin},paint);
             if(truck){
-                if(a.rig==6){
+                if(a.rig==8){
+                    part({0,1.42f,-len*.14f},{w,.18f,len*.68f},chrome,9);
+                    for(float y:{1.65f,3.21f}){
+                        part({0,y,-len*.14f},{1.75f,.63f,3.9f},paint);
+                        part({0,y+.61f,-len*.14f},{1.68f,.6f,2.1f},glass,6);
+                    }
+                }else if(a.rig==6){
                     part({0,2.26f,-len*.14f},{2.f,len*.67f,2.f},chrome,9,city::Tube,0,pi/2);
                     part({0,3.31f,-len*.14f},{.71f,.12f,.71f},paint,0,city::Tube);
                 }else if(a.rig==5){

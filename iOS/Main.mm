@@ -4,6 +4,13 @@
 #import "Renderer.hpp"
 #include <memory>
 
+// Foundation's %s uses the system encoding. All engine catalogues are UTF-8.
+static NSString *CAString(const char *text){
+    if(!text)return @"—";
+    NSString *value=[NSString stringWithUTF8String:text];
+    NSCAssert(value!=nil,@"Некорректная строка UTF-8");
+    return value?:@"Ошибка UTF-8";
+}
 static UIColor *ink(){return [UIColor colorWithRed:.025 green:.105 blue:.15 alpha:.92];}
 static UIColor *mint(){return [UIColor colorWithRed:.45 green:.95 blue:.78 alpha:1];}
 static UIColor *cloud(){return [UIColor colorWithWhite:1 alpha:.96];}
@@ -40,7 +47,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     BOOL following;
     int lifePage,lifeMode;
     UISlider *hourSlider;
-    UIButton *financeButton,*payerButton;
+    UIButton *financeButton,*payerButton,*cityMenu;
+    int cityGroup,cityFilter,citySort,cityDensity,cityShelf,cityTool,cityChart,cityPeriod,cityTopic,shownLevel;
+    uint64_t cityKey;
+    NSString *cityQuery;
+    NSMutableArray<NSNumber*> *recentIDs,*starIDs,*cityKeys;
+    NSMutableArray<UIButton*> *pins;
+    double pinTime;
+    UIView *surveyBar;
+    UILabel *surveyCaption;
     UIView *financePanel,*financeShade;
     UIScrollView *financeBody,*financeTabs;
     UILabel *forecastText,*cashDelta,*cashText,*noticeText,*layerText;
@@ -118,8 +133,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     c.baseBackgroundColor=primary?mint():[UIColor colorWithWhite:1 alpha:.115];
     c.baseForegroundColor=primary?ink():cloud();
     c.cornerStyle=UIButtonConfigurationCornerStyleMedium;
-    c.title=title;c.image=[UIImage systemImageNamed:symbol];c.imagePadding=title.length?9:0;
-    c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;b.titleLabel.numberOfLines=1;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;
+    c.titleLineBreakMode=NSLineBreakByWordWrapping;c.title=title;c.image=[UIImage systemImageNamed:symbol];c.imagePadding=title.length?9:0;
+    c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;b.titleLabel.numberOfLines=2;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;
     [b addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];return b;
 }
 -(void)viewDidLoad {
@@ -175,7 +190,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.11",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.12",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
@@ -254,8 +269,12 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     CGFloat x=s.origin.x+12,y=s.origin.y+10,r=CGRectGetMaxX(s)-12,bot=CGRectGetMaxY(s)-6;
     menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-166,302,332);
     financeShade.frame=b;
-    financePanel.frame=CGRectMake(CGRectGetMidX(s)-320,CGRectGetMidY(s)-162,640,324);
+    CGFloat fit=MIN(1.,MIN((s.size.width-8)/640.,(s.size.height-6)/324.));
+    financePanel.bounds=CGRectMake(0,0,640,324);financePanel.center=CGPointMake(CGRectGetMidX(s),CGRectGetMidY(s));
+    financePanel.transform=CGAffineTransformMakeScale(fit,fit);
     financeButton.frame=CGRectMake(x,y+60,202,53);
+    cityMenu.frame=CGRectMake(x+207,y+60,114,49);
+    surveyBar.frame=CGRectMake(CGRectGetMidX(s)-310,bot-61,620,60);
     noticeText.frame=CGRectMake(x,y+117,MIN(343.,r-x-335),36);
     layerText.frame=CGRectMake(x,y+156,290,40);
     payerButton.frame=CGRectMake(CGRectGetMidX(s)-270,bot-110,210,43);
@@ -284,8 +303,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     guide.hidden=YES;fpsText.hidden=!displayFPS;canvas.userInteractionEnabled=!hide;
     [self syncExtra];[self closeLife];
     lifeBar.hidden=hide||editingRoads||zoningUI||engine->gallery||engine->placement.active||engine->trafficMap||engine->networks.tool>=0;
-    financeButton.hidden=lifeBar.hidden;
-    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer&&!engine->networks.layer&&!engine->response.layer);
+    cityMenu.hidden=financeButton.hidden=lifeBar.hidden||cityTool;
+    surveyBar.hidden=!cityTool||hide;
+    if(cityTool){inspectTap.enabled=YES;tools.hidden=roadEntry.hidden=zoneEntry.hidden=servicesEntry.hidden=utilityEntry.hidden=buildEntry.hidden=flowEntry.hidden=distanceText.hidden=YES;}
+    layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer&&!engine->networks.layer&&!engine->response.layer&&!engine->growth.layer);
     payerButton.hidden=hide||!engine->placement.active;
     noticeText.hidden=YES;
     [self refreshCensus];[self updateCash];
@@ -296,7 +317,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)start{
     auto &e=engine->economy;
     if(!e.begun){
-        e.begin(ca::money::Difficulty(difficulty.selectedSegmentIndex));
+        e.begin(ca::money::Difficulty(difficulty.selectedSegmentIndex));engine->growth.attach(engine->civicWorld());
         e.attach(engine->population,engine->district);difficulty.enabled=NO;
         auto &world=*engine;
         world.industry.attach(world.surface,world.population,world.district);
@@ -400,11 +421,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         UIButtonConfiguration *c=sunButton.configuration;
         c.image=[UIImage systemImageNamed:minute>=360&&minute<1080?@"sun.max.fill":@"moon.stars.fill"];sunButton.configuration=c;
     }
+    [self updatePins];
     int dist=int(engine->camera.distance);
     if(distanceText.tag!=dist){
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
     }
 }
+#include "Expansion.inc"
 #include "Services.inc"
 #include "Utilities.inc"
 #include "Finance.inc"

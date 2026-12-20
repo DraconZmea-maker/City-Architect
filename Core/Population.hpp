@@ -32,11 +32,14 @@ enum Activity:uint8_t {Home,Sleep,Job,Groceries,Dining,Stroll,Visit,Rest,Relocat
 inline constexpr const char *activity[]={"Дома","Сон","Работа","За покупками","В кафе","Прогулка","В гостях","Отдых","Переезд","Заселение","Выезд"};
 enum Status:uint8_t {Solo,Married,Child,Sharing,Widowed};
 inline constexpr const char *status[]={"Без пары","В браке","В семье родителей","С соседями","Вдовство"};
-inline constexpr const char *school[]={"Начальное","Среднее","Профессиональное","Высшее"};
+inline constexpr const char *school[]={"Без образования","Начальное","Среднее","Профессиональное","Высшее","Специализированное высшее","Научная квалификация"};
 enum Need {Housing,Employment,Food,Leisure,Safety,Health,Learning,Access,Comfort,NeedCount};
 enum Mode:uint8_t {Walking,Car,Cab,Transit};
 struct Citizen {
-    Key home=0,work=0,where=0,target=0;
+    Key home=0,work=0,where=0,target=0,schoolKey=0;bool inTransit=false;
+    int study=0,lastVisit=-1,comfort=0;
+    uint8_t specialty=0;
+    array<uint8_t,28> demand{};
     Id id=0,family=0,relative=0,surname=0;
     Id caseID=0;int care=0;Key institution=0;
     int birth=0,started=0,until=0,lastDay=-1,lastOut=-1,lastSearch=-1,income=0;
@@ -62,7 +65,7 @@ struct Family {
     array<Id,6> members{};
     int count=0,cars=0,away=0,income=0,expenses=0,rooms=1,welfare=75;
     int settled=0,lastBirth=-2000,stress=0;
-    bool couple=false;
+    bool couple=false,electric=false;int fuel=100,condition=100;
 };
 struct Address {
     V p{};
@@ -168,7 +171,9 @@ struct Population {
     int activeCount=0,lastCensus=-1;
     size_t admission=0;
     int migration=100,arrivedFamilies=0,canceled=0;
-    bool arrivalsEnabled=true;
+    bool arrivalsEnabled=true,expanded=false,onlyWalk=false;
+    function<bool(Citizen&,Key,Activity,V)> ride;
+    function<bool(Citizen&,Simulation&,V)> outing;
     const char *migrationState="Проверка жилья",*lastCancel="Нет";
     struct Loss {Id person;Key where;};
     vector<Loss> losses;
@@ -275,7 +280,7 @@ struct Population {
             Address a;a.p=b.streetGate;a.edge=e;a.capacity=b.units(true);a.jobs=b.units(false);
             a.apartments=a.capacity?(b.home()?1:(a.capacity+2)/3):0;
             a.sector=b.shop()?3:city::market(b.use);a.cafe=b.kind==city::Cafe||b.kind==city::Restaurant;
-            a.qualification=b.design.civic>=0?0:b.office()?2:b.industrial()?1:0;
+            a.qualification=expanded&&b.design.project>=0?(metro::list[b.design.project].group==metro::School||metro::list[b.design.project].group==metro::Compute?3:1):b.design.civic>=0?(expanded?2:0):b.office()?2:b.industrial()?1:0;
             float best=1e9;
             if(e>=0)for(int i:net.byEdge[e]){
                 auto &l=net.lanes[i];if(l.length()<10)continue;
@@ -295,7 +300,7 @@ struct Population {
                 a.reserved=old.reserved;a.waiting=old.waiting;a.occupied=old.occupied;a.families=std::move(old.families);a.workers=std::move(old.workers);
             }
             if(a.capacity)homes.push_back(k);
-            if(b.shop()&&!a.doors.empty())shops.push_back(k);
+            if(b.shop()&&(b.design.project<0||trade::edible(metro::list[b.design.project].good))&&!a.doors.empty())shops.push_back(k);
             if(a.jobs&&!a.doors.empty()){employers.push_back(k);opportunities[tile(a.p)].push_back(k);}
             streets.push_back(k);next.emplace(k,std::move(a));
         }
@@ -466,7 +471,8 @@ struct Population {
         Family &h=families[p.family];
         auto walk=routes.best(net,a,b,true);
         if(a.edge<0||b.edge<0)return false;
-        if(p.age>=18&&h.cars>h.away&&goal!=Stroll){
+        if(ride&&ride(p,dest,goal,eye))return true;
+        if(!onlyWalk&&p.age>=18&&h.fuel>0&&h.condition>0&&h.cars>h.away&&goal!=Stroll){
             for(auto &park:sim.agents){
                 if(park.family!=h.id||park.step!=traffic::Parked||park.returning||park.driverOf||flat(park.p-a.p)>82)continue;
                 Journey drive;Port exit;
@@ -542,6 +548,7 @@ struct Population {
         p.travel=uint16_t(min(1440,minute-p.started));++completed[p.doing];
         p.until=minute+35+int(scramble(id+day())%68);
         bool drove=p.hasCar||p.rode;p.rode=false;if(p.hasCar){--families[p.family].away;p.hasCar=false;}
+        if(expanded&&drove){auto &h=families[p.family];h.fuel=max(0,h.fuel-3);h.condition=max(0,h.condition-1);}
         if(economic){
             if(p.doing==Groceries||p.doing==Dining||drove||p.mode==Car)
                 receipts.push_back({id,p.where,p.doing,drove||p.mode==Car});
@@ -579,7 +586,7 @@ struct Population {
         if(shops.empty())v[Food]=70;
         else if(p.doing!=Groceries&&p.doing!=Dining)v[Food]=max(18,v[Food]-1);
         // Safety, education and future utility/service hooks stay neutral.
-        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9-families[p.family].stress-places.at(p.home).utilityStress-a.sanitation));
+        p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9+p.comfort-families[p.family].stress-places.at(p.home).utilityStress-a.sanitation));
     }
     void household(Family &h){
         int total=0;h.income=0;
@@ -605,8 +612,8 @@ struct Population {
         int age=ageAt(p.birth,day());Id seed=scramble(id*193+day()*13u);
         if(age!=p.age){
             p.age=uint8_t(age);
-            if(age==15)p.education=1;
-            if(age==19||age==23)p.education=uint8_t(min(3,p.education+int(seed%3!=0)));
+            if(!expanded&&age==15)p.education=1;
+            if(!expanded&&(age==19||age==23))p.education=uint8_t(min(3,p.education+int(seed%3!=0)));
             if(age==65)quit(p);
             p.health=uint8_t(max(20,100-age/3-int(seed%8)-places.at(p.home).illnessRisk));
         }
@@ -661,7 +668,7 @@ struct Population {
         if(people[id].lastDay!=day())daily(id,sim);
         if(!alive(id))return;
         auto &p=people[id];
-        if(p.caseID)return;
+        if(p.caseID||p.inTransit)return;
         if(p.moving){if(minute-p.started>90)p.delayed=true;return;}
         if(p.where&&!places.count(p.where)){stop(p,sim);return;}
         if(!p.work&&p.eligible()&&minute-p.lastSearch>=60){
@@ -672,12 +679,17 @@ struct Population {
         Id seed=scramble(id*17+day());int t=hour();bool weekend=day()%7>=5;
         int startTime=400+int(scramble(id)%140),endTime=startTime+500+int(seed%60);
         bool shift=p.work&&!weekend&&t>=startTime&&t<endTime;
+        if(p.schoolKey&&!weekend&&t>=455&&t<855&&places.count(p.schoolKey)){
+            if(p.where==p.schoolKey){p.until=minute+12;return;}
+            if(p.where==p.home&&start(p,p.schoolKey,Visit,sim,eye))return;
+        }
         if(shift&&p.where==p.work){p.doing=Job;return;}
         if(p.where!=p.home){
             if(p.doing==Job||minute>=p.until||t>=1340||t<350)start(p,p.home,Home,sim,eye);
             return;
         }
         if(shift){start(p,p.work,Job,sim,eye);return;}
+        if(outing&&t>=900&&t<1200&&p.lastVisit!=day()&&outing(p,sim,eye)){p.lastVisit=day();return;}
         bool child=p.age<18,elder=p.age>=65;
         if(t<(child?420:elder?335:365)+int(id%60)+(weekend?55:0)||t>=(child?1230:elder?1260:1330)+int(id%60)){
             p.doing=Sleep;return;

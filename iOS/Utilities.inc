@@ -25,7 +25,7 @@
             float dist=ca::road::flat(point-r.a-(r.b-r.a)*ca::road::fraction(point,r.a,r.b));
             if(dist<range){u.selection=i;range=dist;}
         }
-        utilityHint.text=u.selection<0?@"Коснитесь ручного участка сети":[NSString stringWithFormat:@"Снос · %s · %.0f м\nПодтвердите галочкой",ca::utility::lines[u.runs[u.selection].type].name,u.runs[u.selection].length()];
+        utilityHint.text=u.selection<0?@"Коснитесь ручного участка сети":[NSString stringWithFormat:@"Снос · %@ · %.0f м\nПодтвердите галочкой",CAString(ca::utility::lines[u.runs[u.selection].type].name),u.runs[u.selection].length()];
         return;
     }
     auto &profile=ca::utility::lines[u.tool];
@@ -34,7 +34,7 @@
     u.end=snapped;
     ca::utility::Run run{*u.start,*u.end,u.tool,u.depth};
     auto reason=u.validateRun(run,engine->district,engine->editor.graph);
-    utilityHint.text=reason?[NSString stringWithUTF8String:reason]:[NSString stringWithFormat:@"%s · %.0f м · %lld ₽\nПодтвердите или измените конец",profile.name,run.length(),run.quote(engine->economy)];
+    utilityHint.text=reason?[NSString stringWithUTF8String:reason]:[NSString stringWithFormat:@"%@ · %.0f м · %lld ₽\nПодтвердите или измените конец",CAString(profile.name),run.length(),run.quote(engine->economy)];
 }
 -(void)wireAction:(UIButton*)sender{
     auto &u=engine->networks;
@@ -88,7 +88,7 @@
         if(tag>=610&&tag<=612)g.services^=(1u<<(tag-610));
     }else if(tag>=500){
         u.tool=tag-500;if(u.tool==1||u.tool==2)u.depth=0;u.resetTool();[self closeFinance];[self syncPanels];
-        utilityHint.text=u.tool==7?@"Снос · коснитесь независимой линии":[NSString stringWithFormat:@"%s · коснитесь начала\n⚡ жёлтый · 💧 синий · ◉ оранжевый",ca::utility::lines[u.tool].name];
+        utilityHint.text=u.tool==7?@"Снос · коснитесь независимой линии":[NSString stringWithFormat:@"%@ · коснитесь начала\n⚡ жёлтый · 💧 синий · ◉ оранжевый",CAString(ca::utility::lines[u.tool].name)];
         [self.view bringSubviewToFront:utilityPanel];return;
     }else if(tag>=400){
         int type=tag-400;

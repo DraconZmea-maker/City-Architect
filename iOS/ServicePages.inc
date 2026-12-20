@@ -55,7 +55,7 @@
             row(@"Похоронные заявки / места",[NSString stringWithFormat:@"%d / %d",dead,burial]);
             note(@"Службы · коснитесь категории для выбора учреждения");
             for(int j=0;j<cs::Branches;j++){
-                NSString *name=[NSString stringWithFormat:@"%@%s",j==serviceGroup?@"✓ ":@"",cs::names[j]];
+                NSString *name=[NSString stringWithFormat:@"%@%@",j==serviceGroup?@"✓ ":@"",CAString(cs::names[j])];
                 button(name,200+j,12+(j%3)*200,196);if(j%3==2)y+=46;
             }
             for(int i=0;i<cs::count;i++){
@@ -68,7 +68,7 @@
             for(auto &it:s.posts){
                 auto &f=it.second;auto &v=cs::catalog[f.type];
                 if(v.branch==serviceGroup){
-                    button([NSString stringWithFormat:@"%s №%llu   ·   %d / %d   ·   %@",v.name,(unsigned long long)(it.first%10000),f.staff,v.jobs,f.available?@"Работает":@"Проверьте снабжение и штат"],500+idx);y+=46;
+                    button([NSString stringWithFormat:@"%@ №%llu   ·   %d / %d   ·   %@",CAString(v.name),(unsigned long long)(it.first%10000),f.staff,v.jobs,f.available?@"Работает":@"Проверьте снабжение и штат"],500+idx);y+=46;
                 }
                 ++idx;
             }
@@ -86,12 +86,12 @@
             auto event=[&](const cs::Incident &c){
                 if((callType&&c.type!=callType-1)||(callState&&c.state!=callState-1)||(callLevel&&c.severity!=callLevel)||shown>=100)return;
                 ++shown;
-                button([NSString stringWithFormat:@"№%u   %s · %s · риск %d",c.id,c.name(),cs::states[c.state],c.severity],1000+c.id);y+=43;
+                button([NSString stringWithFormat:@"№%u   %@ · %@ · риск %d",c.id,CAString(c.name()),CAString(cs::states[c.state]),c.severity],1000+c.id);y+=43;
                 note([NSString stringWithFormat:@"%@ · %.0f, %.0f м · до прибытия %d мин · на месте %d из %d",date(c.time),c.pos.x,c.pos.z,(c.first<0?(c.end?c.end:p.minute):c.first)-c.time,c.arrived,c.responders]);
                 NSMutableArray *teams=[NSMutableArray array];
                 NSArray *rolesLocal=@[@"Полиция",@"Медики",@"Пожарные",@"Спасатели",@"Эвакуатор",@"Мусоровоз",@"Бюро",@"Ремонт"];
                 for(int j=0;j<cs::Tasks;j++)if(c.need[j])[teams addObject:rolesLocal[j]];
-                note([NSString stringWithFormat:@"%@   %s",[teams componentsJoinedByString:@" · "],cs::reasons[c.why]]);
+                note([NSString stringWithFormat:@"%@   %@",[teams componentsJoinedByString:@" · "],CAString(cs::reasons[c.why])]);
             };
             for(auto &it:s.calls)event(it.second);
             for(auto &c:s.journal)event(c);
@@ -134,7 +134,7 @@
             slider(@"Доля автопарка",96,post.limit*100/post.fleet,0,100);
             for(auto &it:s.units)if(it.second.base==postKey){
                 auto &v1=it.second;
-                row(str(cs::vehicles[v1.model]),[NSString stringWithFormat:@"%s · №%u",cs::stages[v1.stage],v1.call]);
+                row(str(cs::vehicles[v1.model]),[NSString stringWithFormat:@"%@ · №%u",CAString(cs::stages[v1.stage]),v1.call]);
             }
             button(@"Сотрудники",10,12,292);button(@"Снести",9,314,292);y+=46;
         }else note(@"Выберите работающее учреждение на карте или в каталоге служб.");

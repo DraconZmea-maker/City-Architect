@@ -38,9 +38,10 @@ struct Resources {
 };
 enum Stage {Load,Drive,Unload};
 inline constexpr const char *stages[]={"Погрузка","В пути","Разгрузка"};
-inline constexpr const char *trucks[]={"Фургон","Бортовой","Тяжёлый","Тягач","Самосвал","Лесовоз","Цистерна","Рефрижератор"};
-inline constexpr int payload[]={8,16,26,36,22,20,24,16};
+inline constexpr const char *trucks[]={"Фургон","Бортовой","Тяжёлый","Тягач","Самосвал","Лесовоз","Цистерна","Рефрижератор","Автовоз"};
+inline constexpr int payload[]={8,16,26,36,22,20,24,16,2};
 inline int rigFor(int g,int n){
+    if(g==MotorCar||g==EV||g==UsedCar)return 8;
     if(g==Logs)return 5;
     if(g==Oil||g==Fuel||g==Chem||g==NaturalGas)return 6;
     if(g>=Coal&&g<=Clay)return 4;
@@ -158,7 +159,8 @@ struct Industry {
         int n=r.output;
         Deposit deposit;
         if(r.source>=0){
-            deposit=resources.sample(s,site.center,r.source,p.day());
+            if(p.expanded)n=int(n*site.areaYield);
+            deposit=resources.sample(s,p.expanded?site.sourcePoint:site.center,r.source,p.day());
             n=min({n,deposit.remaining,deposit.rate()});
             if(!n){f.state=NoLand;return;}
         }
@@ -172,7 +174,7 @@ struct Industry {
         e.transfer(firm.cash,e.external,fee,money::Repairs,k);firm.current.supplies+=fee;
         if(r.source>=0){
             deposit.remaining-=n;totals.mined+=n;
-            resources.changed[Resources::index(site.center,r.source)]=deposit;
+            resources.changed[Resources::index(p.expanded?site.sourcePoint:site.center,r.source)]=deposit;
         }
         auto add=[&](int g,int units){
             f.qty[g]+=units;f.unitCost[g]=int(cost/(n+bonus));totals.made[g]+=units;
@@ -361,7 +363,7 @@ struct Industry {
         progress(e,p,d,sim);
         for(Key k:batches[last%30]){
             auto &f=e.firms.at(k).goods;
-            if(f.recipe<0&&!d.lots.at(k).shop())continue;
+            if(f.recipe<0&&(d.lots.at(k).design.project>=0||!d.lots.at(k).shop()))continue;
             totals.consumed+=f.retail;f.retail=0;
             produce(s,k,e,p,d);plan(k,e,p,d,sim);
             if(f.state==Running&&f.recipe>=0&&f.recipe<stores)operating.insert(k);
