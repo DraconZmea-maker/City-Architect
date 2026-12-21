@@ -26,6 +26,8 @@ struct Note {int minute;Alert code;};
 struct Flow {
     Money revenue=0,expense=0,financing=0;
     array<Money,ReasonCount> lines{};
+    Money construction()const{return -min(0LL,lines[Road])-min(0LL,lines[Building])-min(0LL,lines[Parking])-min(0LL,lines[Networks]);}
+    Money regular()const{return expense-construction();}
     Money result()const{return revenue-expense;}
     Money change()const{return result()+financing;}
     Money taxes()const{Money x=0;for(int i=0;i<6;i++)x+=lines[i];return x;}
@@ -66,7 +68,7 @@ struct Stats {
     int green=0,red=0,closed=0;
     Money pay=0,family=0,savings=0,price=0;
 };
-struct Point {int day;Money cash,net,taxes,debt,wage,revenue=0,expense=0;};
+struct Point {int day;Money cash,net,taxes,debt,wage,revenue=0,expense=0,construction=0;};
 struct Loan {
     Money borrowed=0,left=0;
     int opened=0,months=0,rate=0,due=0;
@@ -281,7 +283,7 @@ struct Treasury {
         if(today.taxes()>0&&today.taxes()>previous.taxes())notify(TaxRise);
         creditBase=(creditBase*6+(today.taxes()-infrastructure()/30-facilities()/30)*30)/7;
         if(!points.empty()&&points.back().day==day()-1)points.pop_back();
-        points.push_back({day()-1,cash,today.result(),today.taxes(),debt(),stats.pay,today.revenue,today.expense});
+        points.push_back({day()-1,cash,today.result(),today.taxes(),debt(),stats.pay,today.revenue,today.expense,today.construction()});
         if(points.size()>3650)points.pop_front();
         previous=today;today={};
         if(life::calendar(day()).day==1)month={};
@@ -735,7 +737,7 @@ struct Economy: Treasury {
                 if(!p.hour())midnight(p,d,sim);
                 upkeep();if(p.hour())summarize(p,d);
                 if(!points.empty()&&points.back().day==day())points.pop_back();
-                points.push_back({day(),cash,today.result(),today.taxes(),debt(),stats.pay,today.revenue,today.expense});
+                points.push_back({day(),cash,today.result(),today.taxes(),debt(),stats.pay,today.revenue,today.expense,today.construction()});
             }
             for(Key key:batches[now%60])processFirm(key,p,d);
         }

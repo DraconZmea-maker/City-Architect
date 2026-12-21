@@ -233,6 +233,8 @@
         action(@"Производство, ресурсы и торговля",50,12,598);y+=47;
         row(@"Казна",e.unlimited()?@"Песочница · ∞":[NSString stringWithFormat:@"%lld ₽",e.cash],YES);
         rub(@"Доходы с начала месяца",m.revenue);rub(@"Расходы с начала месяца",m.expense);
+        rub(@"В том числе стройка и сети",m.construction());rub(@"Прочие расходы без стройки",m.regular());
+        rub(@"Результат без стройки",m.revenue-m.regular());
         rub(m.result()<0?@"Дефицит":@"Профицит",m.result());
         rub(@"Изменение с учётом кредитов",m.change());rub(@"Государственный долг",e.debt());
         if(m.result()<0)note(@"Дефицит бюджета · расходы превышают доходы");
@@ -244,10 +246,10 @@
         }
         if(!e.points.empty()){
             int n=std::min(30,int(e.points.size()));long long trend=0;
-            for(int i=0;i<n;i++)trend+=e.points[e.points.size()-i-1].net;
+            for(int i=0;i<n;i++)trend+=e.points[e.points.size()-i-1].net+e.points[e.points.size()-i-1].construction;
             rub(@"Прогноз казны через 7 дней",e.cash+7*trend/n);
             rub(@"Прогноз казны через 30 дней",e.cash+30*trend/n);
-            note([NSString stringWithFormat:@"Прогноз по среднему результату за %d дн. Без новых займов.",n]);
+            note([NSString stringWithFormat:@"Прогноз по среднему результату за %d дн. Без новой стройки и займов.",n]);
         }
         for(int i=0;i<31;i++)if(e.active(i)&&e.fund[i]<50)note([NSString stringWithFormat:@"Риск остановки · %@",str(ca::money::services[i])]);
         if(e.debt()>e.limit()*8/10&&e.debt())note(@"Высокая долговая нагрузка");

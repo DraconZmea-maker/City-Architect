@@ -83,6 +83,43 @@ inline void trafficTests(const ca::Surface &s){
     for(int i=0;i<500;i++)sim.step(s,.05f,p(0,0),false);
     assert(sim.finished&&sim.agents.empty());
     sim.index();
+    // Independent opposing straight paths on the same green.
+    int opposite=-1,otherExit=-1;
+    for(int i=0;i<int(net.lanes.size());++i){
+        auto &q=net.lanes[i];
+        if(q.to!=hub||q.foot||dot(q.axis(q.length()),l.axis(l.length()))>-.98f)continue;
+        for(int j:q.next)if(dot(q.axis(q.length()),net.lanes[j].axis(0))>.98f){opposite=i;otherExit=j;break;}
+    }
+    assert(opposite>=0);
+    sim.time=l.phase?10:0;
+    assert(sim.launch({in,l.length()-3},{out,55},tr::Sedan));
+    assert(sim.launch({opposite,net.lanes[opposite].length()-3},{otherExit,55},tr::Sedan));
+    bool simultaneous=false;
+    for(int i=0;i<80;i++){sim.step(s,.05f,{});simultaneous|=net.nodes[hub].crossing.size()==2;}
+    assert(simultaneous);sim.agents.clear();sim.index();
+    sim.time=l.phase?0:11;
+    assert(sim.launch({in,l.length()-3},{out,55},tr::Sedan));
+    sim.agents[0].urgent=true;
+    for(int i=0;i<50;i++)sim.step(s,.05f,{});
+    assert(sim.agents[0].step==tr::Turning||sim.agents[0].track()==out);
+    sim.agents.clear();sim.index();
+    {
+        rd::Graph street;street.add(0,rd::route(s,{p(-120,0),p(120,0)},rd::Line));
+        StressTraffic rescue;rescue.rebuild(s,street,grid,district);
+        int lane=-1;for(int j:rescue.net.byEdge[0])if(!rescue.net.lanes[j].foot){lane=j;break;}
+        assert(lane>=0&&rescue.launch({lane,50},{lane,160},tr::Sedan));
+        rescue.agents[0].disabled=true;rescue.agents[0].speed=0;
+        assert(rescue.launch({lane,12},{lane,180},tr::Van));rescue.agents[1].urgent=true;
+        bool passed=false;
+        for(int j=0;j<320&&rescue.agents.size()==2;j++){
+            rescue.step(s,.05f,{});
+            if(rescue.agents.size()==2){
+                auto &v=rescue.agents[1];assert(rd::flat(v.p-rescue.agents[0].p)>2.1f);
+                passed|=v.distance>76&&v.contraflow<0;
+            }
+        }
+        assert(passed);
+    }
     auto sp=net.spaces.front();
     assert(sim.launch({sp.entry.track,0},sp.entry,tr::Compact));
     for(int i=0;i<1350;i++)sim.step(s,.05f,p(0,0),false);

@@ -58,7 +58,8 @@ struct Trace {
 struct Track:Trace {
     int edge=0,lane=0,from=0,to=0,phase=0;
     float baseLimit=0,limit=0,offset=0,condition=100;
-    bool foot=false,reserved=false,rails=false,train=false;
+    float hazard=1;
+    bool closed=false,foot=false,reserved=false,rails=false,train=false;
     Rule rule=Rule::Open;
     vector<int> next,adjacent;
 };
@@ -70,10 +71,15 @@ struct Junction {
     vector<Arm> arms;
     bool signal=false;
     int waiting=0,walkers=0;
-    uint32_t holder=0,priorityUnit=0;
+    vector<int> crossing;
+    uint32_t priorityUnit=0,passed=0;
+    float totalWait=0;
+    int queue[2]{},priorityPhase=-1,rank=0;
+    bool powered=true;
     float delay=0;
 };
 struct Network {
+    float sensitivity=1;
     vector<Track> lanes;
     vector<Junction> nodes;
     vector<vector<int>> byEdge;
@@ -221,6 +227,8 @@ struct Network {
     vector<int> route(Port a,Port dest,int permit=0)const{
         if(a.track<0||dest.track<0||a.track>=int(lanes.size())||dest.track>=int(lanes.size()))return {};
         auto allowed=[&](int i){auto &l=lanes[i];
+            if(l.closed&&i!=a.track&&i!=dest.track)return false;
+            if(permit==4)return !l.foot&&!l.train;
             if(permit==2)return l.rails;
             if(permit==3)return l.train;
             return !l.reserved||(permit==1&&!l.rails&&!l.train);};
@@ -246,7 +254,8 @@ struct Network {
                 auto &b=lanes[j];
                 float len=j==dest.track?dest.d:b.length();
                 float wait=l.rule==Rule::Signal?5:l.rule==Rule::Yield?2:0;
-                float c=t+(len/b.limit)*(1+4*load[j])*(b.reserved?.45f:1.f)+wait+flat(l.p.back()-b.p.front())/min(b.limit,7.f);
+                float risk=b.foot?0.f:(b.condition<1?90.f:(100-b.condition)*.09f);
+                float c=t+(len/max(.2f,b.limit*b.hazard))*(1+4*sensitivity*load[j])*(b.reserved?.65f:1.f)+risk+wait*(permit==4?.25f:1.f)+flat(l.p.back()-b.p.front())/min(b.limit,7.f);
                 if(c>=cost[j])continue;
                 cost[j]=c;parent[j]=i;open.emplace(c,j);
             }

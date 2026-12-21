@@ -122,7 +122,13 @@ inline void civicTests(const ca::Surface &surface){
         assert(lane>=0&&sim.launch({lane,0},{lane,530},traffic::Sedan));
         auto damaged=sim.agents.back().id;
         for(int i=0;i<400&&w.agent(damaged)->distance<420;i++)step();
+        if(cause==c::Crash){w.agent(damaged)->disabled=true;step();assert(dispatch.stats[c::Crash].posted>0);}
         auto crash=dispatch.report(w,cause,0,1,0,damaged,uid);
+        assert(dispatch.report(w,cause,0,1,0,damaged,uid)==crash);
+        if(cause==c::Crash){
+            auto &record=dispatch.calls.at(crash);
+            assert(record.belongs(1)&&record.belongs(2)&&record.need[c::Tow]&&record.need[c::Law]);
+        }
         assert(crash&&w.agent(damaged)->disabled);
         bool loaded=false;
         for(int i=0;i<1200&&dispatch.calls.count(crash);i++){

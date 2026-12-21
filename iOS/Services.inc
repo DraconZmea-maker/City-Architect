@@ -1,8 +1,83 @@
+-(void)controlDispatch:(UIButton*)sender{
+    namespace cs=ca::civic;
+    auto w=engine->civicWorld();auto &s=engine->response;int k=int(sender.tag);
+    if(k<6){dispatchTab=k;policeMode=dispatchView=0;dispatchTarget=0;}
+    if(k>=10&&k<13)dispatchView=k-10;
+    if(k==13){
+        s.unitLayer=dispatchTab?dispatchTab:6;s.follow=0;s.focus=0;
+        engine->growth.layer=0;s.layer=8;s.painted=-1;[self closeFinance];return;
+    }
+    if(k>=30&&k<35){policeMode=k-30;dispatchView=policeMode>=2?1:0;}
+    if(k==20){
+        UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Поиск" message:@"Номер, служба, техника, район или адрес" preferredStyle:UIAlertControllerStyleAlert];
+        [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.text=self->dispatchQuery;}];
+        [a addAction:[UIAlertAction actionWithTitle:@"Найти" style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){
+            self->dispatchQuery=a.textFields.firstObject.text;self->dispatchOffset=0;[self showFinance];
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];return;
+    }
+    if(k==21)s.automatic=!s.automatic;
+    if(k==22){dispatchQuery=nil;callState=callType=callLevel=dispatchAge=policeMode=0;dispatchDistrict=NO;dispatchTarget=0;}
+    if(k==23)dispatchTarget=0;
+    if(k==24)dispatchAge=(dispatchAge+1)%3;
+    if(k==25){if(!districtID){[self utilityPage:44];return;}dispatchDistrict=!dispatchDistrict;}
+    if(k==26)dispatchOffset=std::max(0,dispatchOffset-12);
+    else if(k==27)dispatchOffset+=12;
+    else if(k<1000000)dispatchOffset=0;
+    if(k>=1000000){
+        int action=k/1000000;uint32_t key=k%1000000;bool ok=false;
+        if(action==1&&s.calls.count(key)){dispatchTarget=key;dispatchTab=policeMode=dispatchOffset=0;dispatchView=1;dispatchQuery=nil;ok=true;}
+        if(action==7&&s.calls.count(key)){auto &c=s.calls.at(key);c.manualPriority=c.priority()%5+1;ok=true;}
+        if(action==2&&s.calls.count(key)){
+            auto &c=s.calls.at(key);
+            for(int task:{cs::Fight,cs::Help,cs::Law,cs::Aid,cs::Tow,cs::Fix,cs::Collect})
+                if(c.need[task]&&s.request(w,key,task)){ok=true;break;}
+        }
+        if(action>=3&&action<=6&&s.units.count(key)){
+            auto &u=s.units.at(key);
+            if(action==3){
+                s.focus=u.call;s.follow=s.follow==key?0:key;engine->target.distance=92;
+                [self closeFinance];return;
+            }
+            if(action==6){
+                uint64_t dest=0;float best=1e9;
+                for(auto &site:w.p.places)if(site.first!=u.base&&!site.second.closed&&(!districtID||w.e.council.area(site.first)==districtID)){
+                    float distance=ca::road::flat(site.second.p-w.p.places.at(u.base).p);
+                    if(distance<best&&distance>40){best=distance;dest=site.first;}
+                }
+                if(dest){
+                    auto idn=s.report(w,cs::Beat,dest,1);
+                    if(idn){ok=s.request(w,idn,cs::Law,key);if(!ok)s.close(s.calls.at(idn),w.now(),false);}
+                }
+            }else{
+                uint32_t to=action==5?0:dispatchTarget;
+                if(to&&!s.calls.count(to))return;
+                if(u.stage!=cs::Idle&&s.canRelease(u)){
+                    NSString *info=[NSString stringWithFormat:@"№%u (%@) → %@. Прежняя заявка вернётся в очередь, патруль завершится.",u.call,CAString(cs::priorityNames[s.calls.at(u.call).priority()-1]),to?[NSString stringWithFormat:@"№%u (%@)",to,CAString(cs::priorityNames[s.calls.at(to).priority()-1])]:@"База"];
+                    [self confirmMoney:@"Изменить назначение?" detail:info run:^{
+                        auto &hub=self->engine->response;
+                        bool changed=hub.redirect(self->engine->civicWorld(),key,to);
+                        [self showFinance];self->forecastText.text=changed?@"Маршрут обновлён":@"Смена маршрута сейчас невозможна";
+                    }];return;
+                }
+                ok=s.redirect(w,key,to);
+            }
+        }
+        CGPoint offset=financeBody.contentOffset;[self showFinance];
+        if(action!=1)financeBody.contentOffset=offset;
+        forecastText.text=!ok?@"Проверьте доступность, маршрут и потребность в экипаже":action==1?@"Выберите подходящую машину":@"Команда принята";
+        return;
+    }
+    [self showFinance];
+}
 -(void)openServices{[self utilityPage:27];}
 -(void)serviceSlider:(int)code value:(int)value{
     auto &s=engine->response;
     if(code>=110&&code<118)engine->economy.funding(code-100,value);
     if(code==90){engine->population.migration=value;engine->population.arrivalsEnabled=value>0;}
+    if(code==97)engine->trafficSim.net.sensitivity=value*.01f;
+    if(code==98)engine->trafficSim.recheckSeconds=value;
     if(code==91)s.intensity=value;
     if(code==92)s.patrol=value;
     if(code==93)s.volume=value;
@@ -26,7 +101,7 @@
         auto it=s.calls.find(k-1000);ca::V pos{};bool found=false;
         if(it!=s.calls.end()){pos=it->second.pos;found=true;}
         else for(auto &c:s.journal)if(c.id==uint32_t(k-1000)){pos=c.pos;found=true;break;}
-        if(found){[self closeFinance];engine->target.x=pos.x;engine->target.z=pos.z;engine->target.distance=80;engine->target.limit();}
+        if(found){s.follow=0;s.focus=k-1000;[self closeFinance];engine->target.x=pos.x;engine->target.z=pos.z;engine->target.distance=80;engine->target.limit();}
         return;
     }
     if(k>=500){
@@ -36,7 +111,7 @@
     }
     if(k>=400){
         engine->economy.layer=engine->industry.layer=engine->networks.layer=0;
-        s.layer=k-400;s.painted=-1;engine->economy.paint(p,engine->district);
+        s.follow=s.focus=0;s.unitLayer=0;s.layer=k-400;s.painted=-1;engine->economy.paint(p,engine->district);
         layerText.hidden=!s.layer;
         layerText.text=[NSString stringWithFormat:@"%@\nКрасный — проблема · зелёный — норма",CAString(ca::civic::maps[s.layer])];
         [self closeFinance];return;
@@ -54,7 +129,8 @@
     if(k==4)s.animations=!s.animations;
     if(k==5)callType=(callType+1)%(ca::civic::Types+1);
     if(k==6)callState=(callState+1)%8;
-    if(k==7)callLevel=(callLevel+1)%4;
+    if(k==7)callLevel=(callLevel+1)%6;
+    if(k>=5&&k<=7)dispatchOffset=0;
     if(k==8&&engine->district.lots.count(postKey)){
         auto &m=engine->district.lots.at(postKey).meter;m.enabled=!m.enabled;
     }

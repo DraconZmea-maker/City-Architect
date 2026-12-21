@@ -70,6 +70,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     uint32_t followTruck,followUnit;
     UIButton *servicesEntry;
     int serviceGroup,callType,callLevel,callState;
+    int dispatchTab,dispatchView,policeMode,dispatchAge,dispatchOffset;
+    uint32_t dispatchTarget;
+    NSString *dispatchQuery;
+    BOOL dispatchDistrict;
     uint32_t lastCall;
     uint64_t postKey;
     AVAudioPlayer *tones[6];

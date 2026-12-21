@@ -100,31 +100,7 @@
                 row(str(cs::titles[j]),[NSString stringWithFormat:@"%d / %d / %@",r.posted,r.completed,r.arrivals?[NSString stringWithFormat:@"%lld мин",r.response/r.arrivals]:@"—"]);
             }
         }else if(financeTab==28){
-            button(callType?str(cs::titles[callType-1]):@"Все типы",5,12,208);
-            button(callState?str(cs::states[callState-1]):@"Все статусы",6,225,222);
-            button(callLevel?[NSString stringWithFormat:@"Риск %d",callLevel]:@"Все уровни",7,452,155);y+=46;
-            note(@"Касание открывает место на карте. Фильтры переключаются по кругу.");
-            int shown=0;
-            auto event=[&](const cs::Incident &c){
-                if((callType&&c.type!=callType-1)||(callState&&c.state!=callState-1)||(callLevel&&c.severity!=callLevel)||shown>=100)return;
-                ++shown;
-                button([NSString stringWithFormat:@"№%u   %@ · %@ · риск %d",c.id,CAString(c.name()),CAString(cs::states[c.state]),c.severity],1000+c.id);y+=43;
-                note([NSString stringWithFormat:@"%@ · %.0f, %.0f м · до прибытия %d мин · на месте %d из %d",date(c.time),c.pos.x,c.pos.z,(c.first<0?(c.end?c.end:p.minute):c.first)-c.time,c.arrived,c.responders]);
-                if(c.fire>0){
-                    note([NSString stringWithFormat:@"Интенсивность %.1f · %.0f м² · вода %.2f м³ · машин %d / %d",c.fire,c.area(),c.waterUsed,c.assigned[cs::Fight],c.need[cs::Fight]]);
-                    if(c.assigned[cs::Fight]<3){button(@"Направить пожарный расчёт",-int(c.id));y+=46;}
-                }
-                if(c.live()&&c.fire<=0&&c.need[cs::Tow]>c.done[cs::Tow]+c.assigned[cs::Tow]){
-                    button(@"Вызвать эвакуатор",-int(c.id));y+=46;
-                }
-                NSMutableArray *teams=[NSMutableArray array];
-                NSArray *rolesLocal=@[@"Полиция",@"Медики",@"Пожарные",@"Спасатели",@"Эвакуатор",@"Мусоровоз",@"Бюро",@"Ремонт"];
-                for(int j=0;j<cs::Tasks;j++)if(c.need[j])[teams addObject:rolesLocal[j]];
-                note([NSString stringWithFormat:@"%@   %@",[teams componentsJoinedByString:@" · "],CAString(cs::reasons[c.why])]);
-            };
-            for(auto &it:s.calls)event(it.second);
-            for(auto &c:s.journal)event(c);
-            if(!shown)note(@"Нет событий по выбранным фильтрам");
+#include "Dispatch.inc"
         }else if(financeTab==29){
             option(@"Прибытие новых семей",1,p.arrivalsEnabled);
             slider(@"Скорость миграции · %",90,p.migration,0,500);

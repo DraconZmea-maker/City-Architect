@@ -31,7 +31,31 @@ struct Unit {
     int slot=0,model=0,task=0,stage=Idle,started=0,due=0,load=0;
     float condition=100,water=0;
 };
+constexpr const char *priorityNames[]={"Низкий","Обычный","Повышенный","Высокий","Критический"};
+constexpr const char *tasks[]={"Полиция","Скорая","Пожарные","Спасатели","Эвакуация","Мусоровоз","Бюро","Дорожники"};
+constexpr const char *faults[]={"Диагностика","Аккумулятор","Колесо","Нет топлива","Нужна эвакуация"};
 struct Incident {
+    vector<Id> crews;
+    int manualPriority=0,injured=0,fault=0;
+    bool triaged=false;
+    int priority()const{
+        if(manualPriority)return manualPriority;
+        if(type==Beat)return 1;
+        if(fire>85||severity==3)return 5;
+        if(fire>0||injured||type==Industrial)return 4;
+        if(type==Crash||type==Injury||severity==2)return 3;
+        return type==Trash||type==Repair?1:2;
+    }
+    bool belongs(int tab)const{
+        switch(tab){
+            case 1:return need[Aid]||type==Sickness||type==Injury;
+            case 2:return need[Law]||need[Tow]||type==Breakdown||type==Crash||type==CarFire;
+            case 3:return need[Help]||need[Fix]||need[Memorial];
+            case 4:return need[Fight]||out>=0;
+            case 5:return need[Collect];
+            default:return true;
+        }
+    }
     Id id=0,person=0,vehicle=0;
     Key site=0,road=0;
     V pos{};
@@ -57,7 +81,10 @@ struct World {
     Agent *agent(Id id)const{for(auto &a:sim.agents)if(a.id==id&&a.step!=traffic::Done)return &a;return nullptr;}
 };
 struct Dispatch {
-    int extinguished=0,fireTrips=0,towed=0;
+    int extinguished=0,fireTrips=0,towed=0,repaired=0;
+    Id focus=0,follow=0;
+    int unitLayer=0;
+    bool automatic=true;
     long long attackMinutes=0,fireTravel=0,towMinutes=0;
     map<Key,int> hydrants; // 0 off, 1 surface, 2 underground. Default on urban frontages.
     int hydrant(World w,Key k)const{
@@ -87,9 +114,16 @@ struct Dispatch {
     int pick(int n){rng=scramble(rng+1);return int(rng%max(1,n));}
     bool chance(int risk,int denominator){return intensity&&pick(denominator*100)<risk*intensity;}
     Id report(World w,int type,Key k,int level,Id person=0,Id vehicleID=0,Key road=0){
+        if(type<0||type>=Types||level<1||level>3)return 0;
+        if(vehicleID){
+            for(auto &it:calls)if(it.second.live()&&it.second.vehicle==vehicleID)return it.first;
+            auto *v=w.agent(vehicleID);if(!v)return 0;
+            if(!road&&!v->route.empty())road=w.g.edges[w.sim.net.lanes[v->track()].edge].uid;
+            if(w.p.alive(person)&&w.p.people[person].caseID)person=0;
+        }
         if(!w.p.places.count(k)&&!road)return 0;
         if(person&&w.p.alive(person)&&w.p.people[person].caseID)return 0;
-        for(auto &it:calls)if(it.second.live()&&it.second.type==type&&it.second.site==k&&it.second.road==road&&
+        for(auto &it:calls)if(!vehicleID&&it.second.live()&&it.second.type==type&&it.second.site==k&&it.second.road==road&&
             it.second.person==person&&type!=Death)return 0;
         auto &c=calls[++serial];c.id=serial;c.site=k;c.time=w.now();c.type=type;c.road=road;c.severity=level;c.person=person;c.vehicle=vehicleID;
         if(k)c.pos=w.p.places.at(k).p;
@@ -111,6 +145,10 @@ struct Dispatch {
             c.fire=24.f*level;c.need[Fight]=level==3?2:1;
             if(level==3)c.need[Help]=1;
         }
+        if(type==Crash||type==FactoryFire||type==HouseFire||type==CarFire){
+            c.need[Aid]=1;c.injured=type==Crash&&level>=2?1:0;
+        }
+        if(type==Breakdown)c.fault=level>=2?4:pick(4);
         if(type==Trash)c.need[Collect]=1;
         if(type==Death)c.need[Memorial]=1;
         if(type==Repair||type==Rebuild)c.need[Fix]=1;
@@ -284,13 +322,13 @@ struct Dispatch {
             close(calls.at(u.call),w.now(),false);
             a->goal=j.to;a->pullOff=curb(w,j,0);a->route=std::move(j.path);a->hop=0;a->urgent=true;
             u.call=c.id;u.target=c.site;u.due=w.now()+int(j.seconds*2)+12;
-            ++c.assigned[Law];++c.responders;c.state=Assigned;c.why=0;return true;
+            c.crews.push_back(u.id);++c.assigned[Law];++c.responders;c.state=Assigned;c.why=0;return true;
         }
         return false;
     }
-    void assign(World w,Incident &c,int task){
-        if(task==Law&&c.type!=Beat&&divert(w,c))return;
-        if(task==Aid&&c.type==Sickness&&c.severity==1&&w.p.alive(c.person)){
+    void assign(World w,Incident &c,int task,Id forced=0){
+        if(!forced&&task==Law&&c.type!=Beat&&divert(w,c))return;
+        if(!forced&&task==Aid&&c.type==Sickness&&c.severity==1&&w.p.alive(c.person)){
             life::Journey bestWalk;Key dest=0;
             for(auto &it:posts){
                 auto &f=it.second;auto &v=catalog[f.type];
@@ -322,7 +360,7 @@ struct Dispatch {
             }
             Unit *idle=nullptr;int busy=0;
             for(auto &entry:units){
-                auto &u=entry.second;if(u.base!=it.first||u.slot>=f.available)continue;
+                auto &u=entry.second;if((forced&&u.id!=forced)||u.base!=it.first||u.slot>=f.available)continue;
                 if(u.stage!=Idle){++busy;continue;}
                 if(u.condition<15)continue;
                 if(task==Fight&&u.water<min(1.5f,.06f+c.fire*.035f)&&!pressure(w,c.site)){
@@ -338,10 +376,12 @@ struct Dispatch {
             }
             if(!idle)continue;
 
+
             if(task==Aid&&v.role==Clinic&&c.severity>1)continue;
             auto trip=route(w,it.first,{},c.site,c.pos,0,c.road);
             if(!trip){c.why=2;continue;}
             float rank=trip.seconds+busy*35.f/f.available+(1-f.efficiency)*50;
+            if(task==Tow&&c.type==Breakdown&&c.fault<4&&idle->model==31)rank*=.35f;
             if(repairDepot(f.type))rank*=.55f;
             if(v.role==Highway&&c.type==Crash)rank*=.65f;
             if(rank<score){score=rank;winner=idle;best=std::move(trip);}
@@ -354,18 +394,23 @@ struct Dispatch {
         best.to.d=clamp(lane.project(stop),2.f,lane.length()-2);
         if(best.from.track==best.to.track&&best.to.d<=best.from.d+1){c.why=2;return;}
         if(!drive(w,u,best,stop,Outbound,urgent)){c.why=8;return;}
-        u.call=c.id;u.task=task;u.target=c.site;
+        u.call=c.id;u.task=task;u.target=c.site;c.crews.push_back(u.id);
+        w.agent(u.agent)->priority=c.priority();
         ++c.assigned[task];++c.responders;c.state=Assigned;c.why=0;
     }
-    bool request(World w,Id id,int task){
+    bool request(World w,Id id,int task,Id forced=0){
         auto it=calls.find(id);if(it==calls.end())return false;
         auto &c=it->second;
+        if(!c.live()||task<0||task>=Tasks||!c.need[task])return false;
+        if(task!=Fight&&task!=Help&&task!=Law&&c.assigned[task]+c.done[task]>=c.need[task])return false;
+        if(c.assigned[task]>=3||c.done[task]>=c.need[task])return false;
         if((task==Fight&&(c.fire<=0||c.assigned[Fight]>=3))||
            (task==Tow&&c.need[Tow]<=c.assigned[Tow]+c.done[Tow]))return false;
-        int n=c.assigned[task];assign(w,c,task);
+        int n=c.assigned[task];assign(w,c,task,forced);
         if(n==c.assigned[task])return false;
         c.need[task]=max(c.need[task],c.assigned[task]+c.done[task]);return true;
     }
+#include "Commands.inc"
     void complete(World w,Incident &c,int task){
         ++c.done[task];--c.assigned[task];
         if(c.complete())close(c,w.now());
@@ -401,6 +446,7 @@ struct Dispatch {
                     auto &h=w.e.budgets[a->family];long long fee=min(max(0LL,h.cash),1LL*w.e.council.towFee);
                     w.e.transfer(h.cash,w.e.cash,fee,money::Sale,c.id);h.travel+=fee;
                 }
+                if(a->freight)w.sim.deliveries.push_back({a->freight,false});
                 if(a->person&&a->step!=traffic::Parked)w.sim.events.push_back({a->person,false,-1});
                 if(a->goal.space>=0)w.sim.net.spaces[a->goal.space].owner=0;
                 a->person=0;a->step=traffic::Done;
@@ -489,7 +535,17 @@ struct Dispatch {
         if(u.task==Fix&&c.type==Rebuild){
             for(auto &it:calls)if(it.second.site==c.site&&it.second.fire>0)return;
         }
-        if(u.task==Tow&&(c.fire>0||c.done[Help]<c.need[Help]||c.done[Law]<c.need[Law]))return;
+        if(u.task==Aid&&!c.injured&&(c.type==Crash||c.type==HouseFire||c.type==FactoryFire||c.type==CarFire)){
+            c.triaged=true;complete(w,c,Aid);++f.served;home(w,u,c.site,c.pos,c.road);return;
+        }
+        if(u.task==Tow&&c.type==Breakdown&&c.fault<4&&u.model==31){
+            if(auto *v=w.agent(c.vehicle);v&&v->step==traffic::Travel&&w.e.spend(45,money::Repairs,c.id)){
+                v->disabled=false;v->speed=0;v->wait=0;++repaired;
+                complete(w,c,Tow);++f.served;home(w,u,c.site,c.pos,c.road);return;
+            }
+            c.fault=4;
+        }
+        if(u.task==Tow&&(c.fire>0||(c.injured&&!c.triaged)||c.done[Help]<c.need[Help]||c.done[Law]<c.need[Law]))return;
         if(u.task==Fix){
             if(c.type==Repair){
                 auto &v=pavement[c.road];v=min(100.f,v+spec.rate*f.efficiency);
@@ -507,6 +563,7 @@ struct Dispatch {
             int n=min(60-u.load,int(waste));waste-=n;u.load+=n;
             if(nextBin(w,u,c))return;
         }
+        if(u.task==Aid)c.triaged=true;
         if(u.task==Aid||u.task==Memorial||u.task==Tow||u.task==Collect||
            (u.task==Law&&c.type==Crime&&c.person&&w.p.alive(c.person)&&w.now()-c.time<420/c.severity)){
             transport(w,u,c);return;
@@ -546,6 +603,7 @@ struct Dispatch {
             return;
         }
         if(!a->standby)return;
+        a->urgent=false;
         if(flat(a->p-a->pullOff)>1){
             auto &l=w.sim.net.lanes[a->track()];
             auto j=route(w,0,a->p,u.target,{},w.g.edges[l.edge].uid,u.stage==Outbound?c.road:0);
@@ -626,11 +684,11 @@ struct Dispatch {
                     if(min(at,lane.length()-at)<7)report(w,Breakdown,0,1,0,v.id,w.g.edges[lane.edge].uid);
                 }
             }
-            if(v.foot||v.unit||v.disabled||v.freight||v.step!=traffic::Travel||v.speed<2||!w.p.alive(v.person))continue;
+            if(v.foot||v.unit||v.disabled||v.step!=traffic::Travel||v.speed<2)continue;
             auto &l=w.sim.net.lanes[v.track()];auto id=w.g.edges[l.edge].uid;
             int risk=int((100-l.condition)*.5f+w.sim.net.heat[l.edge]*27+v.speed+2*w.sim.net.nodes[l.to].arms.size());
             if(!chance(risk,230000))continue;
-            int type=pick(12);report(w,type==0?CarFire:type<5?Breakdown:Crash,0,1+pick(3),v.person,v.id,id);
+            int type=pick(12);report(w,type==0?CarFire:type<5?Breakdown:Crash,0,1+pick(3),w.p.alive(v.person)?v.person:0,v.id,id);
         }
         for(int i=0;i<int(w.g.edges.size());i++){
             auto &r=w.g.edges[i];if(r.type==road::walk)continue;
@@ -667,6 +725,11 @@ struct Dispatch {
             ++posts.at(c.clinic).used;c.first=w.now();c.state=Processing;
             auto &q=w.p.people[c.person];q.care=3;q.where=c.clinic;
             stays.push_back({c.id,c.clinic,Aid,w.now()+45});
+        }
+        if(c.need[Aid]&&!c.injured&&!c.done[Aid]&&!c.assigned[Aid]&&
+           ((c.type==Crash&&c.done[Law])||((c.type==HouseFire||c.type==FactoryFire||c.type==CarFire)&&c.out>=0))){
+            c.triaged=true;c.done[Aid]=1;
+            if(c.complete()){close(c,w.now());return;}
         }
         if(c.fire>0){
             if(c.site){
@@ -710,6 +773,9 @@ struct Dispatch {
         for(auto &entry:w.p.losses)if(w.p.places.count(entry.where))report(w,Death,entry.where,2,entry.person);
         w.p.losses.clear();
         for(auto &pair:posts)provision(w,pair.first,pair.second,hourly);
+        // Reconcile physical obstructions, including restored and externally disabled cars.
+        for(auto &v:w.sim.agents)if(v.disabled&&!v.unit&&!v.foot&&v.step!=traffic::Done)
+            report(w,Crash,0,1,v.person,v.id);
         if(hourly)risks(w);
         discharge(w);
         for(auto &pair:calls)progress(w,pair.second);
@@ -751,11 +817,11 @@ struct Dispatch {
             for(int j=0;j<Tasks;j++)if(c.done[j]+c.assigned[j]<c.need[j]){queue.push_back(&c);break;}
         }
         stable_sort(queue.begin(),queue.end(),[&](auto a,auto b){
-            auto priority=[&](auto c){return c->type==Beat?-1:c->severity*120+min(600,last-c->time);};
+            auto priority=[&](auto c){return c->type==Beat?-1:c->priority()*600+min(599,last-c->time);};
             return priority(a)>priority(b);
         });
         int attempts=0;
-        for(auto c:queue){
+        if(automatic)for(auto c:queue){
             if(c->why&&((last+c->id)%5))continue;
             for(int j=0;j<Tasks;j++)if(c->done[j]+c->assigned[j]<c->need[j]){assign(w,*c,j);++attempts;}
             if(attempts>=16)break;
@@ -765,7 +831,10 @@ struct Dispatch {
             for(auto &l:w.sim.net.lanes)if(!l.foot)l.condition=pavement[w.g.edges[l.edge].uid];
             for(auto &pair:calls){
                 auto &c=pair.second;if(!c.road||!w.sim.net.lookup.count(c.road))continue;
-                for(int i:w.sim.net.byEdge[w.sim.net.lookup.at(c.road)])w.sim.net.lanes[i].condition=0;
+                if(c.vehicle){
+                    auto *a=w.agent(c.vehicle);if(a&&a->disabled)w.sim.net.lanes[a->track()].condition=0;
+                }else if(c.type==Repair)for(int i:w.sim.net.byEdge[w.sim.net.lookup.at(c.road)])
+                    if(!w.sim.net.lanes[i].foot)w.sim.net.lanes[i].condition=min(w.sim.net.lanes[i].condition,35.f);
             }
             w.e.tune(w.sim);
         }

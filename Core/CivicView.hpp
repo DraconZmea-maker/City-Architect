@@ -56,6 +56,25 @@ inline void paint(Dispatch &d,World w){
     }
 }
 inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f){
+    if(d.focus&&d.calls.count(d.focus)){
+        auto p=d.calls.at(d.focus).pos;a.face(p,{1,0,0});
+        for(int i=0;i<20;i++)a.part({8*cosf(i*pi/10),1,8*sinf(i*pi/10)},{1.4f,.55f,1.4f},{1,.64f,.08f});
+    }
+    if(d.unitLayer||d.follow)for(auto &v:w.sim.agents)if(v.unit&&d.units.count(v.unit)&&v.step!=traffic::Done){
+        auto &u=d.units.at(v.unit);
+        if(d.follow!=v.unit&&d.unitLayer!=6&&d.unitLayer!=Dispatch::group(d.duty(u)))continue;
+        if(flat(v.p-f.eye)<850){a.face(v.p,{1,0,0});a.part({0,6,0},{2,4,2},v.urgent?V{1,.22f,.13f}:V{.1f,.9f,.8f});}
+        if(d.follow==v.unit&&!v.standby){
+            int dots=0;
+            for(size_t j=v.hop;j<v.route.size()&&dots<180;++j){
+                auto &lane=w.sim.net.lanes[v.route[j]];
+                float end=j+1<v.route.size()?lane.length():v.step==traffic::Leaving?v.onward.d:v.goal.d;
+                for(float t=j==v.hop?v.distance:0;t<end&&dots<180;t+=6,++dots){
+                    a.face(lane.pos(t),{1,0,0});a.part({0,.42f,0},{1,.4f,1},{.05f,.85f,.95f});
+                }
+            }
+        }
+    }
     float t=d.animations?w.sim.time:0;
     int left=64;
     if(d.effects)for(auto &c:d.journal){

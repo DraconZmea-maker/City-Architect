@@ -54,7 +54,17 @@
     CGFloat step=MIN(93.,(s.size.width-355)/6);
     NSArray<UIButton*> *items=@[roadEntry,zoneEntry,buildEntry,flowEntry,utilityEntry,servicesEntry];
     utilityPanel.frame=CGRectMake(cx-302,bot-65,604,65);
-    for(int i=0;i<6;i++)items[i].frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
+    for(int i=0;i<6;i++){
+        UIButton *b=items[i];UIButtonConfiguration *cfg=b.configuration;
+        cfg.imagePlacement=NSDirectionalRectEdgeTop;cfg.imagePadding=3;
+        cfg.preferredSymbolConfigurationForImage=[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
+        cfg.titleLineBreakMode=NSLineBreakByClipping;
+        cfg.contentInsets=NSDirectionalEdgeInsetsMake(2,1,2,1);
+        cfg.attributedTitle=[[NSAttributedString alloc]initWithString:cfg.title?:@"" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]}];
+        b.configuration=cfg;b.titleLabel.numberOfLines=1;b.titleLabel.minimumScaleFactor=.72;
+        b.titleLabel.adjustsFontSizeToFitWidth=YES;
+        b.frame=CGRectMake(s.origin.x+142+i*step,bot-54,step-4,54);
+    }
     distanceText.frame=CGRectMake(s.origin.x+6,bot-47,129,40);
     CGFloat left=s.origin.x+5;
     CGFloat shrink=MIN(1.,(s.size.height-112)/340.);

@@ -487,6 +487,10 @@ public:
         trafficSim.updatePorts(editor.graph,zones,district);
         clock.elapsed+=dt;
         clock.hour=fmod(clock.hour+elapsed/30.,24.);
+        if(response.follow&&response.units.count(response.follow)){
+            if(auto *a=civicWorld().agent(response.units.at(response.follow).agent)){target.x=a->p.x;target.z=a->p.z;}
+            else response.follow=0;
+        }
         camera.approach(target,float(dt));
         V sun=clock.sun(),light=sun.y>=0?sun:sun*(-1);
         light.y=max(.12f,light.y);light=unit(light);
