@@ -50,7 +50,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     UIButton *financeButton,*payerButton,*cityMenu;
     int cityGroup,cityFilter,citySort,cityDensity,cityShelf,cityTool,cityChart,cityPeriod,cityTopic,shownLevel;
     uint64_t cityKey;
-    NSString *cityQuery;
+    NSString *cityQuery,*personQuery,*sectionQuery,*riftQuery;
+    int districtID,personGroup,educationFilter,happyFilter,rosterOffset,sectionShelf,riftMode;
+    BOOL filterDistrict;
+    NSMutableArray<NSNumber*> *sectionStars,*sectionRecent;
     NSMutableArray<NSNumber*> *recentIDs,*starIDs,*cityKeys;
     NSMutableArray<UIButton*> *pins;
     double pinTime;

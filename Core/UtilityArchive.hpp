@@ -6,7 +6,7 @@ namespace ca::utility {
 inline string archive(const System &u,const road::Graph &g,const District &d,const Economy &e){
     ostringstream out;out.imbue(locale::classic());out<<setprecision(9);
     auto row=[&](const auto &...v){((out<<v<<' '),...);out<<'\n';};
-    row("CA-UTIL",14,u.last,u.buy,u.sell,u.localFirst,u.importLimit,u.exportLimit,u.maintenance,u.importFraction,u.exportFraction);
+    row("CA-UTIL",15,u.last,u.buy,u.sell,u.localFirst,u.importLimit,u.exportLimit,u.maintenance,u.importFraction,u.exportFraction);
     for(int c=0;c<3;c++)row(e.fund[c+2],u.subsidy[c],u.tariffs[0][c],u.tariffs[1][c],u.tariffs[2][c],u.tariffs[3][c]);
     for(auto v:u.priority)row(v);
     row(u.autoMask,u.accidentRate,u.automaticDepth,u.depth);
@@ -33,13 +33,15 @@ inline string archive(const System &u,const road::Graph &g,const District &d,con
     auto summary=[&](const System::Summary &s){row(s.day,s.steps);for(auto value:s.data)row(value);};
     row(u.daily.size());summary(u.lifetime);
     for(auto &day:u.daily)summary(day);
+    row(u.lightPolicy,u.darkStreets.size());
+    for(auto uid:u.darkStreets)row(uid);
     row("END");return out.str();
 }
 inline bool restore(const string &section,System &u,road::Graph &g,District &d,Economy &e){
     // Validate into scratch state so a truncated file cannot partly overwrite the live city.
     istringstream in(section);in.imbue(locale::classic());
     System copy;string tag;int version=0;size_t n=0;
-    in>>tag>>version;if(!in||tag!="CA-UTIL"||(version!=10&&version!=13&&version!=14))return false;
+    in>>tag>>version;if(!in||tag!="CA-UTIL"||(version!=10&&version!=13&&version!=14&&version!=15))return false;
     in>>copy.last>>copy.buy>>copy.sell>>copy.localFirst>>copy.importLimit>>copy.exportLimit>>copy.maintenance>>copy.importFraction>>copy.exportFraction;
     int funds[3]{};
     for(int i=0;i<3;i++){
@@ -58,7 +60,7 @@ inline bool restore(const string &section,System &u,road::Graph &g,District &d,E
     for(size_t i=0;i<n;i++){
         Key k=0;auto &r=roads[i];in>>k>>r.mask>>r.wear[0]>>r.wear[1]>>r.wear[2];
         if(version>=13)in>>r.corridor;
-        if(r.corridor<0||r.corridor>4||!in||g.edges[i].uid!=k||r.mask>7)return false;
+        if(r.corridor<0||r.corridor>(version>=15?9:4)||!in||g.edges[i].uid!=k||r.mask>7)return false;
     }
     in>>n;if(!in||n>section.size()/16)return false;
     copy.runs.resize(n);
@@ -104,6 +106,11 @@ inline bool restore(const string &section,System &u,road::Graph &g,District &d,E
         size_t days=0;in>>days;if(!in||days>366)return false;
         copy.daily.resize(days);summary(copy.lifetime);
         for(auto &day:copy.daily)summary(day);
+    }
+    if(version>=15){
+        in>>copy.lightPolicy>>n;
+        if(!in||copy.lightPolicy<0||copy.lightPolicy>3||n>1000000)return false;
+        for(size_t j=0;j<n;j++){Key id=0;if(!(in>>id)||!copy.darkStreets.insert(id).second)return false;}
     }
     in>>tag;if(!in||tag!="END")return false;
     if(n)copy.stats=copy.history.back();

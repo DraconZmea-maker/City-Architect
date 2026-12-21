@@ -1,9 +1,9 @@
 #pragma once
 #include "Products.hpp"
 namespace ca::metro {
-enum Group {School,Post,Radio,Compute,Bus,Tram,Taxi,Metro,Rail,Sea,Air,Sport,Culture,Leisure,Auto,Retail,Groups};
-constexpr const char *sections[]={"Образование","Почта","Связь","Дата-центры","Автобусы","Трамваи","Такси","Метро","Железная дорога","Порты и паромы","Авиация","Спорт","Культура","Отдых","Автомобили","Торговля"};
-constexpr int budgets[]={10,18,19,20,1,21,22,23,24,25,26,27,28,12,14,14};
+enum Group {School,Post,Radio,Compute,Bus,Tram,Taxi,Metro,Rail,Sea,Air,Sport,Culture,Leisure,Auto,Retail,Heat,Groups};
+constexpr const char *sections[]={"Образование","Почта","Связь","Дата-центры","Автобусы","Трамваи","Такси","Метро","Железная дорога","Порты и паромы","Авиация","Спорт","Культура","Отдых","Автомобили","Торговля","Отопление"};
+constexpr int budgets[]={10,18,19,20,1,21,22,23,24,25,26,27,28,12,14,14,29};
 constexpr int thresholds[]={0,100,250,500,1000,2000,5000,10000,20000,35000,50000,75000,100000,250000,500000};
 constexpr const char *ranks[]={"Поселение","Деревня","Село","Посёлок","Крупный посёлок","Малый город","Город","Развивающийся город","Большой город","Крупный город","Региональный центр","Столица","Мегаполис","Мегаполис мирового уровня","Сверхмегаполис"};
 constexpr int bonus(int level){return 15000*level;}
@@ -20,12 +20,14 @@ enum Project {
     Hangar,Airport,FreightAir,Tower,Apron,Jetway,AirFuel,Ground,
     Gym,Pool,Court,Stadium,Cinema,Theatre,Museum,Library,Arcade,Park,Square,
     Budget,Standard,Premium,Electric,Used,Workshop,Tires,Petrol,Charger,Spares,
-    Grocery,Supermarket,Hyper,Apparel,Gadgets,Interior,Pharmacy,Coffee,Dining,Mall,Bank,MidDepot,Bay,TramSmall,TramLarge,TramHall,CabLarge,CabEV,BusTram,BusRail,BusMetro,Interchange,Count
+    Grocery,Supermarket,Hyper,Apparel,Gadgets,Interior,Pharmacy,Coffee,Dining,Mall,Bank,MidDepot,Bay,TramSmall,TramLarge,TramHall,CabLarge,CabEV,BusTram,BusRail,BusMetro,Interchange,
+    ThreeSmall,ThreeG,ThreeLarge,FourSmall,FourLarge,FiveSmall,FiveLarge,FiveMicro,Relay,FiberNode,
+    HeatSmall,HeatGas,HeatElectric,HeatCoal,HeatBio,CHP,Geothermal,Recovery,HeatPump,HeatPoint,Count
 };
 struct Spec {
     const char *name;Group group;int level,jobs,capacity,price;
     int good=-1;
-    bool city()const{return group!=Compute&&group<Auto;}
+    bool city()const{return (group!=Compute&&group<Auto)||group==Heat;}
     int budget()const{return budgets[group];}
 };
 using namespace trade;
@@ -81,9 +83,33 @@ constexpr Spec list[]={
     {"Трамвайная станция",Tram,3,5,185,23500},{"Большой таксопарк",Taxi,3,14,32,57000},
     {"Электротакси · база",Taxi,4,8,16,65000},{"Узел автобус – трамвай",Bus,3,6,230,39000},
     {"Узел автобус – поезд",Bus,5,9,355,73000},{"Узел автобус – метро",Bus,6,10,390,83000},
-    {"Терминал «Союз»",Bus,8,17,720,188000}
+    {"Терминал «Союз»",Bus,8,17,720,188000},
+    {"Малая вышка 3G",Radio,1,1,90,4200},{"Вышка 3G",Radio,1,1,150,6800},{"Большая вышка 3G",Radio,1,2,320,13800},
+    {"Малая вышка 4G",Radio,1,1,165,8500},{"Большая вышка 4G",Radio,3,3,750,31700},
+    {"Городская станция 5G",Radio,4,1,550,29000},{"Большая станция 5G",Radio,6,4,2100,84000},
+    {"Микростанция 5G",Radio,3,1,330,18000},{"Радиорелейная станция",Radio,2,2,1000,22000},
+    {"Распределитель оптоволокна",Radio,1,1,1600,13000},
+    {"Малая котельная",Heat,1,2,500,11800,trade::Coal},{"Газовая котельная",Heat,2,4,2400,37000,trade::NaturalGas},
+    {"Электрокотельная",Heat,1,2,800,18900},{"Угольная котельная",Heat,2,6,3500,44000,trade::Coal},
+    {"Котельная на биомассе",Heat,3,4,1700,49500,trade::Logs},{"Теплоэлектроцентраль",Heat,5,21,14500,188000,trade::NaturalGas},
+    {"Геотермальная станция",Heat,6,6,4100,135000},{"Утилизация промышленного тепла",Heat,4,4,1400,53000},
+    {"Насосная станция теплосети",Heat,1,2,5000,17400},{"Тепловой пункт",Heat,1,1,3000,8900}
 };
 static_assert(sizeof(list)/sizeof(Spec)==Count);
+inline int generationOf(int t){
+    if(t>=ThreeSmall&&t<=ThreeLarge)return 3;
+    if(t==FourG||t==Antenna||t==FourSmall||t==FourLarge||t==Television)return 4;
+    return t==FiveG||(t>=FiveSmall&&t<=FiveMicro)?5:0;
+}
+inline int radius(int t){
+    switch(t){
+        case ThreeSmall:return 330;case ThreeG:return 530;case ThreeLarge:return 760;
+        case FourSmall:return 200;case FourG:return 360;case FourLarge:return 560;
+        case FiveSmall:return 125;case FiveG:return 210;case FiveLarge:return 325;case FiveMicro:return 80;
+        case Antenna:return 145;case Television:return 650;case Relay:return 840;
+        default:return 0;
+    }
+}
 inline bool depot(int i){return (i>=Garage&&i<=ElectricGarage)||i==TramDepot||i==TaxiPark||i==MetroDepot||i==RailDepot||i==Pier||i==Hangar||i==MidDepot||i==TramSmall||i==TramLarge||i==CabLarge||i==CabEV;}
 inline bool station(int i){return (i>=Stop&&i<=FreightAir&&!depot(i))||i==Bay||i==TramHall||(i>=BusTram&&i<=Interchange);}
 inline bool matches(int t,int mode){

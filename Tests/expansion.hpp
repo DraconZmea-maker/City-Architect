@@ -50,7 +50,20 @@ inline void expansionTests(const ca::Surface &s){
     m::Line l;l.stops={2,3,10};assert(tr.commit(l,w,s));assert(!tr.commit(m::Line{},w,s));
     auto &r=p.people[1];r.where=3;r.moving=false;
     assert(tr.choose(w,r,10,life::Visit,{}));auto cash=e.budgets[1].cash;
-    tr.lines.at(1).name="Ёлочная № 7 · 15 ₽";auto saved=m::save(x,w);assert(!saved.empty());assert(!m::restore(x,w,saved.substr(0,saved.size()/2)));assert(m::restore(x,w,saved));assert(tr.lines.at(1).name=="Ёлочная № 7 · 15 ₽");
+    tr.lines.at(1).name="Ёлочная № 7 · 15 ₽";auto &gov=w.e.council;
+    for(int rule=1;rule<=45;rule++){
+        assert(gov.toggle(rule,0,500)&&gov.on(rule)&&gov.cost(500)>0);
+        if(rule==1)assert(!gov.toggle(2,0,501)&&gov.fare(30,true)==0);
+        assert(gov.toggle(rule,0,502)&&!gov.on(rule));
+    }
+    int districtID=gov.create();gov.paint(districtID,500);gov.areas.at(districtID).tax=123;
+    assert(gov.toggle(44,districtID,503));gov.benefits[3]=37;
+    auto saved=m::save(x,w);
+    gov.merge(districtID,0);gov.benefits[3]=99;
+    assert(!m::restore(x,w,saved.substr(0,saved.size()-8))&&gov.areas.empty()&&gov.benefits[3]==99);
+    assert(!saved.empty());assert(!m::restore(x,w,saved.substr(0,saved.size()/2)));assert(m::restore(x,w,saved));assert(gov.district(gov.center(500))==districtID&&gov.areas.at(districtID).tax==123&&gov.benefits[3]==37);
+    assert(gov.decisions.size()==91&&gov.areas.at(districtID).rules==gov.bit(44));
+    assert(tr.lines.at(1).name=="Ёлочная № 7 · 15 ₽");
     for(int i=0;i<650;i++){++p.minute;tr.tick(w,s,{});x.mail(w,s);}
     assert(tr.lines.at(1).riders==1&&tr.lines.at(1).trips>0&&p.people[1].where==10&&e.budgets[1].cash<cash);
     m::Line schedule=l;schedule.period=3;

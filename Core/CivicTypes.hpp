@@ -60,7 +60,7 @@ constexpr int depotStart=38,depotEnd=43;
 inline bool repairDepot(int type){return type>=depotStart&&type<depotEnd;}
 inline float tank(int m){return m==11||m==27?9.f:m==24?3.f:m==9||m==26?6.f:4.f;}
 inline bool towModel(int m){return m==15||(m>=28&&m<=31);}
-inline int budget(int type){return repairDepot(type)&&type>=depotStart+2?2+type-depotStart-2:funds[catalog[type].branch];}
+inline int budget(int type){return (catalog[type].role==Towing||catalog[type].role==Pound)?30:repairDepot(type)&&type>=depotStart+2?2+type-depotStart-2:funds[catalog[type].branch];}
 inline constexpr const char *vehicles[]={"Патруль","Внедорожник полиции","Дорожный патруль","Фургон полиции","Автозак","Скорая помощь","Реанимобиль","Медицинский микроавтобус","Перевозка пациентов","Автоцистерна","Автолестница","Тяжёлая цистерна","Спасательный автомобиль","Командный автомобиль","Дорожная мастерская","Эвакуатор","Катафалк","Спецфургон","Мусоровоз","Аварийный фургон","Ремонтный грузовик","Электрики","Водоканал","Илосос","Малая цистерна","Автоподъёмник","Пенное тушение","Промышленная цистерна","Частичная погрузка","Эвакуатор с краном","Тяжёлый эвакуатор","Техпомощь"};
 inline int model(int type,int i){
     if(repairDepot(type))return 19+type-depotStart;

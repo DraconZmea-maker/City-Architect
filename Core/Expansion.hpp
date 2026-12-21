@@ -10,6 +10,9 @@ struct Place {
     int signal=0,students=0,visits=0,load=0,mail=0,speed=0,reach=0,land=0,noise=0,air=0;
     int problem=-1,since=0,score=0,head=0;
     int cover=0;
+    int mobile=0,wired=0,warmth=100;
+    float heat=0,fuel=0;
+    array<int,3> coverage{};
 };
 struct Letter {
     Key office,from,to;Id sender,recipient;int kind,start,step=0,hold=0;
@@ -115,53 +118,9 @@ struct Expansion {
             sites.try_emplace(k);
             if(t>=0)byGroup[list[t].group].push_back(k);
         }
-        generation=w.d.generation;
+        w.e.council.index(w.d);generation=w.d.generation;
     }
-    void digital(World w){
-        // Connected components of street ducts and hand-built point-to-point links.
-        map<int,int> parent;
-        auto root=[&](int i){if(!parent.count(i))parent[i]=i;int j=i;while(j!=parent[j])j=parent[j];return parent[i]=j;};
-        auto join=[&](int a,int b){int x=root(a),y=root(b);parent[x]=y;};
-        for(auto &e:w.g.edges)if(e.type<=3)join(e.from,e.to);
-        for(auto &run:land.fiber){
-            auto a=w.g.closest(run.first,18,true),b=w.g.closest(run.second,18,true);
-            if(a.index>=0&&b.index>=0)join(w.g.edges[a.index].from,w.g.edges[b.index].from);
-        }
-        auto region=[&](Key k){
-            int i=w.p.places.at(k).edge;
-            if(i<0||i>=int(w.g.edges.size())||w.g.edges[i].type>3)return -1;
-            return root(w.g.edges[i].from);
-        };
-        map<int,int> capacities,users;
-        for(auto k:byGroup[Radio]){
-            int t=project(w,k),j=region(k);
-            if(j<0)continue;
-            if(t==Exchange||t==Provider)capacities[j]+=list[t].capacity*effect(w,k)/100;
-        }
-        for(auto &it:w.p.places)users[region(it.first)]+=it.second.occupied+int(it.second.workers.size());
-        online=netUse=0;
-        for(auto &it:sites){
-            Key k=it.first;auto &m=it.second;int j=region(k);
-            m.signal=0;
-            if(capacities[j])m.signal=min(100,capacities[j]*100/max(1,users[j]));
-            for(Key tower:byGroup[Radio]){
-                int v=project(w,tower);if(v>Antenna&&v!=Television)continue;
-                int group=region(tower);if(!capacities[group])continue;
-                float distance=flat(gate(w,tower)-gate(w,k));
-                int radius=v==FiveG?170:v==Television?650:340;
-                int power=int(effect(w,tower)*(1-distance/radius));
-                m.signal=max(m.signal,min(power,100*list[v].capacity/max(1,users[j])));
-            }
-            w.d.lots.at(k).internet=m.signal;auto &a=w.p.places.at(k);m.speed=m.signal*3;
-            if(m.signal){
-                online+=a.occupied;netUse+=(a.occupied+int(a.workers.size()))*m.signal;
-                if(w.now()%1440==0)for(Id id:a.families)if(id<w.e.budgets.size()){
-                    auto &h=w.e.budgets[id];auto charge=min(h.cash,1LL*tariff*m.signal/100);
-                    w.e.transfer(h.cash,w.e.cash,charge,money::Sale,k);h.goods+=charge;
-                }
-            }
-        }
-    }
+#include "Supply.inc"
     void supply(World w){
         for(int g=0;g<Groups;g++)for(Key k:byGroup[g]){
             int t=project(w,k);auto &v=list[t];auto &m=sites[k];w.d.lots.at(k).meter.visitors=m.visits+m.students;m.visits=0;
@@ -274,7 +233,8 @@ struct Expansion {
             auto &b=w.d.lots.at(k);auto &a=w.p.places.at(k);auto &meter=b.meter;
             int i=utility::cell(b.center);m.noise=min(100,land.noiseMap[i]);m.air=int(100*u.terrain[i].air);
             m.reach=0;m.cover=0;m.head=m.score=0;
-            int quality=min(14,land.foliage[i]/2)*w.e.fund[12]/100;
+            if(w.e.council.on(15,k)&&(w.p.hour()<420||w.p.hour()>1320))m.noise/=2;
+            int quality=min(14,land.foliage[i]/(w.e.council.on(20,k)?1:2))*w.e.fund[12]/100;
             for(auto &it:transit.lines)if(!it.second.order&&transit.active(it.second,w))for(auto stop:it.second.stops)
                 if(stop!=it.second.stops.front()&&flat(gate(w,stop)-b.center)<170){
                     auto walk=w.p.routes.best(w.sim.net,a,w.p.places.at(stop),true);
@@ -319,6 +279,7 @@ struct Expansion {
             }
             n[12]=!child&&!car&&p.work&&!m.reach?65:0;n[13]=car?100-h.condition:0;
             n[14]=car&&!h.electric?100-h.fuel:0;n[15]=car&&h.electric?100-h.fuel:0;
+            if(w.e.council.on(7,p.home)&&p.work&&sites.count(p.work)&&flat(gate(w,p.home)-gate(w,p.work))<800)n[12]=0;
             n[16]=100-m.signal;n[17]=max(0,100-2*m.signal);n[18]=m.mail&&w.now()-m.mail<1440?0:m.cover&(1<<Post)?24:75;
             if(p.doing==life::Visit||h.count>1)n[23]/=2;
             n[24]=max(0,100-p.needs[life::Access]-m.reach/2);n[26]=m.air;n[27]=m.noise;
@@ -327,7 +288,8 @@ struct Expansion {
                 if((j==7&&!child)||(j==8&&!p.eligible())||(j>=13&&j<=15&&!car)||(j==14&&h.electric)||(j==15&&!h.electric))continue;
                 demand[j]++;served[j]+=n[j]<50;stress+=n[j];
             }
-            p.comfort=clamp(9-stress/65+w.d.lots.at(p.home).amenity/4,-38,15);
+            if(m.warmth<30&&temperature<5&&w.now()%360==0&&p.health>5)--p.health;
+            p.comfort=clamp(9-(100-m.warmth)/8-stress/65+w.d.lots.at(p.home).amenity/4,-38,15);
             if(!posted&&p.age>=14&&meter.fault&&w.now()%120==0){
                 message(p.id,p.home,w.now(),4,meter.fault==1?"В доме авария электросети.":meter.fault==2?"У дома течёт водопровод.":"У нас засор канализации.");
                 posted=true;
@@ -358,7 +320,12 @@ struct Expansion {
                 }
             }
         }
-        for(auto &m:feed)if(m.topic>=10)m.done=!sites.count(m.site)||sites.at(m.site).problem!=m.topic-10;
+        for(auto &m:feed)if(m.topic>=10){
+            auto it=sites.find(m.site);
+            bool solved=it==sites.end()||(m.topic==18?it->second.signal>0:it->second.problem!=m.topic-10);
+            if(solved&&!m.done&&it!=sites.end())m.replies.emplace_back(0,"Служба города проверила объект. Обращение закрыто.");
+            m.done=solved;
+        }
     }
     void record(World w,utility::System &u,civic::Dispatch &d){
         long long passengers=0,loads=0,moneyIn=0,moneyOut=0;
@@ -383,6 +350,10 @@ struct Expansion {
         if(old<w.e.level)message(0,0,last,1,string("Новый уровень · ")+ranks[w.e.level-1]);
         bool changed=generation!=w.d.generation||first;
         if(changed)facilities(w);
+        for(auto &c:d.journal){
+            if(c.end!=last)break;
+            if(c.state==civic::Closed&&c.out>=0)message(0,c.site,last,3,"Пожарная охрана · пожар потушен за "+to_string(c.out-c.time)+" мин. с момента вызова.");
+        }
         if(!d.calls.empty()){
             auto &c=d.calls.rbegin()->second;
             if(c.time==last&&(c.type==civic::HouseFire||c.type==civic::FactoryFire||c.type==civic::Crime||c.type==civic::Crash))
@@ -392,7 +363,7 @@ struct Expansion {
             land.geology(w,s);digital(w);schools(w);
         }
         if(last%60==0){
-            land.environment(w,u);supply(w);lessons(w);assess(w,u,d);record(w,u,d);
+            land.environment(w,u);supply(w);heating(w);lessons(w);assess(w,u,d);record(w,u,d);
         }
         for(Id i=1+last%12;i<w.p.people.size();i+=12)if(w.p.alive(i))visit(w,w.p.people[i]);
         transit.tick(w,s,eye);mail(w,s);

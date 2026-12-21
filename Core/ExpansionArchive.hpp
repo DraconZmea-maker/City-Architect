@@ -40,18 +40,28 @@ struct IO {
     }
 };
 inline bool fields(IO io,Expansion &x,World w){
-    int minute=w.now(),level=w.e.level,count=w.p.activeCount,version=14;
+    int minute=w.now(),level=w.e.level,count=w.p.activeCount,version=15;
     string tag="CA-EXPANSION";auto &tr=x.transit;
     io(tag,version,minute,count,level);
-    if(!io.ok||tag!="CA-EXPANSION"||(version!=12&&version!=13&&version!=14)||minute!=w.now()||count!=w.p.activeCount||level<1||level>15)return false;
-    auto funds=array<int,29>{};copy_n(w.e.fund,29,funds.begin());
-    for(auto &n:funds){io(n);if(n<0||n>150)return false;}
+    if(!io.ok||tag!="CA-EXPANSION"||(version!=12&&version!=13&&version!=14&&version!=15)||minute!=w.now()||count!=w.p.activeCount||level<1||level>15)return false;
+    auto funds=array<int,31>{};copy_n(w.e.fund,31,funds.begin());
+    for(int i=0;i<(version>=15?31:29);i++){auto &n=funds[i];io(n);if(n<0||n>150)return false;}
     io(x.last,x.graduates,x.missed,x.enrolled,x.delivered,x.mailTime,x.operations,x.tariff,x.online,x.netUse,x.publish);
+    if(version>=15){
+        io(x.autoFiber,x.autoHeat,x.heatTariff,x.temperature,x.heatOutput,x.heatUsed,x.heatLoss,x.heatDemand,x.heatCost,x.missingInternet);
+        for(auto &n:x.subscribers)io(n);
+        io.sequence(x.heatRuns,[&](auto &v){io.point(v.first);io.point(v.second);});
+    }
     for(auto &n:x.served)io(n);
     for(auto &n:x.demand)io(n);
     io.table(x.sites,[&](Key k,Place &a){
         if(!w.p.places.count(k))io.ok=false;
         int t=project(w,k);io(t,a.signal,a.students,a.visits,a.load,a.mail,a.speed,a.reach,a.land,a.noise,a.air,a.problem,a.since,a.score,a.head,a.cover);
+        if(version>=15){
+            io(a.mobile,a.wired,a.warmth,a.heat,a.fuel);
+            for(auto &n:a.coverage)io(n);
+            if(a.warmth<0||a.warmth>100||a.mobile<0||a.mobile>5||!isfinite(a.heat))io.ok=false;
+        }
         if(t!=project(w,k)||a.problem>=22)io.ok=false;
     });
     io.sequence(x.land.trees,[&](Sapling &a){
@@ -153,6 +163,31 @@ inline bool fields(IO io,Expansion &x,World w){
             v.goal=slot.entry;v.p=slot.p;v.route={v.goal.track};
         },200000);
     }
+    money::Council pending;
+    if(version>=15){
+        auto &c=io.in?pending:w.e.council;
+        io(c.next,c.rules,c.advanced,c.towFee,c.parkingFee,c.recipients,c.poor,c.support,c.policyCost);
+        for(auto &n:c.brackets)io(n);
+        for(auto &n:c.extra)io(n);
+        for(auto &n:c.relief)io(n);
+        for(auto &n:c.benefits)io(n);
+        for(auto &n:c.taxes)io(n);
+        if(c.next<1||c.next>1000000||c.rules>>money::lawCount||(c.on(1)&&c.on(2)))return false;
+        io.table(c.areas,[&](int id,money::Borough &d){
+            io(d.name,d.type,d.color,d.tax,d.rules,d.revenue);
+            if(id<1||id>=c.next||d.type<0||d.type>=9||d.color<0||d.color>=6||d.tax<0||d.tax>200||d.rules>>money::lawCount){io.ok=false;return;}
+            int n=io.size(d.cells.size(),16384);
+            if(io.in)for(int j=0;j<n&&io.ok;j++){
+                int cell=0;io(cell);
+                if(cell<0||cell>=16384||!c.owners.emplace(cell,id).second){io.ok=false;return;}
+                d.cells.insert(cell);
+            }else for(int cell:d.cells)io(cell);
+        });
+        io.sequence(c.decisions,[&](auto &v){
+            io(v.minute,v.area,v.rule,v.enabled);
+            if(v.rule<1||v.rule>money::lawCount)io.ok=false;
+        },256);
+    }
     string end="END";io(end);
     if(!io.ok||end!="END")return false;
     if(io.in){
@@ -168,6 +203,7 @@ inline bool fields(IO io,Expansion &x,World w){
             }
             sim.index();w.p.admissionCredit=credit;w.p.taxiArrivals=cab;w.p.carArrivals=car;
         }
+        pending.index(w.d);w.e.council=std::move(pending);
         w.e.level=level;copy(funds.begin(),funds.end(),w.e.fund);
         w.p.people.swap(people);w.p.families.swap(homes);
     }
@@ -180,6 +216,7 @@ inline string save(Expansion &x,World w){
 inline bool restore(Expansion &x,World w,const string &text){
     istringstream stream(text);stream.imbue(locale::classic());Expansion candidate;
     if(!fields({&stream,nullptr},candidate,w))return false;
+    for(auto &it:candidate.sites)w.d.lots.at(it.first).internet=it.second.signal;
     x=std::move(candidate);x.attach(w);x.facilities(w);return true;
 }
 }

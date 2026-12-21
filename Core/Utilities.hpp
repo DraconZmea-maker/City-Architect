@@ -288,7 +288,7 @@ struct System {
     void charge(Site &s,life::Address &a,Economy &e){
         auto &m=s.meter;int group=s.units(true)?0:s.industrial()?2:s.office()?3:1;
         for(int c=0;c<3;c++){
-            float price=m.got[c]*hours*tariffs[group][c]+m.arrears[c];
+            float price=m.got[c]*hours*tariffs[group][c]*(!group&&e.council.on(30,s.key)?.75f:1.f)+m.arrears[c];
             Money total=Money(price);m.arrears[c]=price-total;m.bill[c]=0;
             auto pay=[&](Money &account,Money share,Money &cost){
                 Money billed=min(max(0LL,account),share);
@@ -340,6 +340,7 @@ struct System {
             if(t<0){
                 if(s.design.project>=0){
                     auto &v=metro::list[s.design.project];float load=v.group==metro::Compute?float(v.capacity):v.capacity*.04f;
+                    if(v.group==metro::Heat)load=s.design.project==metro::HeatElectric?v.capacity/.96f:3+v.capacity*.006f;
                     if(metro::depot(s.design.project)&&m.traction>0){
                         float limit=metro::list[s.design.project].capacity*120.f;
                         m.traction=min(m.traction,max(0.f,limit-m.charge)/hours);
@@ -361,10 +362,12 @@ struct System {
                     m.need[0]+=recipe.power*activity;m.need[1]+=recipe.water*activity;
                     if(market.operating.count(k)){
                         auto &env=terrain[cell(s.center)];
-                        env.air=min(1.f,env.air+.004f*recipe.pollution);
-                        env.soil=min(1.f,env.soil+.0006f*recipe.pollution);
+                        env.air=min(1.f,env.air+.004f*recipe.pollution*(e.council.on(13,k)?.6f:1.f));
+                        env.soil=min(1.f,env.soil+.0006f*recipe.pollution*(e.council.on(14,k)?.7f:1.f));
                     }
                 }
+                if(e.council.on(17,k))m.need[1]*=.85f;
+                if(e.council.on(18,k))m.need[0]*=.88f;
                 continue;
             }
             auto &spec=catalog[t];float scale=staffing(s,workers,e);
@@ -392,6 +395,7 @@ struct System {
                 stats.nominal+=spec.cap;
                 if(spec.water)scale*=waterBefore;
                 scale*=potential(t,s.center,p.minute,p.expanded?s.areaYield:1);
+                if((solar(t)||turbine(t))&&e.council.on(16,k))scale=min(1.f,scale*1.1f);
                 stats.available+=spec.cap*scale;
                 auto &pt=net.ports.at(k);int entry=pt.point[3]>=0?pt.point[3]:pt.point[0];
                 if(scale>0&&t!=Diesel)net.feed({k,entry,spec.cap*scale});

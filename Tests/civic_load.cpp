@@ -126,7 +126,8 @@ int main(int argc,char **argv){
     assert(bank.total()==bank.initial&&p.activeCount==n);
     double transitMs=expansion.transit.routeMs;
     auto section=metro::save(expansion,city);
+    auto loadStart=chrono::steady_clock::now();
     assert(!section.empty()&&metro::restore(expansion,city,section)&&bank.total()==bank.initial);
-    printf("%d | %.1f | %ld | %d | %d | %d | %d | %d | %d | %.3f | %.3f | %.2f | %.2f | %.2f | %d | %.2f | %.2f | %zu | %zu\n",
-        n,ms,usage.ru_maxrss,peakCalls,peakUnits,peak,trucks,orders,int(networks.net.nodes.size()),hub.dispatchMs,hub.routeMs,rebuild,waterTime,peakStep,market.totals.delivered,peakMinute,transitMs,peakRuns,section.size());
+    printf("%d | %.1f | %ld | %d | %d | %d | %d | %d | %d | %.3f | %.3f | %.2f | %.2f | %.2f | %d | %.2f | %.2f | %zu | %zu | %.2f\n",
+        n,ms,usage.ru_maxrss,peakCalls,peakUnits,peak,trucks,orders,int(networks.net.nodes.size()),hub.dispatchMs,hub.routeMs,rebuild,waterTime,peakStep,market.totals.delivered,peakMinute,transitMs,peakRuns,section.size(),chrono::duration<double,milli>(chrono::steady_clock::now()-loadStart).count());
 }

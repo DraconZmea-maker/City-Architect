@@ -188,8 +188,8 @@ struct Dispatch {
         if((v.role==Sorting||v.role==Recycle||v.role==Burn)&&f.used>0&&f.efficiency>0){
             int qty=min(f.used,int(v.rate*10*f.efficiency));
             if(v.role!=Burn){
-                int yield=min(firm.goods.free(),qty/4);
-                firm.goods.qty[trade::Plastic]+=yield;f.residue+=qty-yield*4;
+                int yield=min(firm.goods.free(),qty/(w.e.council.on(12,k)?3:4));
+                firm.goods.qty[trade::Plastic]+=yield;f.residue+=qty-yield*(w.e.council.on(12,k)?3:4);
                 if(yield&&w.market.quota[trade::Plastic]>0&&!w.market.busy.count(k)){
                     int n=min(yield,8);auto o=w.market.quote(k,0,trade::Plastic,n,w.e,w.p,w.sim);
                     if(o.route)w.market.dispatch(o,trade::Plastic,n,w.e,w.p,w.sim);
@@ -397,7 +397,11 @@ struct Dispatch {
         auto &post=posts.at(dest);post.reserved+=qty;u.target=dest;c.state=Transport;c.why=0;
         if(u.task==Tow){
             if(auto a=w.agent(c.vehicle)){
-                if(a->person)w.sim.events.push_back({a->person,false,-1});
+                if(a->family&&a->family<w.e.budgets.size()){
+                    auto &h=w.e.budgets[a->family];long long fee=min(max(0LL,h.cash),1LL*w.e.council.towFee);
+                    w.e.transfer(h.cash,w.e.cash,fee,money::Sale,c.id);h.travel+=fee;
+                }
+                if(a->person&&a->step!=traffic::Parked)w.sim.events.push_back({a->person,false,-1});
                 if(a->goal.space>=0)w.sim.net.spaces[a->goal.space].owner=0;
                 a->person=0;a->step=traffic::Done;
             }
@@ -472,7 +476,7 @@ struct Dispatch {
             c.waterUsed+=.06f;
             float boost=(u.model==26||u.model==27)&&c.type==FactoryFire?1.55f:
                 (u.model==10||u.model==25)&&c.site&&w.d.lots.at(c.site).floors()>9?1.5f:1.f;
-            c.fire=max(0.f,c.fire-(1.4f+spec.rate)*f.efficiency*boost);
+            c.fire=max(0.f,c.fire-(1.4f+spec.rate)*f.efficiency*boost*(w.e.council.on(45,c.site)?1.25f:1.f));
             if(!c.fire){
                 c.out=w.now();++extinguished;attackMinutes+=1+c.out-c.attack;
                 // Unfilled reinforcement requests are not completion prerequisites.
@@ -555,7 +559,7 @@ struct Dispatch {
                 c.fireArrival=w.now();fireTravel+=w.now()-c.time;++fireTrips;
             }
             if(c.first<0){c.first=w.now();auto &s=stats[c.type];s.response+=c.first-c.time;++s.arrivals;}
-            u.due=w.now()+(u.task==Fight?2:int((3+2*c.severity)/max(.2f,f.efficiency)));u.condition=max(0.f,u.condition-.8f);
+            u.due=w.now()+(u.task==Fight?(w.e.council.on(42,c.site)?1:2):int((3+2*c.severity)/max(.2f,f.efficiency)));u.condition=max(0.f,u.condition-.8f);
         }else if(u.stage==Working)work(w,u,c);
         else if(u.stage==Hauling){
             if(u.task==Tow){++towed;towMinutes+=w.now()-c.time;}
@@ -579,11 +583,14 @@ struct Dispatch {
             Key k=it.first;auto &a=it.second;auto &s=w.d.lots.at(k);auto &l=land[k];
             int workers=int(a.workers.size()),people=a.occupied+workers;
             l.category=s.design.civic>=0&&catalog[s.design.civic].branch==Medicine?2:utility::sink(s.design.plant)?3:s.industrial()?1:0;
-            l.waste+=a.occupied*.055f+workers*(s.shop()?.065f:.026f)+(w.market.operating.count(k)?1.8f:0)+
+            l.waste+=a.occupied*(w.e.council.on(11,k)?.044f:.055f)+workers*(s.shop()?.065f:.026f)+(w.market.operating.count(k)?1.8f:0)+
                    (l.category==3?s.meter.rate*.01f:0)+(l.category==2?posts.at(k).used*.15f:0);
             if(l.waste>=16)report(w,Trash,k,l.waste>=48?2:1);
             a.sanitation=min(35,int(max(0.f,l.waste-22)*.45f)+l.damage/5);
             l.risk=min(100,2+max(0,95-s.condition)/4+int(s.meter.age/5000)+int(s.industrial())*6+int(w.market.operating.count(k))*4+a.utilityStress/6);
+            if(w.e.council.on(41,k))l.risk=l.risk*4/5;
+            if(w.e.council.on(43,k))l.risk=max(1,l.risk-max(0,95-s.condition)/6);
+            if(w.e.council.on(44,k)&&s.industrial())l.risk/=2;
             if(l.damage>0){
                 if(l.damage>=60)s.meter.reliability=0;
                 bool burning=false;for(auto &entry:calls)if(entry.second.site==k&&entry.second.fire>0)burning=true;
@@ -612,6 +619,13 @@ struct Dispatch {
         // Risks are sampled per operating hour, independently of camera / LOD.
         for(auto k:w.market.operating)if(chance(1,2700)&&w.p.places.count(k))report(w,Industrial,k,2);
         for(auto &v:w.sim.agents){
+            if(w.e.council.on(10)&&v.step==traffic::Parked&&v.family&&!v.unit&&!v.disabled&&v.goal.space>=0&&v.goal.space<int(w.sim.net.spaces.size())){
+                auto &bay=w.sim.net.spaces[v.goal.space];
+                if(bay.curb&&bay.entry.track>=0){
+                    auto &lane=w.sim.net.lanes[bay.entry.track];float at=lane.project(v.p);
+                    if(min(at,lane.length()-at)<7)report(w,Breakdown,0,1,0,v.id,w.g.edges[lane.edge].uid);
+                }
+            }
             if(v.foot||v.unit||v.disabled||v.freight||v.step!=traffic::Travel||v.speed<2||!w.p.alive(v.person))continue;
             auto &l=w.sim.net.lanes[v.track()];auto id=w.g.edges[l.edge].uid;
             int risk=int((100-l.condition)*.5f+w.sim.net.heat[l.edge]*27+v.speed+2*w.sim.net.nodes[l.to].arms.size());

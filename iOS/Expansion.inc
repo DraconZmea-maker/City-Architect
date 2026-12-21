@@ -8,6 +8,9 @@
 -(void)setupExpansion{
     cityMenu=[self button:@"Город" symbol:@"square.grid.2x2.fill" action:@selector(openCity) primary:YES];
     [self.view addSubview:cityMenu];cityMenu.hidden=YES;
+    sectionStars=[[NSUserDefaults.standardUserDefaults arrayForKey:@"sectionStars"] mutableCopy]?:[NSMutableArray array];
+    sectionRecent=[[NSUserDefaults.standardUserDefaults arrayForKey:@"sectionRecent"] mutableCopy]?:[NSMutableArray array];
+    personGroup=8;
     pins=[NSMutableArray array];cityKeys=[NSMutableArray array];
     recentIDs=[[NSUserDefaults.standardUserDefaults arrayForKey:@"recent12"] mutableCopy]?:[NSMutableArray array];
     starIDs=[[NSUserDefaults.standardUserDefaults arrayForKey:@"stars12"] mutableCopy]?:[NSMutableArray array];
@@ -28,6 +31,15 @@
 }
 -(void)setCityParameter:(int)code value:(int)n{
     auto &x=engine->growth;auto &l=engine->draftLine;
+    auto &c=engine->economy.council;
+    if(code==509)x.heatTariff=n;
+    if(code==510&&c.areas.count(districtID))c.areas.at(districtID).tax=n;
+    if(code>=540&&code<543)c.brackets[code-540]=n;
+    if(code>=543&&code<547)c.extra[code-543]=n;
+    if(code>=550&&code<555)c.relief[code-550]=n;
+    if(code>=560&&code<566)c.benefits[code-560]=n;
+    if(code==570)c.towFee=n;
+    if(code==571)c.parkingFee=n;
     if(code==500)x.tariff=n;
     if(code==501)l.count=n;
     if(code==502)l.interval=n;
@@ -43,12 +55,16 @@
     }
 }
 -(void)cityInput:(int)kind index:(int)index{
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:kind==0?@"Поиск по названию":kind==1?@"Название линии":@"Ответ администрации" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:kind==3?@"Название района":kind>=4||kind==0?@"Поиск":kind==1?@"Название линии":@"Ответ администрации" message:nil preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=kind==0?@"Оставьте пустым для сброса":@"Введите текст";}];
     [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Готово" style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){
         NSString *s=a.textFields.firstObject.text?:@"";
         if(kind==0)self->cityQuery=s;
+        if(kind==3&&s.length&&self->engine->economy.council.areas.count(index))self->engine->economy.council.areas.at(index).name=s.UTF8String;
+        if(kind==4){self->personQuery=s;self->rosterOffset=0;}
+        if(kind==5)self->sectionQuery=s;
+        if(kind==6)self->riftQuery=s;
         if(kind==1)self->engine->draftLine.name=s.UTF8String;
         if(kind==2&&s.length&&index<int(self->engine->growth.feed.size()))self->engine->growth.feed[index].replies.emplace_back(0,s.UTF8String);
         [self showFinance];
@@ -77,6 +93,9 @@
     namespace ex=ca::metro;
     int k=int(sender.tag);auto &x=engine->growth;auto &l=engine->draftLine;auto &tr=x.transit;
     auto w=engine->civicWorld();
+    auto &c=w.e.council;
+    if(k<=-1001){districtID=-k-1000;[self showFinance];return;}
+    if(k>=1000000){[self closeFinance];[self showPerson:k-1000000];return;}
     if(k>=70000){
         int idx=(k-70000)/5,cmd=(k-70000)%5;if(idx>=int(x.feed.size()))return;
         auto &m=x.feed[idx];
@@ -118,9 +137,61 @@
         cityTool=k-5000;engine->survey.clear();
         if(cityTool==3&&x.land.areas.count(cityKey))engine->survey=x.land.areas.at(cityKey).points;
         [self closeFinance];[self syncPanels];[self.view bringSubviewToFront:surveyBar];
-        surveyCaption.text=(@[@"",@"Коснитесь земли для предпросмотра",@"Выберите место удаления",@"Расставьте вершины границы по порядку",@"Оптика · начало и конец у улиц",@"ВПП от 120 м · два конца и перрон",@"Укажите изгиб после последней остановки",@"Выберите городскую улицу с 2, 4 или 6 полосами"])[cityTool];return;
-    }else if(k>=1000){[self utilityPage:k-1000];return;}
+        surveyCaption.text=(@[@"",@"Коснитесь земли для предпросмотра",@"Выберите место удаления",@"Расставьте вершины границы по порядку",@"Оптика · начало и конец у улиц",@"ВПП от 120 м · два конца и перрон",@"Укажите изгиб после последней остановки",@"Выберите городскую улицу",@"Район · укажите не менее трёх вершин",@"Теплосеть · соедините две улицы",@"Касайтесь клеток для добавления",@"Касайтесь клеток для удаления",@"Выделите часть района многоугольником",@"Выберите улицу для отключения или включения света",@"Выберите здание у дороги для установки гидранта"])[cityTool];return;
+    }else if(k>=1000){
+        if(financeTab==32){
+            NSNumber *page=@(k-1000);[sectionRecent removeObject:page];[sectionRecent insertObject:page atIndex:0];
+            if(sectionRecent.count>12)[sectionRecent removeLastObject];
+            [NSUserDefaults.standardUserDefaults setObject:sectionRecent forKey:@"sectionRecent"];
+        }
+        [self utilityPage:k-1000];return;
+    }else if(k>=400&&k<500){
+        NSNumber *page=@(k-400);if([sectionStars containsObject:page])[sectionStars removeObject:page];else [sectionStars addObject:page];
+        [NSUserDefaults.standardUserDefaults setObject:sectionStars forKey:@"sectionStars"];
+    }else if(k>=200&&k<=208){
+        personGroup=k-200;rosterOffset=0;[self utilityPage:49];return;
+    }else if(k>=101&&k<=145){
+        if(!c.toggle(k-100,districtID,w.now())){forecastText.text=@"Сначала отмените несовместимую льготу";return;}
+        bool enabled=districtID?bool(c.areas.at(districtID).rules&c.bit(k-100)):c.on(k-100);
+        x.message(0,0,w.now(),1,std::string(enabled?"Введено · ":"Отменено · ")+ca::money::laws[k-101].name);
+        w.e.tune(w.sim);
+    }
     else switch(k){
+        case 30:x.autoFiber=!x.autoFiber;break;
+        case 31:x.autoHeat=!x.autoHeat;break;
+        case 32:if(!x.heatRuns.empty())x.heatRuns.pop_back();break;
+        case 33:[self closeFinance];[self openLibrary];[self resetShelf];selectedCategory=@"Отопление";[self applyShelf];return;
+        case 34:districtID=0;break;
+        case 35:[self cityInput:3 index:districtID];return;
+        case 36:if(c.areas.count(districtID)){auto &d=c.areas.at(districtID);d.type=(d.type+1)%9;}break;
+        case 37:if(c.areas.count(districtID)){auto &d=c.areas.at(districtID);d.color=(d.color+1)%6;}break;
+        case 38:case 39:{
+            if(!c.areas.count(districtID))return;
+            auto alert=[UIAlertController alertControllerWithTitle:k==38?@"К какому району присоединить?":@"Удалить границы и правила района?" message:@"Здания и жители сохранятся" preferredStyle:UIAlertControllerStyleAlert];
+            auto add=[&](int dst,NSString *title){
+                int src=districtID;
+                [alert addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+                    auto &bank=self->engine->economy.council;bank.merge(src,dst);bank.index(self->engine->district);self->districtID=dst;[self showFinance];
+                }]];
+            };
+            if(k==39)add(0,@"Удалить");else for(auto &entry:c.areas)if(entry.first!=districtID)add(entry.first,CAString(entry.second.name.c_str()));
+            [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];return;
+        }
+        case 40:c.advanced=!c.advanced;break;
+        case 41:cityChart=0;[self utilityPage:41];return;
+        case 42:[self closeFinance];[self lifeView:1];return;
+        case 43:[self cityInput:4 index:0];return;
+        case 44:educationFilter=(educationFilter+1)%8;rosterOffset=0;break;
+        case 45:happyFilter=(happyFilter+20)%120;rosterOffset=0;break;
+        case 46:if(!districtID){[self utilityPage:44];return;}filterDistrict=!filterDistrict;rosterOffset=0;break;
+        case 47:rosterOffset=std::max(0,rosterOffset-20);break;
+        case 48:rosterOffset+=20;break;
+        case 49:[self cityInput:5 index:0];return;
+        case 50:sectionShelf=(sectionShelf+1)%3;break;
+        case 51:[self cityInput:6 index:0];return;
+        case 52:riftMode=(riftMode+1)%7;break;
+        case 53:engine->networks.lightPolicy=(engine->networks.lightPolicy+1)%4;break;
         case 1:[self cityInput:0 index:0];return;
         case 2:citySort=(citySort+1)%4;break;
         case 3:cityDensity=(cityDensity+1)%4;break;
@@ -163,14 +234,21 @@
         case 26:tr.span=tr.span==1?7:tr.span==7?30:tr.span==30?365:1;break;
         case 21:if(l.stops.size()>2)std::swap(l.stops[l.stops.size()-1],l.stops[l.stops.size()-2]);break;
     }
-    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
+    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||(k>=101&&k<=145)||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
 }
 -(void)markCity:(ca::V)point{
     auto &pts=engine->survey;auto &land=engine->growth.land;auto w=engine->civicWorld();
     if(cityTool<=2||cityTool==6||cityTool==7)pts.clear();
-    if(cityTool==4&&pts.size()==2)pts.clear();
+    if(cityTool>=13)pts.clear();
+    if((cityTool==4||cityTool==9)&&pts.size()==2)pts.clear();
     if(cityTool==5&&pts.size()==3)pts.clear();
     pts.push_back(point);
+    if(cityTool>=8){
+        if(cityTool==9&&pts.size()==2)surveyCaption.text=[NSString stringWithFormat:@"Теплопровод · %.0f м · %.0f ₽",ca::road::flat(pts[1]-pts[0]),14*ca::road::flat(pts[1]-pts[0])];
+        else if(cityTool==13)surveyCaption.text=@"Подтвердите переключение освещения улицы";
+        else if(cityTool==14)surveyCaption.text=@"Гидрант у здания · наземный → подземный → снять";
+        else surveyCaption.text=[NSString stringWithFormat:@"Отмечено точек · %zu",pts.size()];
+    }
     if(cityTool==7){
         auto h=w.g.closest(point,14,true);
         int mode=engine->growth.transit.corridor;
@@ -192,6 +270,35 @@
     if(!b.tag){if(!pts.empty())pts.pop_back();land.preview.clear();surveyCaption.text=[NSString stringWithFormat:@"Осталось точек · %zu",pts.size()];return;}
     if(b.tag==1){
         if(pts.empty())return;
+        auto &c=w.e.council;
+        if(cityTool==13){
+            auto hit=w.g.closest(pts[0],14,true);
+            if(hit.index<0||!ca::road::types[w.g.edges[hit.index].type].lights){surveyCaption.text=@"Выберите улицу с фонарями";return;}
+            auto key=w.g.edges[hit.index].uid;auto &dark=engine->networks.darkStreets;
+            if(!dark.erase(key))dark.insert(key);
+        }
+        if(cityTool==14){
+            float best=26;uint64_t key=0;
+            for(auto &item:w.d.lots){float dist=ca::road::flat(item.second.streetGate-pts[0]);if(dist<best){key=item.first;best=dist;}}
+            if(!key){surveyCaption.text=@"Укажите вход со стороны улицы";return;}
+            auto &svc=engine->response;svc.hydrants[key]=(svc.hydrant(w,key)+1)%3;svc.painted=-1;
+        }
+        if(cityTool==9){
+            if(pts.size()!=2||w.g.closest(pts[0],18,true).index<0||w.g.closest(pts[1],18,true).index<0){surveyCaption.text=@"Укажите две точки у улиц";return;}
+            if(!w.e.spend(llround(14*ca::road::flat(pts[1]-pts[0])),ca::money::Networks)){surveyCaption.text=@"Недостаточно денег";return;}
+            x.heatRuns.emplace_back(pts[0],pts[1]);
+        }
+        if(cityTool==8||cityTool==12){
+            if(pts.size()<3){surveyCaption.text=@"Укажите хотя бы три вершины";return;}
+            std::vector<int> cells;
+            for(int j=0;j<16384;j++)if(ca::metro::inside(c.center(j),pts)&&(cityTool==8||c.district(c.center(j))==districtID))cells.push_back(j);
+            if(cells.empty()||(cityTool==12&&(!c.areas.count(districtID)||cells.size()==c.areas.at(districtID).cells.size()))){surveyCaption.text=@"Измените контур района";return;}
+            districtID=c.create();for(int j:cells)c.paint(districtID,j);
+        }
+        if((cityTool==10||cityTool==11)&&c.areas.count(districtID)){
+            for(auto pt:pts)if(cityTool==10||c.district(pt)==districtID)c.paint(cityTool==10?districtID:0,c.cell(pt));
+        }
+        if(cityTool>=8){c.index(w.d);engine->overlayMinute=-1;}
         if(cityTool==7){
             auto h=w.g.closest(pts[0],14,true);
             if(h.index<0||w.g.edges[h.index].type>2)return;
@@ -204,6 +311,7 @@
             }
         }
         if(cityTool==1&&!land.plant(w)){surveyCaption.text=@"Нет места или средств";return;}
+        if(cityTool==2&&c.on(19)){surveyCaption.text=@"Действует защита лесов";return;}
         if(cityTool==2)land.erase(pts[0]);
         if(cityTool==3){
             ca::metro::Area a;a.points=pts;auto why=land.survey(cityKey,a,w,engine->surface);
@@ -224,7 +332,7 @@
             auto &l=engine->draftLine;l.bends.resize(l.stops.size());l.bends.back()=pts[0];
         }
     }
-    int page=(cityTool==4?37:cityTool>=5?38:39);cityTool=0;pts.clear();land.preview.clear();[self syncPanels];[self utilityPage:page];
+    int page=cityTool==14?27:cityTool==13?21:cityTool==9?43:cityTool>=8?44:(cityTool==4?37:cityTool>=5?38:39);cityTool=0;pts.clear();land.preview.clear();[self syncPanels];[self utilityPage:page];
 }
 -(void)hidePins{
     for(UIButton *b in pins)b.hidden=YES;

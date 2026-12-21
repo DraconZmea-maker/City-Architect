@@ -37,8 +37,7 @@
     [self refreshCensus];
 }
 -(void)openCensus{
-    if(lifeMode==1){[self closeLife];return;}
-    [self closeLife];[self lifeView:1];
+    [self closeLife];[self utilityPage:48];
 }
 -(void)openRoster{roster=inspected;following=NO;[self lifeView:2];}
 -(void)showPerson:(uint32_t)key{following=NO;personKey=key;[self lifeView:3];}

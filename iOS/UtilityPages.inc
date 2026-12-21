@@ -14,7 +14,11 @@
             note(@"Крупные станции, морская ВЭУ и узел импорта требуют высоковольтную линию до подстанции. Малая солнечная станция и наземные ВЭУ питают улицы напрямую.");
             button(@"Линии и трубы",322,12,292);button(@"Тарифы и приоритеты",323,314,294);y+=46;
             button(@"Статистика",324,12,292);button(@"Слои и предупреждения",325,314,294);y+=46;
-            button(@"Интернет и почта",337);y+=46;
+            button(@"Интернет и почта",337,12,292);button(@"Отопление",343,314,294);y+=46;
+            row(@"Освещение · подано / спрос, кВт",flow(u.streetPower,u.streetDemand));
+            auto manage=[&](NSString *title,int tag){auto b=[self button:title symbol:@"lightbulb" action:@selector(cityAction:) primary:NO];b.tag=tag;place(financeBody,b,12,y,596,42);y+=47;};
+            manage((@[@"Свет · экономный",@"Свет · стандартный",@"Свет · усиленный",@"Свет · ночное снижение"])[u.lightPolicy],53);
+            manage(@"Включить или выключить свет на улице",5013);
             for(int i=0;i<3;i++){toggle(media[i],u.catalogGroup==i,631+i);}
             int group=u.catalogGroup;
             NSArray *sections=group==0?@[@"Генерация",@"Трансформаторы",@"Накопители",@"Внешние подключения"]:

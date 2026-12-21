@@ -10,6 +10,9 @@
         auto nrow=[&](NSString *name,long long value){row(name,[NSString stringWithFormat:@"%lld",value]);};
         if(financeTab==27){
             button(@"Журнал",128,12,190);button(@"Настройки",129,212,190);button(@"Слои карты",130,412,194);y+=46;
+            auto hydrant=[self button:@"Гидрант у здания" symbol:@"drop.fill" action:@selector(cityAction:) primary:NO];
+            hydrant.tag=5014;place(financeBody,hydrant,12,y,596,41);y+=46;
+            slider(@"Плата за эвакуацию, ₽",570,e.council.towFee,0,500);
             int staff=0,busy=0,free=0,waiting=0;
             long long responseTime=0,outlay=0;int answered=0;
             for(auto &it:s.posts){staff+=it.second.staff;outlay+=it.second.cost;}

@@ -1,5 +1,6 @@
 #pragma once
 #include "Population.hpp"
+#include "Council.hpp"
 namespace ca::money {
 using life::Population;
 using life::Id;
@@ -14,7 +15,7 @@ inline constexpr const char *titles[]={"НДФЛ","Жилая недвижимо
     "Дорожные работы","Застройка","Парковки","Отмена работ","Содержание дорог и света","Городские объекты","Кредит","Основной долг","Проценты",
     "Субсидии","Аренда","Покупки","Зарплата","Закупки","Внешние заказы","Транспорт","Капитал","Семейный резерв","Покупка жилья","Эксплуатация","Инженерные сети","Электричество","Вода","Канализация","Импорт энергии","Экспорт энергии","Обслуживание сетей","Льготы ЖКХ"};
 inline constexpr const char *services[]={"Дороги и освещение","Общественный транспорт","Электричество","Водоснабжение","Канализация","Здравоохранение",
-    "Полиция","Пожарная охрана","Спасатели","Похоронные службы","Образование","Вывоз мусора","Парки","Социальные программы","Городские здания","Скорая помощь","Дорожные службы","Исправительные учреждения","Почта","Связь","Цифровая инфраструктура","Трамваи","Такси","Метро","Железные дороги","Водный транспорт","Авиация","Спорт","Культура"};
+    "Полиция","Пожарная охрана","Спасатели","Похоронные службы","Образование","Вывоз мусора","Парки","Социальные программы","Городские здания","Скорая помощь","Дорожные службы","Исправительные учреждения","Почта","Связь","Цифровая инфраструктура","Трамваи","Такси","Метро","Железные дороги","Водный транспорт","Авиация","Спорт","Культура","Отопление","Эвакуация"};
 inline constexpr const char *brackets[]={"Малообеспеченная","Низкий доход","Средний доход","Обеспеченная","Высокий доход"};
 inline constexpr const char *roles[]={"Без работы","Продавец","Повар","Оператор","Инженер","Специалист","Аналитик","Кладовщик","Учитель","Программист","Водитель","Врач","Полицейский","Пожарный","Спасатель","Научный сотрудник","Медицинский работник","Техник"};
 enum Alert {Broke,Deficit,Due,Unemployment,Failure,Slow,TaxRise,Growth,Underfunded,AlertCount};
@@ -74,6 +75,7 @@ struct Loan {
 };
 struct Quote {Money price=0,upkeep=0;};
 struct Treasury {
+    Council council;
     Difficulty mode=Normal;
     Money cash=0,external=0,developers=0,initial=0,roads=0,publicCost=0,creditBase=0;
     Money roadRemainder=0,careRemainder=0;
@@ -99,7 +101,7 @@ struct Treasury {
         }
     }
     int roadLevel(int kind)const{return road::types[kind].express?4:kind==2?3:1;}
-    int rates[6]={10,10,10,10,10,10},fund[29]{},aid[4]{};
+    int rates[6]={10,10,10,10,10,10},fund[31]{},aid[4]{};
     int lastNote[AlertCount]{};
     Flow month,today,previous;
     Stats stats;
@@ -118,7 +120,7 @@ struct Treasury {
         if(begun)return;
         mode=choice;begun=true;
         cash=initial=mode==Easy?5000000:mode==Hard?500000:1000000;
-        fill_n(fund,29,100);fill_n(lastNote,AlertCount,-10000);
+        fill_n(fund,31,100);fill_n(lastNote,AlertCount,-10000);
         transfer(external,developers,25000000,Capital);
     }
     void notify(Alert code){
@@ -144,7 +146,7 @@ struct Treasury {
         transfer(cash,external,n,why,ref);return true;
     }
     void tax(int group,int value){if(group>=0&&group<6)rates[group]=clamp(value,0,30);}
-    bool active(int service)const{return service>=0&&service<29&&service!=13&&(expanded||(service<18&&service!=1&&service!=10&&service!=12));}
+    bool active(int service)const{return service>=0&&service<31&&(expanded||service==30||(service<18&&service!=1&&service!=10&&service!=12));}
     double efficiency(int service)const{return active(service)?fund[service]/100.:0.;}
     void funding(int group,int value){
         if(!active(group))return;
@@ -264,6 +266,7 @@ struct Treasury {
         }
         Money n=Money(a.width*a.depth)*(a.industrial()?430:a.office()?625:500)*(a.floors()+2)*factor()/300;
         if(a.design.parking)n=Money(a.width*a.depth)*factor()*(1<<a.design.parking);
+        if(a.units(true)&&council.on(39,a.key))n=n*9/10;
         return {n,n*fund[14]/10000};
     }
     void upkeep(){
@@ -419,6 +422,7 @@ struct Economy: Treasury {
         if(layer)paint(p,d);
     }
     void tune(traffic::Simulation &sim){
+        sim.slowFreight=council.on(4);sim.speedZone=council.on(5);sim.limitThrough=council.on(9);
         for(auto &l:sim.net.lanes)if(!l.foot)
             l.limit=l.baseLimit*(.45f+.0055f*l.condition)*min(1.f,.44f+.36f*wear/100.f+.20f*float(efficiency(0)));
     }
@@ -440,11 +444,19 @@ struct Economy: Treasury {
     void taxDue(Money &from,int index,Money taxable,Key ref,Money &line){
         base[index]+=taxable;
         Money n=taxable*rates[index]/100;
+        if(index!=Income){
+            n=n*council.multiplier(ref)/100;
+            if(index>=Commerce&&(council.on(35,ref)))n=0;
+            if(index>=Commerce&&council.advanced)n=n*(100-council.relief[4])/100;
+            if(index==Property)n=min(n,max(0LL,from));
+            council.credit(ref,n);
+        }
         transfer(from,cash,n,Reason(index),ref);line+=n;
     }
     void saleCosts(Key key,int group,Money sales){
         auto &f=firms.at(key);auto &c=f.current;
         Money cost=sales*(group==Industry?32:group==Offices?15:47)/100;
+        if(council.on(38,key))cost=cost*85/100;
         transfer(f.cash,external,cost,Import,key);c.supplies+=cost;
         taxDue(f.cash,group,sales,key,c.tax);
     }
@@ -491,6 +503,7 @@ struct Economy: Treasury {
             if((pay.role==11&&worker.specialty==metro::Medical)||(pay.role==12&&worker.specialty==metro::Academy)||
                (pay.role==9&&worker.specialty==metro::Technology))baseRate+=40;
             int wage=baseRate*(f.losses?85:f.wins>=2?110:100)/100;
+            if(council.on(37,key))wage=max(wage,council.benefits[5]);
             if(worker.caseID)wage=0;
             if(metro::publicSite(b.design.project)||b.design.plant>=0||b.design.civic>=0){
                 int groupIndex=b.design.project>=0?metro::list[b.design.project].budget():b.design.civic>=0?civic::budget(b.design.civic):2+utility::group(b.design.plant);
@@ -500,7 +513,20 @@ struct Economy: Treasury {
             }
             Money gross=min<Money>(wage,max(0LL,f.cash));
             transfer(f.cash,pay.cash,gross,Wages,id);pay.gross+=gross;c.payroll+=gross;
-            Money withheld=0;taxDue(pay.cash,Income,gross,id,withheld);pay.withheld+=withheld;
+            auto &family=p.families[worker.family];
+            int band=gross<75?0:gross<120?1:2;
+            int rate=council.advanced?council.brackets[band]:rates[Income],relief=0;
+            if(council.advanced){
+                if(worker.age>=65)relief=max(relief,council.relief[0]);
+                int children=0;for(int j=0;j<family.count;j++)children+=p.people[family.members[j]].age<18;
+                if(children>=3)relief=max(relief,council.relief[1]);
+                if(budgets[worker.family].grade<2)relief=max(relief,council.relief[2]);
+                if(worker.schoolKey)relief=max(relief,council.relief[3]);
+            }
+            base[Income]+=gross;
+            Money withheld=gross*rate*(100-relief)*council.multiplier(worker.home)/1000000;
+            transfer(pay.cash,cash,withheld,Income,id);council.credit(worker.home,withheld);
+            council.taxes[band]+=withheld;pay.withheld+=withheld;
             Money take=gross-withheld;
             worker.income+=int(take);auto &h=budgets[worker.family];
             transfer(pay.cash,h.cash,take*4/5,Reserve,worker.family);h.net+=take;
@@ -524,6 +550,17 @@ struct Economy: Treasury {
             return;
         }
         f.current.grant=give(f.cash,sector(b)==Industry?2:b.office()?3:1,key);
+        Money subsidy=(council.on(31,key)&&f.capacity<=10?90:0)+(council.on(32,key)&&b.industrial()?135:0)+
+            (council.on(33,key)&&b.production.recipe>=0&&b.production.recipe<4?150:0)+
+            (council.on(34,key)&&b.design.project>=0&&metro::list[b.design.project].group==metro::Compute?210:0)+
+            (council.on(36,key)?int(a.workers.size())*18:0);
+        if(afford(subsidy)){transfer(cash,f.cash,subsidy,Grant,key);f.current.grant+=subsidy;}
+        if(council.advanced){
+            Money profit=max(0LL,f.current.profit())*council.extra[0]/100;
+            Money emissions=b.industrial()?council.extra[3]*max(1,a.jobs):0;
+            transfer(f.cash,cash,profit+emissions,Reason(sector(b)),key);
+            f.current.tax+=profit+emissions;council.taxes[3]+=profit;council.taxes[6]+=emissions;council.credit(key,profit+emissions);
+        }
         f.last=f.current;f.current={};
         if(f.last.profit()>0){f.losses=0;++f.wins;}
         else{++f.losses;f.wins=0;}
@@ -549,7 +586,31 @@ struct Economy: Treasury {
             transfer(w.cash,developers,e.value,Purchase,h.home);w.owned=h.home;
         }
         Money rent=w.owned?e.rent/4:e.rent;
-        Money tax=e.value/5400*rates[Property]/100;
+        auto activeHere=[&](int rule){return council.on(rule,h.home);};
+        auto &v=council.benefits;
+        int children=0;
+        Money aid=0;
+        for(int i=0;i<h.count;i++){
+            auto &person=p.people[h.members[i]];children+=person.age<18;
+            if(person.age>=65&&activeHere(24))aid+=v[0];
+            if(person.eligible()&&!person.work&&!person.schoolKey&&activeHere(25))aid+=v[1];
+            if(person.health<65&&activeHere(22))aid+=48;
+            if(person.schoolKey){
+                if(activeHere(21))aid+=20;
+                if(person.age<18&&activeHere(28))aid+=17;
+                if(person.age>=18&&activeHere(29))aid+=v[4];
+            }
+        }
+        if(children>=3&&activeHere(23))aid+=v[2];
+        if(w.grade==0){++council.poor;if(activeHere(26))aid+=v[3];}
+        if(activeHere(27)&&!w.owned)aid+=rent/4;
+        if(activeHere(8)&&h.electric&&h.cars)aid+=45;
+        aid=aid*fund[13]/100;
+        if(aid>0&&afford(aid)){
+            transfer(cash,w.cash,aid,Grant,h.id);w.support+=aid;w.net+=aid;
+            council.support+=aid;++council.recipients;
+        }
+        Money tax=e.value/5400*rates[Property]/100*council.multiplier(h.home)/100;
         for(int j=0;j<h.count&&w.cash<rent+tax;j++){
             auto &wallet=personal[h.members[j]].cash;
             transfer(wallet,w.cash,min(wallet,rent+tax-w.cash),Reserve,h.id);
@@ -558,7 +619,14 @@ struct Economy: Treasury {
         transfer(w.cash,building.municipal?cash:developers,w.rent,Rent,h.home);
         w.tax=0;taxDue(w.cash,Property,min(e.value/5400,w.cash*100/max(1,rates[Property])),h.home,w.tax);
         w.arrears=w.rent<rent||w.tax<tax?w.arrears+1:0;
+        if(council.advanced){
+            Money car=min(max(0LL,w.cash),1LL*h.cars*council.extra[1]);
+            Money sales=min(max(0LL,w.cash-car),(w.food+w.goods)*council.extra[2]/100);
+            transfer(w.cash,cash,car+sales,Purchase,h.home);council.taxes[4]+=car;council.taxes[5]+=sales;
+            council.credit(h.home,car+sales);w.tax+=car+sales;
+        }
         h.stress=clamp((2-w.grade)*3+rates[Income]/3+rates[Property]/4-6+12*w.arrears+(building.municipal?(100-fund[14])/6:0),-6,65);
+        h.stress=clamp(h.stress-int(w.support/60)+int(w.tax/100),-6,65);
         h.expenses=int(w.out());h.income=int(w.net);
         if(!expanded&&!h.away&&!w.arrears&&w.grade>=2&&w.cash>18000&&h.cars<(w.grade==4?2:1)&&!purchasing.count(h.id)){
             auto &home=p.places.at(h.home);
@@ -639,6 +707,14 @@ struct Economy: Treasury {
     }
     void midnight(Population &p,District &d,traffic::Simulation &sim){
         endDay();tune(sim);
+        council.poor=council.recipients=0;council.support=0;
+        council.policyCost=council.cost(p.activeCount);
+        if(council.policyCost)transfer(cash,external,council.policyCost,PublicCare);
+        if(council.on(3))for(auto &a:sim.agents)if(a.family&&a.family<budgets.size()&&a.step==traffic::Parked&&
+            a.goal.space>=0&&a.goal.space<int(sim.net.spaces.size())&&sim.net.spaces[a.goal.space].municipal){
+            auto &h=budgets[a.family];Money fee=min(max(0LL,h.cash),Money(council.parkingFee));
+            transfer(h.cash,cash,fee,Parking,a.family);h.travel+=fee;
+        }
         if(life::calendar(day()).day==1){fill_n(base,6,0);baseMinutes=now;}
         for(auto &it:firms)closeFirm(it.first,p,d);
         for(auto &it:estates)appraise(it.first,p,d);

@@ -1,13 +1,18 @@
 #pragma once
 #include "Expansion.hpp"
 namespace ca::metro {
-constexpr const char *layers[]={"Обычный вид","Почва для ферм","Нефть","Железо","Уголь","Лес","Подземные воды","Ветер","Ветрогенерация","Воздух","Водоёмы","Почва","Шум","Электричество","Вода","Канализация","Интернет","Почта","Отходы","Пробки","Парковки","Линии","Состояние дорог","Полиция","Преступность","Медицина","Пожарные","Образование","Похоронные службы","Цена земли","Счастье","Работа","Безработица","Плотность","Привлекательность","Зонирование","Камень","Песок","Глина","Оптика","Ожидание на остановках","Пересадки"};
+constexpr const char *layers[]={"Обычный вид","Почва для ферм","Нефть","Железо","Уголь","Лес","Подземные воды","Ветер","Ветрогенерация","Воздух","Водоёмы","Почва","Шум","Электричество","Вода","Канализация","Интернет","Почта","Отходы","Пробки","Парковки","Линии","Состояние дорог","Полиция","Преступность","Медицина","Пожарные","Образование","Похоронные службы","Цена земли","Счастье","Работа","Безработица","Плотность","Привлекательность","Зонирование","Камень","Песок","Глина","Оптика","Ожидание на остановках","Пересадки","Покрытие 3G","Покрытие 4G","Покрытие 5G","Проводной интернет","Скорость сети","Загрузка вышек","Теплоснабжение","Административные районы"};
 inline void paint(Expansion &x,World w){
     for(auto &it:x.sites){
         if(!w.d.lots.count(it.first)||!w.p.places.count(it.first))continue;
         auto &b=w.d.lots.at(it.first);auto &m=it.second;auto &a=w.p.places.at(it.first);
         int score=-1;
         switch(x.layer){
+        case 42:case 43:case 44:score=m.coverage[x.layer-42];break;
+        case 45:score=m.wired;break;
+        case 46:score=min(100,m.speed/3);break;
+        case 47:score=generationOf(b.design.project)?max(0,100-100*m.load/list[b.design.project].capacity):-2;break;
+        case 48:score=m.warmth;break;
         case 12:score=100-m.noise;break;
         case 16:score=m.signal;break;
         case 17:score=m.mail&&w.now()-m.mail<1440?100:(m.cover&(1<<Post)?50:0);break;
@@ -32,6 +37,30 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
         V d=q-p;if(flat(d)<.1f)return;
         a.face((q+p)*.5f,unit(road::horizontal(d)));a.part({0,.17f,0},{width,.16f,road::len(d)},color,9,city::Block,0,atan2f(-d.y,flat(d)));
     };
+    if(x.layer==49){
+        auto &c=w.e.council;
+        for(auto &area:c.areas)for(int cell:area.second.cells){
+            V b=c.center(cell);if(!near(b,900))continue;
+            for(V d:{V{1,0,0},V{-1,0,0},V{0,0,1},V{0,0,-1}}){
+                if(c.district(b+d*32)==area.first)continue;
+                V q=b+d*16,delta=road::side(d)*16;
+                segment(road::onGround(s,q-delta)+V{0,.65f,0},road::onGround(s,q+delta)+V{0,.65f,0},1.7f,colors[area.second.color]);
+            }
+        }
+    }
+    if(x.layer==48){
+        for(auto &v:x.heatRuns)segment(v.first,v.second,.62f,{1,.46f,.13f});
+        if(x.autoHeat)for(auto &e:w.g.edges)if(e.type<=3)for(size_t i=1;i<e.path.size();i++)
+            segment(e.path[i-1],e.path[i],.28f,{.88f,.32f,.11f});
+    }
+    for(auto k:x.byGroup[Heat])if(w.d.lots.count(k)&&x.sites.at(k).load>0&&near(gate(w,k),420)){
+        auto &b=w.d.lots.at(k);int t=b.design.project-HeatSmall;
+        if(t>=0&&t<6&&t!=2)for(int i=0;i<4;i++){
+            float r=fmodf(w.sim.time*.82f+i,4.f);
+            a.face(b.local(b.width*.25f,10+t*1.6f,b.depth*.31f),b.facing());
+            a.part({r*.4f,r*1.7f,0},{.75f+r*.4f,1.6f,.75f+r*.4f},{.71f,.73f,.75f},0,city::Crown);
+        }
+    }
     for(auto &e:w.g.edges)if(e.corridor){
         for(size_t j=1;j<e.path.size();++j){
             V p=e.path[j-1],q=e.path[j];

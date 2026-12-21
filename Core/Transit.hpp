@@ -354,7 +354,9 @@ struct Transit {
         }
         routeMs+=chrono::duration<double,milli>(chrono::steady_clock::now()-begin).count();
         if(out.legs.empty())return false;
-        int amount=0;for(auto leg:out.legs)amount+=lines.at(leg.first).fare;
+        int amount=0;for(auto leg:out.legs){
+            auto &line=lines.at(leg.first);amount+=line.order?line.fare:w.e.council.fare(line.fare,p.age>=65||p.schoolKey);
+        }
         if(w.e.budgets[p.family].cash<amount||!walk(w,p,out.start,life::Visit,eye)){
             int id=out.legs.front().first;
             if(lines.at(id).order==p.id)lines.erase(id);
@@ -433,14 +435,15 @@ struct Transit {
             auto &p=pop.people[id];
             if(p.moving||p.where!=k||p.caseID||p.family>=w.e.budgets.size())continue;
             auto &h=w.e.budgets.at(p.family);
-            if(h.cash<l.fare||int(v.passengers.size())>=l.capacity())continue;
+            int fare=l.order?l.fare:w.e.council.fare(l.fare,p.age>=65||p.schoolKey);
+            if(h.cash<fare||int(v.passengers.size())>=l.capacity())continue;
             if(l.order&&id!=l.order)continue;
-            w.e.transfer(h.cash,w.e.cash,l.fare,money::Sale,k);h.travel+=l.fare;
+            w.e.transfer(h.cash,w.e.cash,fare,money::Sale,k);h.travel+=fare;
             if(days.empty()||days.back().day!=w.p.day())days.push_back({w.p.day()});
             while(days.size()>366)days.pop_front();
             ++days.back().board[l.mode];
             if(l.order)cabIncome+=l.fare;
-            l.earned+=l.fare;++l.riders;l.wait+=w.now()-r.since;
+            l.earned+=fare;++l.riders;l.wait+=w.now()-r.since;
             --waiting[k];r.vehicle=v.id;r.boarded=w.now();v.passengers.push_back(id);
             p.mode=l.mode==2?life::Cab:life::Transit;p.moving=true;p.started=w.now();p.target=r.legs.front().second;
         }
@@ -514,6 +517,7 @@ struct Transit {
             float fuel=(l.mode==0||l.mode==2)&&!electric(l,base)?l.length()*.001f*(l.mode==2?.09f:.24f+.002f*l.capacity()):0;
             long long price=0;for(auto &r:l.legs)price+=int(1+r.length()*(l.mode==6?.3f:.04f)*(l.variant+1));
             price+=llround(fuel*56);
+            if(!l.order&&w.e.council.on(40))price=price*3/4;
             if(!w.e.afford(price))continue;
             if(l.mode==6){
                 Key fuel=0;
@@ -542,7 +546,7 @@ struct Transit {
                 lock=v.id;
             }
             owner=v.id;
-            auto &path=l.legs[v.leg];float speed=l.speed();
+            auto &path=l.legs[v.leg];float speed=l.speed();if(l.mode<=1&&w.e.council.on(6))speed*=1.15f;
             if((l.mode==1||l.mode==3||l.mode==4)&&(!w.d.lots.count(l.stops.front())||w.d.lots.at(l.stops.front()).meter.ratio(0)<.1f)){
                 ++it;continue;
             }

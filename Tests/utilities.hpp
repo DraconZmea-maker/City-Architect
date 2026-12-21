@@ -159,8 +159,9 @@ inline void utilityTests(const ca::Surface &surface){
     g.edges[0].services=7;sys.changed=true;tick();assert(home.got[1]>0);
     sys.autoMask=4;g.edges.front().corridor=1;
     sys.automaticDepth=false;sys.depth=2;
+    sys.lightPolicy=2;sys.darkStreets.insert(g.edges.front().uid);
     auto section=u::archive(sys,g,d,e);
-    assert(u::restore(section,restored,g,d,e)&&restored.autoMask==4&&g.edges.front().corridor==1);
+    assert(u::restore(section,restored,g,d,e)&&restored.lightPolicy==2&&restored.darkStreets.count(g.edges.front().uid)&&restored.autoMask==4&&g.edges.front().corridor==1);
     assert(restored.lifetime.steps==sys.lifetime.steps&&!restored.automaticDepth&&restored.depth==2);
     puts("Utilities | demolition, frontage, auto lines, meters, fuel delivery, HV, trade, tank, sewage, outages, finance OK");
 }

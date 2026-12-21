@@ -13,14 +13,25 @@
             [cityKeys addObject:@(key)];
             full([NSString stringWithFormat:@"%@   %@ №%llu",key==cityKey?@"✓":@"",title,(unsigned long long)(key%10000)],39999+int(cityKeys.count));
         };
-        if(financeTab==32){
+        if(financeTab>=43){
+#include "Management.inc"
+        }else if(financeTab==32){
             row(str(ex::ranks[e.level-1]),[NSString stringWithFormat:@"Уровень %d / 15",e.level],YES);
             if(e.level<15){
                 row(@"До следующего уровня",[NSString stringWithFormat:@"%d / %d жителей",p.activeCount,e.unlocks[e.level]]);
                 if(!e.unlimited())rub(@"Награда",ex::bonus(e.level+1));else note(@"Песочница · все объекты доступны");
             }
-            NSArray *pages=@[@"Каталог",@"Образование",@"Потребности города",@"CityFeed",@"Почта, интернет и ИИ",@"Транспорт",@"Территории и деревья",@"Информационные карты",@"Статистика",@"Обращения"];
-            for(int i=0;i<10;i++){btn(pages[i],1033+i,12+301*(i%2),295);if(i%2)y+=47;}
+            btn(sectionQuery.length?sectionQuery:@"Найти раздел",49,12,298,@"magnifyingglass");
+            btn((@[@"Все разделы",@"Избранные",@"Недавние"])[sectionShelf],50,316,292);y+=47;
+            NSArray *pages=@[@"Казна и экономика",@"Доходы и расходы",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика бюджета",@"Операции",@"Слои экономики",@"Уведомления",@"Промышленность и торговля",@"Ресурсы",@"Добыча",@"Переработка",@"Производство",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"История производства",@"ЖКХ и водоснабжение",@"Прокладка сетей",@"Коммунальные тарифы",@"Статистика ЖКХ",@"Диагностика ЖКХ",@"Объект ЖКХ",@"Службы, полиция и медицина",@"Вызовы и пожары",@"Настройки служб",@"Пожарный риск и карты служб",@"Учреждение",@"Уровень развития",@"Каталог зданий",@"Образование",@"Потребности города",@"Rift",@"Связь, интернет и почта",@"Транспорт",@"Территории и деревья",@"Информационные карты",@"Статистика города",@"Жалобы",@"Отопление",@"Районы",@"Политики и законы",@"Расширенные налоги",@"Социальная поддержка",@"Население и рабочие места",@"Список жителей"];
+            for(int j=0;j<int(pages.count);j++){
+                if(sectionShelf==2&&j>=int(sectionRecent.count))break;
+                int i=sectionShelf==2?sectionRecent[j].intValue:j;if(i<0||i>=int(pages.count)||i==26||i==31||i==32)continue;
+                BOOL star=[sectionStars containsObject:@(i)];if(sectionShelf==1&&!star)continue;
+                NSString *search=[pages[i] stringByAppendingString:i>=21&&i<=25?@" вода электричество канализация свет":i==27?@" безопасность здравоохранение эвакуация пожарные статистика полиция":i==40?@" экология":i==1?@" парковки":@""];
+                if(sectionQuery.length&&![search localizedCaseInsensitiveContainsString:sectionQuery])continue;
+                btn(pages[i],1000+i,12,543);btn(nil,400+i,561,47,star?@"star.fill":@"star");y+=46;
+            }
             for(int i=0;i<15;i++)row(str(ex::ranks[i]),[NSString stringWithFormat:@"%d чел.",e.unlocks[i]],i<e.level);
             if(e.level<15&&!e.unlimited()){
                 note(@"Следующие открытия");
@@ -76,8 +87,11 @@
             }
         }else if(financeTab==37){
             num(@"Подключено жителей",x.online);num(@"Трафик за час · усл. ед.",x.netUse);
+            row(@"Абоненты 3G / 4G / 5G",[NSString stringWithFormat:@"%d / %d / %d",x.subscribers[0],x.subscribers[1],x.subscribers[2]]);
+            num(@"Не обслужено подключений",x.missingInternet);
+            full(x.autoFiber?@"✓ Оптика под улицами":@"Автоматическая оптика отключена",30);
             slider(@"Связь · ₽ в сутки",500,x.tariff,0,80);
-            note(@"Провайдер или международный узел питает сеть улиц. Для отдельных участков соедините две улицы оптикой.");
+            note(@"Узел связи, провайдер и международный узел дают доступ в интернет. Нужны сотрудники и электричество. Для отдельных участков соедините две улицы оптикой.");
             btn(@"Провести оптику",5004,12,292);btn(@"Подземный режим",20039,310,298);y+=47;
             num(@"Вычислительные задания",x.operations);num(@"Отправления в пути",x.post.size());num(@"Доставлено",x.delivered);
             if(x.delivered)num(@"Среднее время · мин.",x.mailTime/x.delivered);
@@ -184,9 +198,10 @@
         }else if(financeTab==40){
             note(@"Выберите слой. Чтобы вернуться, откройте «Город» → «Карты» → «Обычный вид».");
             slider(@"Насыщенность ресурсов",506,x.transparency,15,100);
-            for(int i=0;i<42;i++){
+            for(int i=0;i<int(sizeof(ex::layers)/sizeof(*ex::layers));i++){
                 btn(str(ex::layers[i]),20000+i,12+(i%3)*200,195);if(i%3==2)y+=47;
             }
+            y+=47;
         }else if(financeTab==41){
             btn((@[@"День",@"Неделя",@"Месяц",@"Год",@"Весь архив"])[cityPeriod],19,12,219);btn(str(ex::charts[cityChart]),8000+(cityChart+1)%26,239,369);y+=47;
             int span[]={1,7,30,365,100000};std::vector<double> points;

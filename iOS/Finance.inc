@@ -28,7 +28,7 @@
     financePanel=plate();financePanel.hidden=YES;[self.view addSubview:financePanel];
     financeTabs=[UIScrollView new];financeTabs.showsHorizontalScrollIndicator=YES;
     place(financePanel,financeTabs,8,6,571,49);
-    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Статистика ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение",@"Город",@"Каталог",@"Учёба",@"Потребности",@"CityFeed",@"Связь и почта",@"Транспорт",@"Территории",@"Карты",@"Динамика города",@"Обращения"];
+    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Статистика ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение",@"Город",@"Каталог",@"Учёба",@"Потребности",@"Rift",@"Связь и почта",@"Транспорт",@"Территории",@"Карты",@"Динамика города",@"Обращения",@"Отопление",@"Районы",@"Законы",@"Расширенные налоги",@"Поддержка",@"Население",@"Жители"];
     CGFloat x=0;
     for(int i=0;i<int(titles.count);i++){
         NSString *title=titles[i];CGFloat width=MAX(94.,ceil([title sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:18]}].width)+36);
@@ -222,6 +222,15 @@
         rub(@"Доходы с начала месяца",m.revenue);rub(@"Расходы с начала месяца",m.expense);
         rub(m.result()<0?@"Дефицит":@"Профицит",m.result());
         rub(@"Изменение с учётом кредитов",m.change());rub(@"Государственный долг",e.debt());
+        if(!e.points.empty()){
+            int n=std::min(30,int(e.points.size()));long long trend=0;
+            for(int i=0;i<n;i++)trend+=e.points[e.points.size()-i-1].net;
+            rub(@"Прогноз казны через 7 дней",e.cash+7*trend/n);
+            rub(@"Прогноз казны через 30 дней",e.cash+30*trend/n);
+            note([NSString stringWithFormat:@"Прогноз по среднему результату за %d дн. Без новых займов.",n]);
+        }
+        for(int i=0;i<31;i++)if(e.active(i)&&e.fund[i]<50)note([NSString stringWithFormat:@"Риск остановки · %@",str(ca::money::services[i])]);
+        if(e.debt()>e.limit()*8/10&&e.debt())note(@"Высокая долговая нагрузка");
         if(e.cash<0&&!e.unlimited())note(@"Стройка ограничена. Измените ставки, расходы или проверьте лимит кредита.");
         note(@"Вкладки прокручиваются вбок. Во время управления финансами город на паузе.");
     }else if(financeTab==1){
@@ -234,13 +243,16 @@
         if(n){
             action([NSString stringWithFormat:@"Разметить придорожные места · %d шт. · %lld ₽",n,n*e.bayCost()],2,10,601);y+=46;
         }
+        slider(@"Стоянка · ₽ в сутки",571,e.council.parkingFee,0,120);
         row(@"Обслуживаемые парковочные места",[NSString stringWithFormat:@"%d",int(e.bays.size())]);
     }else if(financeTab==2){
+        auto extended=[self button:@"Расширенные налоги и льготы" symbol:@"slider.horizontal.3" action:@selector(cityAction:) primary:NO];
+        extended.tag=1046;place(financeBody,extended,12,y,596,42);y+=47;
         note(@"С доходов, стоимости жилья и выручки. Прогноз основан на накопленной базе.");
         for(int i=0;i<6;i++)slider(str(ca::money::titles[i]),i,e.rates[i],0,30);
     }else if(financeTab==3){
         note(@"Недофинансирование замедляет движение и снижает комфорт городского жилья.");
-        for(int i=0;i<29;i++)if(e.active(i))slider(str(ca::money::services[i]),200+i,e.fund[i],0,150);
+        for(int i=0;i<31;i++)if(e.active(i))slider(str(ca::money::services[i]),200+i,e.fund[i],0,150);
         row(@"Состояние дорог",[NSString stringWithFormat:@"%d%%",e.wear]);
         for(int i=1;i<14;i++)if(!e.active(i))row(str(ca::money::services[i]),@"Запланировано · 0 ₽");
     }else if(financeTab==4){

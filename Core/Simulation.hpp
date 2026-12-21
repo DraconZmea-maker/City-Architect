@@ -85,6 +85,7 @@ struct Simulation {
         }
         a.goal=start;a.onward=dest;a.route=std::move(path);a.hop=0;a.pause=0;a.returning=true;return true;
     }
+    bool slowFreight=false,speedZone=false,limitThrough=false;
     bool testTraffic=false,showUnits=true,unitAnimations=true;
     uint64_t topology=0;
     vector<float> background;
@@ -390,6 +391,10 @@ struct Simulation {
             }
             float end=a.next()<0?a.goal.d:l.length(),remain=max(0.f,end-a.distance);
             float cap=a.foot?1.06f+.09f*(a.id%9):l.limit;
+            if(!a.foot&&!a.urgent){
+                if(speedZone)cap=min(cap,40.f/3.6f);
+                if((slowFreight&&a.freight)||(limitThrough&&a.externalTaxi))cap=min(cap,30.f/3.6f);
+            }
             if(yielding&&!l.adjacent.empty())cap*=.62f;
             if(!a.foot&&settings.mode>=2){
                 float bend=fabsf(road::det(l.axis(a.distance),l.axis(min(end,a.distance+10))));
