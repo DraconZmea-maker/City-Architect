@@ -28,7 +28,8 @@
         [roadActions addObject:b];[roadPanel addSubview:b];
     }
     catalog=plate();[self.view addSubview:catalog];
-    place(catalog,[self button:@"Дороги с рельсами" symbol:@"tram.fill" action:@selector(railTypes) primary:NO],7,184,550,42);
+    place(catalog,[self button:@"Дороги с рельсами" symbol:@"tram.fill" action:@selector(railTypes) primary:NO],7,184,252,42);
+    place(catalog,[self button:@"Организация движения" symbol:@"trafficlight" action:@selector(signalTool) primary:NO],266,184,289,42);
     catalogItems=[NSMutableArray array];catalogIcons=[NSMutableArray array];
     for(int i=0;i<9;i++){
         auto profile=ca::road::types[i];

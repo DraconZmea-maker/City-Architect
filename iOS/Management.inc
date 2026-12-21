@@ -1,5 +1,24 @@
         auto &c=e.council;if(!c.areas.count(districtID))districtID=0;
-        if(financeTab==43){
+        if(financeTab==50){
+            full(@"Выбрать светофор на карте",60);
+            auto &net=w.sim.net;
+            if(net.junctionMap.count(signalKey)){
+                auto &junction=net.nodes.at(net.junctionMap.at(signalKey));auto &q=junction.plan;
+                row(@"Питание",!junction.signal?@"Отключён":junction.powered?@"Есть":@"Нет · проезд по приоритету",YES);
+                row(@"Очередь / проехали",[NSString stringWithFormat:@"%d / %u",junction.waiting,junction.passed]);
+                if(junction.passed)row(@"Среднее ожидание",[NSString stringWithFormat:@"%.1f сек.",junction.totalWait/junction.passed]);
+                float t=junction.phaseTime(w.sim.time);
+                if(junction.signal&&junction.powered)row(@"Текущая фаза",walkAspect(t)?@"Пешеходы":roadAspect(t,0)==2?@"Основная":roadAspect(t,1)==2?@"Поперечная":@"Смена фазы");
+                btn(junction.signal?@"Снять":@"Установить",61,12,292);btn(@"Автоустановка",62,310,298);y+=46;
+                if(junction.signal){
+                    full((@[@"Автоматический",@"Фиксированный",@"Адаптивный",@"Ручные фазы",@"Ночной",@"Приоритет трамвая",@"Приоритет служб"])[q.mode],63);
+                    full((@[@"Автомобильный",@"С секциями",@"Пешеходный",@"Трамвайный",@"Выделенная полоса",@"Временный"])[q.kind],64);
+                    slider(@"Основная, сек.",580,q.green,4,90);slider(@"Поперечная, сек.",581,q.cross,4,90);
+                    slider(@"Жёлтый, сек.",582,q.yellow,1,7);slider(@"Защитный, сек.",583,q.guard,1,8);
+                    slider(@"Переход, сек.",584,q.walkTime,4,35);slider(@"Сдвиг фазы, сек.",585,q.offset,0,180);
+                }
+            }
+        }else if(financeTab==43){
             row(@"Отопление · наружная температура",[NSString stringWithFormat:@"%d °C",x.temperature],YES);
             row(@"Мощность / нагрузка, кВт",[NSString stringWithFormat:@"%.0f / %.0f",x.heatOutput,x.heatDemand]);
             row(@"Подача / потери, кВт",[NSString stringWithFormat:@"%.0f / %.0f",x.heatUsed,x.heatLoss]);

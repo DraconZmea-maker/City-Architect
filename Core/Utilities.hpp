@@ -417,6 +417,19 @@ struct System {
         vector<float> lampSupply(g.edges.size(),-1);
         streetDemand=streetPower=0;
         auto previousLights=std::move(lit);lit.clear();
+        vector<float> controller(g.nodes.size());
+        for(auto &j:sim.net.nodes)if(j.signal){j.powered=false;stats.demand[0]+=.16f;}
+        auto supplySignals=[&](){
+            for(size_t i=0;i<min(g.nodes.size(),sim.net.nodes.size());++i){
+                auto &j=sim.net.nodes[i];if(!j.signal||j.powered)continue;
+                for(int edge:g.nodes[i].edges){
+                    if(net.lighting[edge]<0)continue;
+                    float used=net.draw(net.lighting[edge],.16f-controller[i],d,unused);
+                    controller[i]+=used;stats.served[0]+=used;
+                    if(controller[i]>.159f){j.powered=true;break;}
+                }
+            }
+        };
         auto exportSurplus=[&](){
             if(!sell)return;
             for(int n:net.borders){
@@ -431,7 +444,7 @@ struct System {
             auto &m=d.lots.at(k).meter;
             m.got[0]=net.draw(net.ports.at(k).point[0],m.need[0],d,unused);
         }
-        if(darkness>0)drawLights(g,d,lampSupply);
+        supplySignals();if(darkness>0)drawLights(g,d,lampSupply);
         // Storage and diesel only cover unmet demand. Neither source can feed exports.
         for(int phase=0;phase<2;++phase){
             bool any=false;
@@ -470,7 +483,7 @@ struct System {
                     auto &m=d.lots.at(k).meter;
                     m.got[0]+=net.draw(net.ports.at(k).point[0],m.need[0]-m.got[0],d,unused);
                 }
-                if(darkness>0)drawLights(g,d,lampSupply);
+                supplySignals();if(darkness>0)drawLights(g,d,lampSupply);
                 float used=net.sources[id].used;stats.bought+=used;budget-=used;
             }
         }

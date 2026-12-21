@@ -92,7 +92,12 @@ struct Edge {
     }
 };
 struct Hit {int index=-1;float t=0,distance=1e9f;V p{};};
+struct Program {
+    int mode=0,kind=0,offset=0;
+    float green=7.5f,cross=7.5f,yellow=1.5f,guard=1,walkTime=6;
+};
 struct Graph {
+    unordered_map<uint64_t,Program> programs;
     unordered_map<uint64_t,bool> signals;
     uint64_t junctionKey(int j)const{
         auto p=nodes[j].p;
@@ -114,7 +119,7 @@ struct Graph {
         for(size_t i=0;i<nodes.size();++i)if(flat(nodes[i].p-p)<.08f&&fabsf(nodes[i].p.y-p.y)<.65f)return int(i);
         nodes.push_back({p,{}});return int(nodes.size()-1);
     }
-    static uint64_t serial(){static uint64_t counter=0;return ++counter;}
+    static uint64_t serial(uint64_t floor=0){static uint64_t counter=0;counter=max(counter,floor);return ++counter;}
     void add(int type,Path p,bool ring=false,uint64_t origin=0,float station=0){
         if(p.size()<2||metres(p)<.08f)return;
         int a=node(p.front()),b=node(p.back()),id=int(edges.size());
@@ -156,6 +161,7 @@ struct Graph {
     }
     Rule rule(int j,int id)const{
         auto &n=nodes[j];
+        if(n.edges.size()==2&&signals.count(junctionKey(j))&&signals.at(junctionKey(j)))return Rule::Signal;
         if(n.edges.size()<3||spur(j)>=0)return Rule::Open;
         bool round=false,express=false;float widest=0;
         for(int k:n.edges){
@@ -206,6 +212,27 @@ struct Graph {
             }
             nodes[e.from].edges.push_back(int(i));nodes[e.to].edges.push_back(int(i));
         }
+    }
+    int crossing(V point){
+        auto h=closest(point,12,true);if(h.index<0)return -1;
+        auto old=edges.at(h.index);
+        if(old.ring||old.type>3)return -1;
+        for(int j:{old.from,old.to})if(flat(nodes[j].p-h.p)<18)
+            return nodes[j].edges.size()==2||eligible(j)?j:-1;
+        Path left,right;
+        for(size_t i=0;i<old.path.size();i++){
+            if(float(i)<h.t&&flat(old.path[i]-h.p)>.2f)left.push_back(old.path[i]);
+            if(float(i)>h.t&&flat(old.path[i]-h.p)>.2f)right.push_back(old.path[i]);
+        }
+        left.push_back(h.p);right.insert(right.begin(),h.p);
+        if(left.size()<2||right.size()<2)return -1;
+        edges.erase(edges.begin()+h.index);reindex();
+        for(int pass=0;pass<2;pass++){
+            add(old.type,pass?right:left,false,old.origin,old.startStation+(pass?metres(left):0));
+            auto &segment=edges.back();segment.services=old.services;segment.corridor=old.corridor;
+            copy_n(old.utilityWear,3,segment.utilityWear);
+        }
+        int j=edges.back().from;signals[junctionKey(j)]=true;return j;
     }
     Graph change(int id,int type)const{
         Graph g=*this;
@@ -308,7 +335,7 @@ struct Graph {
         };
         for(size_t j=0;j<edges.size();j++)split(j,edges[j].type,edges[j].path);
         split(edges.size(),type,line);
-        next.signals=signals;next.reindex();*this=std::move(next);return true;
+        next.signals=signals;next.programs=programs;next.reindex();*this=std::move(next);return true;
     }
 };
 inline Path route(const Surface &s,const Path &points,Mode mode,float tension=1){

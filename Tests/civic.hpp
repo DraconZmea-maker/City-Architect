@@ -1,6 +1,7 @@
 #pragma once
 #include "../Core/CivicView.hpp"
 #include "../Core/CivicArchive.hpp"
+#include "../Core/Projects.hpp"
 #include <cassert>
 #include <cstdio>
 inline void civicTests(const ca::Surface &surface){
@@ -33,6 +34,19 @@ inline void civicTests(const ca::Surface &surface){
         ++p.minute;e.now=p.minute;dispatch.tick(w);
         assert(e.total()==e.initial);
     };
+    auto roundTrip=[&](){
+        auto s=std::make_unique<projects::State>();s->graph=g;s->population=p;s->trafficSim=sim;s->district=d;
+        s->economy=e;s->industry=market;s->zones=z;s->response=dispatch;
+        s->graph.programs[3].green=15;
+        auto raw=projects::encode(*s);
+        auto copy=projects::decode(raw.data(),raw.size());
+        assert(copy&&copy->response.calls.size()==dispatch.calls.size()&&copy->economy.cash==e.cash);
+        assert(copy->population.people.size()==p.people.size()&&copy->trafficSim.agents.size()==sim.agents.size());
+        assert(copy->graph.programs.at(3).green==15);
+        for(auto &entry:dispatch.calls)assert(copy->response.calls.count(entry.first));
+        assert(!projects::decode(raw.data(),raw.size()-1));raw.back()^=4;assert(!projects::decode(raw.data(),raw.size()));
+        dispatch=std::move(copy->response);sim=std::move(copy->trafficSim);
+    };
     auto complete=[&](int type,life::Id person=0,int level=1){
         int before=dispatch.stats[type].completed;
         auto id=dispatch.report(w,type,1,level,person);assert(id);
@@ -64,7 +78,7 @@ inline void civicTests(const ca::Surface &surface){
     for(auto &pair:d.lots){auto &m=pair.second.meter;m.got[1]=0;m.got[2]=0;}
     auto burn=[&](int type,int severity){
         int count=dispatch.extinguished;
-        auto id=dispatch.report(w,type,1,severity);assert(id);
+        auto id=dispatch.report(w,type,1,severity);assert(id);roundTrip();
         bool sprayed=false,restored=false,returned=false,sawFire=false;
         for(int i=0;i<1800;i++){
             step();
@@ -126,7 +140,7 @@ inline void civicTests(const ca::Surface &surface){
         auto crash=dispatch.report(w,cause,0,1,0,damaged,uid);
         assert(dispatch.report(w,cause,0,1,0,damaged,uid)==crash);
         if(cause==c::Crash){
-            auto &record=dispatch.calls.at(crash);
+            roundTrip();auto &record=dispatch.calls.at(crash);
             assert(record.belongs(1)&&record.belongs(2)&&record.need[c::Tow]&&record.need[c::Law]);
         }
         assert(crash&&w.agent(damaged)->disabled);

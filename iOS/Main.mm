@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "Renderer.hpp"
 #include <memory>
+#include "../Core/Projects.hpp"
 
 // Foundation's %s uses the system encoding. All engine catalogues are UTF-8.
 static NSString *CAString(const char *text){
@@ -29,11 +30,17 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     child.frame=CGRectMake(x,y,w,h);[parent addSubview:child];
 }
 #include "RoadIcons.hpp"
-@interface Atlas : UIViewController<MTKViewDelegate,UIGestureRecognizerDelegate,UICollectionViewDataSource,UICollectionViewDelegate>
+@interface Atlas : UIViewController<MTKViewDelegate,UIGestureRecognizerDelegate,UICollectionViewDataSource,UICollectionViewDelegate,UIDocumentPickerDelegate>
 @end
 @implementation Atlas {
     std::unique_ptr<ca::Renderer> engine;
     MTKView *canvas;
+    NSString *projectID,*projectName;
+    double projectSeconds,lastAutosave;
+    BOOL writingCity;
+    int saveMinutes;
+    UIView *projectShelf;
+    dispatch_queue_t fileQueue;
     UIView *menu,*hud,*settings,*timePanel,*tools,*guide;
     UILabel *timeText,*fpsText,*distanceText;
     UIButton *pauseButton,*sunButton,*speedButton,*censusButton;
@@ -75,7 +82,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     NSString *dispatchQuery;
     BOOL dispatchDistrict;
     uint32_t lastCall;
-    uint64_t postKey;
+    uint64_t postKey,signalKey;
     AVAudioPlayer *tones[6];
     double nextTone;
     int financeTab,graphPeriod,loanSize,loanMonths;
@@ -161,7 +168,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [b addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];return b;
 }
 -(void)viewDidLoad {
-    [super viewDidLoad];self.view.backgroundColor=ink();
+    [super viewDidLoad];
+    fileQueue=dispatch_queue_create("ca.projects",DISPATCH_QUEUE_SERIAL);
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"saveMinutes":@5}];
+    saveMinutes=(int)[NSUserDefaults.standardUserDefaults integerForKey:@"saveMinutes"];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(backgroundCity:) name:UIApplicationDidEnterBackgroundNotification object:nil];self.view.backgroundColor=ink();
     auto dev=MTLCreateSystemDefaultDevice();
     engine=std::make_unique<ca::Renderer>();
     if(!dev||!engine->start(dev)){
@@ -225,8 +236,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     place(menu,label(@"ВЕРСИЯ   0.15",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
-    place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,211,258,46);
-    place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,268,258,44);
+    place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,188,258,40);
+    place(menu,[self button:@"Мои города" symbol:@"building.2.fill" action:@selector(myCities) primary:NO],22,232,258,40);
+    place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,276,258,40);
 }
 -(void)buildHUD {
     hud=[UIView new];hud.userInteractionEnabled=NO;[self.view addSubview:hud];
@@ -361,7 +373,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
             world.editor.graph.edges.back().services=7;world.rebuildStreets();world.target.x=-560;world.target.z=300;world.target.distance=370;
         }
     }
-    inMenu=NO;[self syncPanels];
+    if(!projectID){projectID=NSUUID.UUID.UUIDString;projectName=@"Речная долина";}
+    lastAutosave=CACurrentMediaTime();inMenu=NO;[self syncPanels];
 }
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{visuals.hidden=YES;settings.hidden=YES;[self syncPanels];}
@@ -438,10 +451,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         auto q=engine->population.location(personKey,engine->trafficSim);
         engine->target.x=q.x;engine->target.z=q.z;engine->target.limit();
     }
+    if(!inMenu&&!projectShelf){
+        projectSeconds+=dt;
+        if(saveMinutes>0&&!writingCity&&!engine->gallery&&now-lastAutosave>=60*saveMinutes)[self saveCity];
+    }
     bool running=engine->clock.running;
-    if(self.presentedViewController||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
+    if(self.presentedViewController||projectShelf||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     if(now>nextTone){nextTone=now+.2;[self ambientAudio];}
     bool drew=engine->render(view,dt);engine->clock.running=running;
+    if(!engine->snapshot&&!view.framebufferOnly)view.framebufferOnly=YES;
     [self updatePins];
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];
@@ -484,6 +502,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
     }
 }
+#include "Projects.inc"
 #include "Expansion.inc"
 #include "Services.inc"
 #include "Utilities.inc"

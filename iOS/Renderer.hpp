@@ -246,6 +246,12 @@ class Renderer {
                 [e setFragmentBytes:status length:sizeof(status) atIndex:3];
             }
             if(!depthOnly){
+                auto &graph=trafficSim.net;
+                if(item.second.junction&&graph.junctionMap.count(item.second.ident)){
+                    auto &node=graph.nodes[graph.junctionMap.at(item.second.ident)];
+                    status[0]=node.powered?node.phaseTime(trafficSim.time):-1;
+                    [e setFragmentBytes:status length:sizeof(status) atIndex:3];
+                }
                 float light=networks.brightness(item.second.ident);
                 if(light!=status[2]){status[2]=light;[e setFragmentBytes:status length:sizeof(status) atIndex:3];}
             }
@@ -269,6 +275,12 @@ class Renderer {
     }
 public:
     const auto &visibleResidents()const{return actors.visiblePeople;}
+    void (^snapshot)(NSData *)=nil;
+    void resetDisplay(){
+        gallery=zoning=trafficMap=false;placement={};draftLine={};survey.clear();
+        blocks.loaded.clear();parcels={};streets.clear();resourceDay=overlayMinute=-1;
+        rebuildStreets(true);updatePortals();reloadForest();
+    }
     Surface surface;
     road::Editor editor;
     zone::Grid zones;
@@ -363,7 +375,10 @@ public:
             auto &g=editor.graph;
             for(auto &l:trafficSim.net.lanes){
                 l.rule=g.rule(l.to,l.edge);
-                trafficSim.net.nodes[l.to].signal=l.rule==road::Rule::Signal;
+                auto &node=trafficSim.net.nodes[l.to];
+                node.signal=l.rule==road::Rule::Signal;
+                node.plan=g.programs.count(g.junctionKey(l.to))?g.programs.at(g.junctionKey(l.to)):road::Program{};
+                node.bias=0;node.lastCycle=-1;networks.last=-1;
             }
             return;
         }
@@ -570,6 +585,34 @@ public:
         if(shadows)scene(cmd,pass(shadowMap,nil),u,f,true,false);
         if(mirrors)scene(cmd,pass(reflectionDepth,reflection),u,f.mirror(),false,true);
         scene(cmd,desc,u,f,false,false);
+        if(snapshot){
+            auto callback=snapshot;snapshot=nil;
+            NSUInteger stride=(w*4+255)&~255;
+            id<MTLBuffer> data=[dev newBufferWithLength:stride*h options:MTLResourceStorageModeShared];
+            if(data){
+                auto blit=[cmd blitCommandEncoder];
+                [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                    sourceSize:MTLSizeMake(w,h,1) toBuffer:data destinationOffset:0 destinationBytesPerRow:stride destinationBytesPerImage:stride*h];
+                [blit endEncoding];
+                [cmd addCompletedHandler:^(id<MTLCommandBuffer> finished){
+                    if(finished.status!=MTLCommandBufferStatusCompleted)return;
+                    auto space=CGColorSpaceCreateDeviceRGB();
+                    auto context=CGBitmapContextCreate(data.contents,w,h,8,stride,space,kCGBitmapByteOrder32Little|kCGImageAlphaNoneSkipFirst);
+                    if(context){
+                        auto frame=CGBitmapContextCreateImage(context);
+                        if(frame){
+                            CGSize size=CGSizeMake(360,360.0*h/w);
+                            UIGraphicsBeginImageContextWithOptions(size,YES,1);
+                            [[UIImage imageWithCGImage:frame] drawInRect:CGRectMake(0,0,size.width,size.height)];
+                            NSData *jpg=UIImageJPEGRepresentation(UIGraphicsGetImageFromCurrentImageContext(),.76);
+                            UIGraphicsEndImageContext();CGImageRelease(frame);if(jpg)callback(jpg);
+                        }
+                        CGContextRelease(context);
+                    }
+                    CGColorSpaceRelease(space);
+                }];
+            }
+        }
         [cmd presentDrawable:drawable];[cmd commit];
         return true;
     }

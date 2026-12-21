@@ -76,6 +76,29 @@ struct Junction {
     float totalWait=0;
     int queue[2]{},priorityPhase=-1,rank=0;
     bool powered=true;
+    road::Program plan;
+    float bias=0,lastCycle=-1;
+    float period()const{return plan.green+plan.cross+2*plan.yellow+3*plan.guard+plan.walkTime;}
+    // Map custom timing into the canonical shader phase coordinates.
+    float phaseTime(float t)const{
+        float n=fmodf(t+plan.offset,period());
+        for(int group=0;group<2;++group){
+            float g=group?plan.cross-bias:plan.green+bias;
+            if(n<g)return 10*group+3;
+            n-=g;if(n<plan.yellow)return 10*group+8;
+            n-=plan.yellow;if(n<plan.guard)return 27;
+            n-=plan.guard;
+        }
+        return n<plan.walkTime?21:27;
+    }
+    void adapt(float time,bool night,bool adaptive,bool emergency){
+        float pass=floorf((time+plan.offset)/period());
+        if(lastCycle==pass)return;
+        lastCycle=pass;bias=0;
+        if(plan.mode==2||adaptive||(plan.mode==4&&night))bias=(queue[0]-queue[1])*1.5f;
+        if((plan.mode==6||emergency)&&priorityPhase>=0)bias=priorityPhase?-6:6;
+        bias=clamp(bias,3-plan.green,plan.cross-3);
+    }
     float delay=0;
 };
 struct Network {
@@ -103,7 +126,8 @@ struct Network {
                 nodes[end].arms.push_back({e,q,axis,edge.frontage(),edge.type<=3?k.side:0});
                 if(g.spur(end)>=0)spurs.insert(end);
                 nodes[end].signal|=g.rule(end,e)==Rule::Signal;
-                junctionMap[g.junctionKey(end)]=end;
+                auto key=g.junctionKey(end);junctionMap[key]=end;
+                if(g.programs.count(key))nodes[end].plan=g.programs.at(key);
             }
             for(int j=0;j<int(edge.lanes.size());j++){
                 auto &l=edge.lanes[j];

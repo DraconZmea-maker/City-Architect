@@ -267,7 +267,7 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     }
     if(mat>=15&&mat<=20){
         int signal=(mat-15)%3;
-        int phaseIndex=roadAspect(traffic.x,(mat-15)/3);
+        int phaseIndex=traffic.x<0?-1:roadAspect(traffic.x,(mat-15)/3);
         float3 lamp=signal==0?float3(1,.07,.02):(signal==1?float3(1,.65,.03):float3(.01,1,.43));
         color=lamp*(signal==phaseIndex?1.35:.12);
     }

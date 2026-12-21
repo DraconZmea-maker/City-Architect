@@ -28,6 +28,10 @@
     return [NSString stringWithFormat:@"%d/%u/%llu/%@",m.when,m.author,(unsigned long long)m.site,CAString(m.text.c_str())];
 }
 -(void)openRift{riftStart=0;[self utilityPage:36];}
+-(void)signalTool{
+    [self closePopups];editingRoads=NO;[self closeFinance];[self openFlow];
+    flowHint.text=@"Выберите узел или место на прямом участке";
+}
 -(void)openCity{[self utilityPage:32];}
 -(void)showCityCatalog{[self closeExtra];[self openLibrary];}
 -(void)rememberModel{
@@ -38,6 +42,13 @@
 -(void)setCityParameter:(int)code value:(int)n{
     auto &x=engine->growth;auto &l=engine->draftLine;
     auto &c=engine->economy.council;
+    if(code>=580&&code<=585){
+        auto &g=engine->editor.graph;auto &q=g.programs[signalKey];
+        if(code==580)q.green=n;if(code==581)q.cross=n;if(code==582)q.yellow=n;
+        if(code==583)q.guard=n;if(code==584)q.walkTime=n;if(code==585)q.offset=n;
+        auto &net=engine->trafficSim.net;
+        if(net.junctionMap.count(signalKey)){auto &node=net.nodes.at(net.junctionMap.at(signalKey));node.plan=q;node.bias=0;node.lastCycle=-1;}
+    }
     if(code==509)x.heatTariff=n;
     if(code==510&&c.areas.count(districtID))c.areas.at(districtID).tax=n;
     if(code>=540&&code<543)c.brackets[code-540]=n;
@@ -164,6 +175,7 @@
             if(sectionRecent.count>12)[sectionRecent removeLastObject];
             [NSUserDefaults.standardUserDefaults setObject:sectionRecent forKey:@"sectionRecent"];
         }
+        if(k==1051){[self closeFinance];[self myCities];return;}
         [self utilityPage:k-1000];return;
     }else if(k>=400&&k<500){
         NSNumber *page=@(k-400);if([sectionStars containsObject:page])[sectionStars removeObject:page];else [sectionStars addObject:page];
@@ -177,6 +189,17 @@
         w.e.tune(w.sim);
     }
     else switch(k){
+        case 60:[self signalTool];return;
+        case 61:case 62:case 63:case 64:{
+            auto &g=w.g;auto &net=w.sim.net;
+            if(!net.junctionMap.count(signalKey))return;
+            auto &q=g.programs[signalKey];
+            if(k==61)g.signals[signalKey]=!net.nodes.at(net.junctionMap.at(signalKey)).signal;
+            if(k==62)g.signals.erase(signalKey);
+            if(k==63)q.mode=(q.mode+1)%7;
+            if(k==64)q.kind=(q.kind+1)%6;
+            engine->rebuildStreets(true);break;
+        }
         case 30:x.autoFiber=!x.autoFiber;break;
         case 31:x.autoHeat=!x.autoHeat;break;
         case 32:if(!x.heatRuns.empty())x.heatRuns.pop_back();break;

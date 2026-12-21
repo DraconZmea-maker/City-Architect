@@ -240,9 +240,17 @@
             float d=ca::road::flat(*q-g.nodes[i].p);
             if(g.eligible(i)&&d<best){index=i;best=d;}
         }
-        if(g.toggleSignal(index)){
-            engine->rebuildStreets(true);
-            flowHint.text=engine->trafficSim.net.nodes[index].signal?@"Светофоры включены":@"Светофоры отключены · приоритет по знакам";
-        }else flowHint.text=@"Выберите перекрёсток улиц с тремя или более лучами";
+        if(index<0){
+            for(int j=0;j<int(g.nodes.size());j++)if(g.nodes[j].edges.size()==2&&ca::road::flat(g.nodes[j].p-*q)<best){index=j;break;}
+        }
+        if(index>=0){signalKey=g.junctionKey(index);[self utilityPage:50];}
+        else{
+            ca::V point=*q;
+            [self confirmMoney:@"Установить светофор на прямом участке?" detail:@"Дорога будет разделена на два сегмента с общей точкой регулирования." run:^{
+                auto &roads=self->engine->editor.graph;int node=roads.crossing(point);
+                if(node<0){self->flowHint.text=@"Нужна городская дорога вдали от других узлов";return;}
+                self->signalKey=roads.junctionKey(node);self->engine->rebuildStreets();[self utilityPage:50];
+            }];
+        }
     }
 }

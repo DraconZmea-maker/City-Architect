@@ -129,10 +129,13 @@ struct Simulation {
     uint32_t tickNumber=0;
     uint64_t generation=0;
     uint32_t randomIndex(size_t n){rng=scramble(rng+1);return n?rng%n:0;}
+    bool night=false,adaptive=false,priorityLights=false;
     float cycle()const{return fmodf(time,48.f);}
     bool green(int i)const{
         auto &l=net.lanes[i];
-        return !net.nodes[l.to].signal||(l.foot?walkAspect(cycle()):roadAspect(cycle(),l.phase)==2);
+        auto &node=net.nodes[l.to];if(!node.signal||!node.powered)return true;
+        float t=node.phaseTime(time);
+        return l.foot?walkAspect(t):roadAspect(t,l.phase)==2;
     }
     struct Access {V door,gate,center,axis,front;float radius;};
     unordered_map<uint64_t,Access> entrances;
@@ -343,7 +346,7 @@ struct Simulation {
             auto &b=agents[k];if(b.id==a.id||b.step==Parked||b.step==Done)continue;
             float v=b.distance;
             if(b.step==Turning)v=b.track()==lane?net.lanes[lane].length()+b.distance:0;
-            if(b.step==Entering||b.step==Leaving)v=b.goal.d;
+            if(b.step==Entering||b.step==Leaving)v=min(b.goal.d,net.lanes[lane].project(b.p));
             if(v>=at)gap=min(gap,v-at-.5f*(a.length()+b.length()));
         }
         return gap;
@@ -620,6 +623,7 @@ struct Simulation {
     }
     void step(const Surface &s,float dt,V eye,bool processQueue=true){
         time+=dt;routeBudget=4;index();
+        for(auto &node:net.nodes)if(node.signal)node.adapt(time,night,adaptive,priorityLights);
         if(processQueue&&!reroute.empty())rerouteOne();
         size_t n=agents.size();
         ++tickNumber;
