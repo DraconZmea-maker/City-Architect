@@ -234,7 +234,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.15",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,label(@"ВЕРСИЯ   0.16",11,UIFontWeightBold,mint()),82,48,192,18);
     place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,66,262,35);
     place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,101,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,188,258,40);

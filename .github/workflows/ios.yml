@@ -22,7 +22,7 @@ jobs:
         run: bash Build/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: City-Architect-0.15-iPhone
+          name: City-Architect-0.16-iPhone
           path: dist/*.ipa
           compression-level: 0
           if-no-files-found: error

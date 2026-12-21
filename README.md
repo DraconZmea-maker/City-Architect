@@ -1,8 +1,14 @@
-# City Architect · 0.15
+# City Architect · 0.16
 
 Автономный симулятор для iPhone. На процедурной карте «Речная долина» можно прокладывать дороги, зонировать участки и развивать здания.
 
 [Сборки iPhone](https://github.com/DraconZmea-maker/City-Architect/actions/workflows/ios.yml) · [ТЗ](SPEC.md) · [Архитектура](ARCHITECTURE.md) · [Прогресс](DEVELOPMENT_PROGRESS.md)
+
+## 0.16 · Emergency Response & Dynamic World Update · тестовая сборка
+
+Откройте «Разделы» → «Вызовы» для управления экипажами. Нажмите на температуру для прогноза. Проекты хранятся в «Моих городах». Перед экспериментами в песочнице выберите «Сохранить как…».
+
+[Тесты и ограничения 0.16](DEVELOPMENT_PROGRESS.md#v016)
 
 ## 0.15 · Ultimate City Management & Interface Update · тестовая версия
 
