@@ -1,9 +1,9 @@
 #pragma once
 #include "Products.hpp"
 namespace ca::metro {
-enum Group {School,Post,Radio,Compute,Bus,Tram,Taxi,Metro,Rail,Sea,Air,Sport,Culture,Leisure,Auto,Retail,Heat,Groups};
-constexpr const char *sections[]={"Образование","Почта","Связь","Дата-центры","Автобусы","Трамваи","Такси","Метро","Железная дорога","Порты и паромы","Авиация","Спорт","Культура","Отдых","Автомобили","Торговля","Отопление"};
-constexpr int budgets[]={10,18,19,20,1,21,22,23,24,25,26,27,28,12,14,14,29};
+enum Group {School,Post,Radio,Compute,Bus,Tram,Taxi,Metro,Rail,Sea,Air,Sport,Culture,Leisure,Auto,Retail,Heat,Winter,Defense,Monitoring,Drainage,Groups};
+constexpr const char *sections[]={"Образование","Почта","Связь","Дата-центры","Автобусы","Трамваи","Такси","Метро","Железная дорога","Порты и паромы","Авиация","Спорт","Культура","Отдых","Автомобили","Торговля","Отопление","Зимние службы","Гражданская оборона","Мониторинг","Ливневая канализация"};
+constexpr int budgets[]={10,18,19,20,1,21,22,23,24,25,26,27,28,12,14,14,29,31,32,33,4};
 constexpr int thresholds[]={0,100,250,500,1000,2000,5000,10000,20000,35000,50000,75000,100000,250000,500000};
 constexpr const char *ranks[]={"Поселение","Деревня","Село","Посёлок","Крупный посёлок","Малый город","Город","Развивающийся город","Большой город","Крупный город","Региональный центр","Столица","Мегаполис","Мегаполис мирового уровня","Сверхмегаполис"};
 constexpr int bonus(int level){return 15000*level;}
@@ -22,12 +22,15 @@ enum Project {
     Budget,Standard,Premium,Electric,Used,Workshop,Tires,Petrol,Charger,Spares,
     Grocery,Supermarket,Hyper,Apparel,Gadgets,Interior,Pharmacy,Coffee,Dining,Mall,Bank,MidDepot,Bay,TramSmall,TramLarge,TramHall,CabLarge,CabEV,BusTram,BusRail,BusMetro,Interchange,
     ThreeSmall,ThreeG,ThreeLarge,FourSmall,FourLarge,FiveSmall,FiveLarge,FiveMicro,Relay,FiberNode,
-    HeatSmall,HeatGas,HeatElectric,HeatCoal,HeatBio,CHP,Geothermal,Recovery,HeatPump,HeatPoint,Count
+    HeatSmall,HeatGas,HeatElectric,HeatCoal,HeatBio,CHP,Geothermal,Recovery,HeatPump,HeatPoint,
+    SnowSmall,SnowBase,SnowHQ,SaltStore,SnowDump,
+    CivilOffice,CrisisCenter,RescueHQ,WeatherStation,WaterGauge,Seismograph,WarningCenter,
+    Relief,SafeRoom,Bunker,EmergencyStock,Inlet,StormPump,Basin,Channel,Count
 };
 struct Spec {
     const char *name;Group group;int level,jobs,capacity,price;
     int good=-1;
-    bool city()const{return (group!=Compute&&group<Auto)||group==Heat;}
+    bool city()const{return (group!=Compute&&group<Auto)||group>=Heat;}
     int budget()const{return budgets[group];}
 };
 using namespace trade;
@@ -93,7 +96,18 @@ constexpr Spec list[]={
     {"Электрокотельная",Heat,1,2,800,18900},{"Угольная котельная",Heat,2,6,3500,44000,trade::Coal},
     {"Котельная на биомассе",Heat,3,4,1700,49500,trade::Logs},{"Теплоэлектроцентраль",Heat,5,21,14500,188000,trade::NaturalGas},
     {"Геотермальная станция",Heat,6,6,4100,135000},{"Утилизация промышленного тепла",Heat,4,4,1400,53000},
-    {"Насосная станция теплосети",Heat,1,2,5000,17400},{"Тепловой пункт",Heat,1,1,3000,8900}
+    {"Насосная станция теплосети",Heat,1,2,5000,17400},{"Тепловой пункт",Heat,1,1,3000,8900},
+    {"Малая база зимнего обслуживания",Winter,1,2,1,11500},{"База зимнего обслуживания",Winter,2,6,3,32500},
+    {"Центр зимнего обслуживания",Winter,4,16,7,82000},{"Склад реагентов",Winter,1,2,1200,15500},
+    {"Площадка хранения снега",Winter,1,2,4000,12500},
+    {"Малый центр гражданской обороны",Defense,1,3,90,16000},{"Центр чрезвычайных ситуаций",Defense,3,9,300,46000},
+    {"Спасательный центр",Defense,4,18,650,115000},{"Метеостанция",Monitoring,1,2,60,12000},
+    {"Пост мониторинга воды",Monitoring,1,2,90,13000},{"Сейсмическая станция",Monitoring,3,4,30,36000},
+    {"Центр раннего предупреждения",Monitoring,2,5,120,42000},{"Пункт временного размещения",Defense,1,3,60,9500},
+    {"Малое убежище",Defense,1,2,120,17400},{"Крупное убежище",Defense,4,10,960,126000},
+    {"Склад чрезвычайных запасов",Defense,2,3,2400,18500},
+    {"Дождеприёмник",Drainage,1,0,45,700},{"Ливневая насосная станция",Drainage,2,3,340,15600},
+    {"Накопительный резервуар",Drainage,2,1,620,24500},{"Водоотводный канал",Drainage,1,0,120,2800}
 };
 static_assert(sizeof(list)/sizeof(Spec)==Count);
 inline int generationOf(int t){

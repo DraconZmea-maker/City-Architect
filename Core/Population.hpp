@@ -148,7 +148,8 @@ struct Population {
     vector<Family> families{Family{}};
     unordered_map<Key,Address> places;
     // Rebuilt by the dispatcher from live calls, including after a restore.
-    unordered_set<Key> burning;
+    unordered_set<Key> burning,unsafeHomes;
+    float walkPenalty=1;
     unordered_map<Key,Key> refuge;
     bool evacuate(Citizen &p,Simulation &sim){
         if(!burning.count(p.where)||!places.count(p.where)||p.inTransit||p.moving||p.caseID)return false;
@@ -549,7 +550,7 @@ struct Population {
                     auto plan=toBay(sim,x,b);
                     if(plan.seconds<drive.seconds){drive=std::move(plan);exit=x;}
                 }
-                if(!drive||drive.seconds+(p.preferred==Car?18:90)>walk.seconds)continue;
+                if(!drive||drive.seconds+(p.preferred==Car?18:90)>walk.seconds*walkPenalty)continue;
                 Id car=park.id;V pos=park.p;park.driverOf=p.id;
                 bool boardingNow=walkLink(sim,p.id,a.edge,a.p,pos,p.where,0);
                 if(boardingNow)boarding[p.id]={car,exit,drive.to,std::move(drive.path)};
@@ -746,6 +747,7 @@ struct Population {
         if(p.caseID||p.inTransit)return;
         if(p.moving){if(minute-p.started>90)p.delayed=true;return;}
         if(!burning.empty()&&burning.count(p.where)){evacuate(p,sim);return;}
+        if(unsafeHomes.count(p.home)&&p.where!=p.home&&p.goal==Stroll)return;
         if(p.where&&!places.count(p.where)){stop(p,sim);return;}
         if(!p.work&&p.eligible()&&minute-p.lastSearch>=60){
             p.lastSearch=minute;findJob(p,sim.net);

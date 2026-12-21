@@ -19,6 +19,7 @@ struct Record {
     Money income=0,cost=0;
 };
 struct System {
+    float windFactor=1,solarFactor=1,waterFactor=1,cooling=1,thirst=1,stormFlow=0;
     static constexpr float hours=.25f;
     Network net;
     int lightPolicy=1,lightVersion=0;
@@ -364,6 +365,7 @@ struct System {
                         env.soil=min(1.f,env.soil+.0006f*recipe.pollution*(e.council.on(14,k)?.7f:1.f));
                     }
                 }
+                m.need[0]*=cooling;m.need[1]*=thirst;
                 if(e.council.on(17,k))m.need[1]*=.85f;
                 if(e.council.on(18,k))m.need[0]*=.88f;
                 continue;
@@ -393,12 +395,13 @@ struct System {
                 stats.nominal+=spec.cap;
                 if(spec.water)scale*=waterBefore;
                 scale*=potential(t,s.center,p.minute,p.expanded?s.areaYield:1);
+                scale*=solar(t)?solarFactor:turbine(t)?windFactor:1;
                 if((solar(t)||turbine(t))&&e.council.on(16,k))scale=min(1.f,scale*1.1f);
                 stats.available+=spec.cap*scale;
                 auto &pt=net.ports.at(k);int entry=pt.point[3]>=0?pt.point[3]:pt.point[0];
                 if(scale>0&&t!=Diesel)net.feed({k,entry,spec.cap*scale});
             }
-            capacity[k]=spec.cap*scale;
+            capacity[k]=spec.cap*scale*((bore(t)||t==Hydro)?waterFactor:1);
         }
         for(auto &arc:net.arcs){
             if(arc.station)arc.cap=capacity[arc.station];
@@ -421,7 +424,7 @@ struct System {
         for(auto &j:sim.net.nodes)if(j.signal){j.powered=false;stats.demand[0]+=.16f;}
         auto supplySignals=[&](){
             for(size_t i=0;i<min(g.nodes.size(),sim.net.nodes.size());++i){
-                auto &j=sim.net.nodes[i];if(!j.signal||j.powered)continue;
+                auto &j=sim.net.nodes[i];if(!j.signal||j.powered||(e.expanded&&!e.fund[36]))continue;
                 for(int edge:g.nodes[i].edges){
                     if(net.lighting[edge]<0)continue;
                     float used=net.draw(net.lighting[edge],.16f-controller[i],d,unused);
@@ -605,7 +608,7 @@ struct System {
             auto &s=d.lots.at(k);auto &m=s.meter;
             float waste=m.got[1]*(s.industrial()?.72f:.88f);
             stats.demand[2]+=waste;
-            m.need[2]=waste+m.pending/hours;
+            m.need[2]=waste*(1+stormFlow)+m.pending/hours;
             m.got[2]=net.draw(net.ports.at(k).point[2],m.need[2],d,dummy);
             m.pending=max(0.f,(m.need[2]-m.got[2])*hours);
             float maxHold=max(.25f,s.area()*.004f);

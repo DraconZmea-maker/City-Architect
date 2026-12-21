@@ -100,6 +100,14 @@ struct Actors {
             }
             if(a.special==28||a.special==30)
                 for(float x:{-.7f,.7f})part({x,1,-2},{.21f,a.special==30?1.4f:.74f,3.5f},paint);
+            if(a.special>=32){
+                int n=a.special-32;
+                if(n<3||n==6)part({0,.43f,n==6?2.45f:4.15f},{n==6?1.7f:2.4f+n*.51f,.68f+n*.09f,.38f},paint);
+                if(n==3||n==5)part({0,2,-1},{2.24f,n==5?2.1f:1.4f,4.2f},n==5?chrome:paint);
+                if(n==3)part({0,.61f,-3.6f},{2.5f,.2f,.74f},chrome);
+                if(n==4)for(float x:{-.82f,.82f})part({x,1.57f,2.4f},{.32f,.42f,4.4f},paint);
+                if(n==4)part({0,1.4f,4.65f},{3,.8f,1.1f},chrome);
+            }
             if(a.special==31)part({0,1.37f,-.9f},{2,.7f,3},stripe);
             if(civic::towModel(a.special)&&a.loaded){
                 part({0,1.99f,-1},{1.81f,.82f,4.35f},chrome);

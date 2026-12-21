@@ -61,6 +61,7 @@ struct Totals {
     int mined=0,madeCount=0,delivered=0,late=0,consumed=0;
 };
 struct Industry {
+    float harvest=1;
     Resources resources;
     Totals totals;
     deque<Totals> history;
@@ -160,6 +161,7 @@ struct Industry {
         Deposit deposit;
         if(r.source>=0){
             if(p.expanded)n=int(n*site.areaYield);
+            if(r.source==Field)n=int(roundf(n*harvest));
             deposit=resources.sample(s,p.expanded?site.sourcePoint:site.center,r.source,p.day());
             n=min({n,deposit.remaining,deposit.rate()});
             if(!n){f.state=NoLand;return;}

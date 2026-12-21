@@ -129,7 +129,7 @@ struct Simulation {
     uint32_t tickNumber=0;
     uint64_t generation=0;
     uint32_t randomIndex(size_t n){rng=scramble(rng+1);return n?rng%n:0;}
-    bool night=false,adaptive=false,priorityLights=false;
+    bool night=false,adaptive=false,priorityLights=false,fastUnits=false;
     float cycle()const{return fmodf(time,48.f);}
     bool green(int i)const{
         auto &l=net.lanes[i];
@@ -435,7 +435,7 @@ struct Simulation {
             float end=a.next()<0?a.goal.d:l.length(),remain=max(0.f,end-a.distance);
             if(a.urgent&&a.contraflow<0&&gap<24&&a.previous<0)passQueue(a,l,end);
             float cap=a.foot?1.06f+.09f*(a.id%9):l.limit*l.hazard;
-            if(a.urgent)cap=min(27.f,cap*1.25f);
+            if(a.urgent)cap=min(27.f,cap*(fastUnits?1.38f:1.25f));
             if(a.contraflow>=0){
                 cap=min(cap,8.f);gap=1e5f;
                 for(int idx:nearLane[a.track()]){

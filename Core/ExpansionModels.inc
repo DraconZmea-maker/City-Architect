@@ -10,6 +10,46 @@
                 }
                 return;
             }
+            if(g>=metro::Winter){
+                float w=width*.84f,d=depth*.82f;
+                add(0,.01f,0,w,.14f,d,gray,Concrete);
+                V safety{1,.54f,.07f},blue{.11f,.41f,.75f};
+                if(g==metro::Winter){
+                    int n=t-metro::SnowSmall;
+                    if(n>=3){
+                        for(float x:{-.45f,.45f})add(w*x,.1f,0,.4f,2,d,white,Concrete);
+                        add(0,.14f,d*.46f,w,2,.4f,gray,Concrete);
+                        for(int i=-1;i<=1;i++)add(w*.24f*i,.12f,0,w*.35f,2.4f-i*.3f,d*.48f,white,Concrete,Crown);
+                        if(n==3)add(0,3.3f,0,w,1,d,safety,Sheet);
+                    }else{
+                        add(0,.13f,d*.1f,w,5,d*.62f,iron,Sheet);
+                        add(0,5.15f,d*.1f,w,.5f,d*.65f,safety,Sheet);
+                        for(int i=0;i<n+2;i++)add(w*((i+.5f)/(n+2)-.5f),.2f,-d*.22f,w*.72f/(n+2),4,.3f,white,Door);
+                    }
+                }else if(g==metro::Monitoring){
+                    int n=t-metro::WeatherStation;
+                    add(-.21f*w,.2f,0,w*.45f,3.3f,d*.5f,white,Sheet);
+                    add(w*.25f,0,0,.46f,8+n*3,.46f,iron);
+                    for(int i=0;i<=n;++i)add(w*.25f,7+3*i,0,4,.28f,.47f,blue);
+                    add(w*.25f,8+n*3,0,n==0?4:1.6f,n==0?3:1.5f,1.9f,white,Concrete,Crown);
+                }else if(g==metro::Defense){
+                    bool safe=t>=metro::Relief;float h=safe?2.6f:5+2*(t-metro::CivilOffice);
+                    add(0,.14f,0,w,h,d*.77f,safe?gray:white,Concrete);
+                    add(0,h,0,w*.98f,.7f,d*.78f,safe?V{.28f,.47f,.28f}:blue,Sheet);
+                    add(0,.2f,-d*.4f,3,2.4f,.55f,iron,Door);
+                    for(float x:{-.32f,.32f}){
+                        if(safe)add(x*w,h,0,1.3f,2,1.3f,iron,Sheet,Tube);
+                        else for(float i=2;i<h;i+=2.6f)add(x*w,i,-d*.39f,w*.27f,1,.27f,blue);
+                    }
+                    add(0,2.6f,-d*.4f,3,.4f,.6f,safety);
+                }else{
+                    add(0,.16f,0,w*.85f,.25f,d*.72f,blue);
+                    if(t==metro::StormPump)add(w*.19f,.35f,0,w*.38f,4,d*.54f,white,Sheet);
+                    if(t==metro::Inlet)for(int j=-4;j<=4;j++)add(w*.1f*j,.45f,0,.38f,.12f,d*.78f,iron);
+                    for(float x:{-.44f,.44f})add(x*w,0,0,.5f,t==metro::Basin?2.f:.6f,d*.82f,white,Concrete);
+                }
+                return;
+            }
             if(g==metro::Heat){
                 int n=t-metro::HeatSmall;float scale=width/24.f;
                 V pipe{.98f,.38f,.085f};

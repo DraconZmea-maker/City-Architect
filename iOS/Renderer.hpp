@@ -5,16 +5,16 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/Catalogue.hpp"
+#include "../Core/Climate.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
 struct FrameData {
     Mat vp,lightVP;
-    F4 eye,right,up,forward,sun,light,params;
+    F4 eye,right,up,forward,sun,light,params,weather,season;
     float quality[24];
 };
-static_assert(sizeof(Vertex)==36 && sizeof(Tree)==32 && sizeof(FrameData)==336);
+static_assert(sizeof(Vertex)==36 && sizeof(Tree)==32 && sizeof(FrameData)==368);
 struct BufferMesh {
     id<MTLBuffer> vertices=nil,indices=nil;
     NSUInteger count=0;
@@ -252,6 +252,9 @@ class Renderer {
                     status[0]=node.powered?node.phaseTime(trafficSim.time):-1;
                     [e setFragmentBytes:status length:sizeof(status) atIndex:3];
                 }
+                float snow=climate.streets.count(item.second.ident)?min(1.f,climate.streets.at(item.second.ident).depth*.18f):min(1.f,climate.snow*.18f);
+                snow*=climate.visuals[3]*.01f;
+                if(status[3]!=snow){status[3]=snow;[e setFragmentBytes:status length:sizeof(status) atIndex:3];}
                 float light=networks.brightness(item.second.ident);
                 if(light!=status[2]){status[2]=light;[e setFragmentBytes:status length:sizeof(status) atIndex:3];}
             }
@@ -291,6 +294,7 @@ public:
     utility::System networks;
     civic::Dispatch response;
     metro::Expansion growth;
+    metro::Climate climate;
     metro::Line draftLine;
     vector<V> survey;
     int overlayMinute=-1;
@@ -467,6 +471,7 @@ public:
         vector<Tree> bins[256],ordered;
         for(auto t:surface.trees){
             if(clearance.covered(t.placement.x,t.placement.z))continue;
+            if(climate.scar.count(metro::Climate::forestCell({t.placement.x,0,t.placement.z})))continue;
             V q{t.placement.x,0,t.placement.z};bool blocked=false;
             zones.nearby(q,9,[&](int i){
                 const auto &p=zones.plots[i];
@@ -507,11 +512,22 @@ public:
             else response.follow=0;
         }
         camera.approach(target,float(dt));
-        V sun=clock.sun(),light=sun.y>=0?sun:sun*(-1);
+        auto skyClock=clock;
+        if(economy.begun){
+            double day=climate.now.daylight,rise=12-day*.5;
+            skyClock.hour=clock.hour<rise?6*clock.hour/rise:clock.hour>24-rise?24-6*(24-clock.hour)/rise:6+12*(clock.hour-rise)/day;
+        }
+        V sun=skyClock.sun(),light=sun.y>=0?sun:sun*(-1);
         light.y=max(.12f,light.y);light=unit(light);
         auto f=camera.frame(surface,float(w)/h);
         if(elapsed>0)trafficSim.advance(surface,float(elapsed),f.eye);
         population.advance(trafficSim,district,elapsed,f.eye);
+        if(economy.begun&&elapsed>0){
+            climate.tick(civicWorld(),growth,networks,response);
+            auto count=climate.scar.size();
+            climate.forest(civicWorld(),surface,growth,response);
+            if(count!=climate.scar.size())reloadForest();
+        }
         economy.tick(population,district,trafficSim);
         industry.tick(surface,economy,population,district,trafficSim);
         networks.darkness=1-smooth(-.11f,.16f,sun.y);
@@ -566,6 +582,7 @@ public:
                 metro::paint(growth,civicWorld());overlayMinute=population.minute/6;
             }
             metro::draw(growth,civicWorld(),actors,f,surface,survey,networks.layer);
+            if(economy.begun)climate.display(civicWorld(),actors,f,float(clock.elapsed),.35f+.65f*quality[5]);
             mobile.upload(actors.shapes,dev);
         }
         float extent=clamp(camera.distance*(.7f+quality[1]),180.f,3100.f);
@@ -576,6 +593,10 @@ public:
         u.lightVP=shadowMatrix(camera.focus(surface),light,extent);
         u.light=vec(light,.55f*extent/float(shadowMap.width));
         u.sun=vec(sun,smooth(-.135f,.16f,sun.y));
+        auto &meteo=climate.now;auto &v=climate.visuals;
+        u.weather={meteo.cloud*v[1]*.01f,climate.wet*v[2]*.01f,min(1.f,climate.snow*.14f)*v[3]*.01f,
+                   max(0.f,1-meteo.visibility*.12f)*v[4]*.01f};
+        u.season={climate.phase(population.minute),meteo.windSpeed,meteo.sky==metro::Thunder?1.f:0.f,v[5]*.01f};
         u.params={float(clock.elapsed),1,float(shadows),float(mirrors)};
         id<MTLCommandBuffer> cmd=[queue commandBuffer];
         if(gallery){

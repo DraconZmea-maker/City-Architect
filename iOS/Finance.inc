@@ -4,8 +4,8 @@
     difficulty.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;difficulty.selectedSegmentIndex=1;
     [difficulty setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
     difficulty.accessibilityLabel=@"Сложность экономики";
-    place(menu,difficulty,12,149,278,34);
-    place(menu,label(@"5 млн ₽       1 млн ₽       500 тыс. ₽      ∞",12,UIFontWeightBold,mint()),23,184,258,21);
+    place(menu,difficulty,12,128,278,32);
+    place(menu,label(@"5 млн ₽       1 млн ₽       500 тыс. ₽      ∞",12,UIFontWeightBold,mint()),23,161,258,20);
     financeButton=[UIButton buttonWithType:UIButtonTypeCustom];
     [financeButton addTarget:self action:@selector(openTreasury) forControlEvents:UIControlEventTouchUpInside];
     financeButton.backgroundColor=ink();financeButton.layer.cornerRadius=15;
@@ -31,7 +31,7 @@
     financeBack=[self button:nil symbol:@"chevron.left" action:@selector(returnSection) primary:NO];financeBack.accessibilityLabel=@"Назад";
     place(financePanel,financeBack,8,6,46,43);
     island=[UIView new];island.backgroundColor=UIColor.blackColor;island.layer.cornerRadius=9;island.hidden=YES;place(financePanel,island,264,9,112,18);
-    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Статистика ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение",@"Город",@"Каталог",@"Учёба",@"Потребности",@"Rift",@"Связь и почта",@"Транспорт",@"Территории",@"Карты",@"Динамика города",@"Обращения",@"Отопление",@"Районы",@"Законы",@"Расширенные налоги",@"Поддержка",@"Население",@"Жители",@"Светофоры"];
+    NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Статистика ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение",@"Город",@"Каталог",@"Учёба",@"Потребности",@"Rift",@"Связь и почта",@"Транспорт",@"Территории",@"Карты",@"Динамика города",@"Обращения",@"Отопление",@"Районы",@"Законы",@"Расширенные налоги",@"Поддержка",@"Население",@"Жители",@"Светофоры",@"Мои города",@"Погода",@"Гражданская оборона",@"Зимние службы"];
     CGFloat x=0;
     for(int i=0;i<int(titles.count);i++){
         NSString *title=titles[i];CGFloat width=MAX(94.,ceil([title sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:18]}].width)+36);
@@ -69,12 +69,18 @@
     auto &hub=engine->response;
     if(!financeButton.hidden&&!hub.calls.empty()&&hub.calls.rbegin()->first>lastCall){
         auto &c=hub.calls.rbegin()->second;lastCall=c.id;
-        if(c.type!=ca::civic::Beat){
+        int category=c.type==ca::civic::Crash||c.type==ca::civic::Breakdown?1:c.fire>0?2:c.need[ca::civic::Aid]?4:16;
+        if(c.type!=ca::civic::Beat&&(engine->climate.notifications&category)){
             noticeText.text=[NSString stringWithFormat:@"№%u · %@ · %@",c.id,CAString(c.name()),CAString(c.why?ca::civic::reasons[c.why]:ca::civic::states[c.state])];
             noticeEnd=CACurrentMediaTime()+4;
         }
     }
-    noticeText.hidden=financeButton.hidden||CACurrentMediaTime()>noticeEnd;
+    auto &cl=engine->climate;
+    if((cl.notifications&8)&&cl.warned>=0){
+        noticeText.text=[NSString stringWithFormat:@"⚠ %@ · через %d мин",CAString(ca::metro::disasters[cl.warned]),std::max(0,cl.warningTime-engine->population.minute)];
+        noticeEnd=CACurrentMediaTime()+1;
+    }
+    noticeText.hidden=financeButton.hidden||!financePanel.hidden||projectShelf||CACurrentMediaTime()>noticeEnd;
 }
 -(void)openTreasury{[self utilityPage:0];}
 -(void)openFinance{
@@ -179,6 +185,7 @@
     }else{graphPeriod=tag-10;[self showFinance];}
 }
 -(void)showFinance{
+    if(financeTab==51){financeTab=32;[self closeFinance];[self myCities];return;}
     if(financeTab==33){financeTab=32;[self closeFinance];[self openLibrary];return;}
     auto &e=engine->economy;auto &p=engine->population;
     for(UIView *v in financeTabs.subviews)if([v isKindOfClass:UIButton.class]){
@@ -251,7 +258,7 @@
             rub(@"Прогноз казны через 30 дней",e.cash+30*trend/n);
             note([NSString stringWithFormat:@"Прогноз по среднему результату за %d дн. Без новой стройки и займов.",n]);
         }
-        for(int i=0;i<31;i++)if(e.active(i)&&e.fund[i]<50)note([NSString stringWithFormat:@"Риск остановки · %@",str(ca::money::services[i])]);
+        for(int i=0;i<37;i++)if(e.active(i)&&e.fund[i]<50)note([NSString stringWithFormat:@"Риск остановки · %@",str(ca::money::services[i])]);
         if(e.debt()>e.limit()*8/10&&e.debt())note(@"Высокая долговая нагрузка");
         if(e.cash<0&&!e.unlimited())note(@"Стройка ограничена. Измените ставки, расходы или проверьте лимит кредита.");
         note(@"Вкладки прокручиваются вбок. Во время управления финансами город на паузе.");
@@ -274,7 +281,7 @@
         for(int i=0;i<6;i++)slider(str(ca::money::titles[i]),i,e.rates[i],0,30);
     }else if(financeTab==3){
         note(@"Недофинансирование замедляет движение и снижает комфорт городского жилья.");
-        for(int i=0;i<31;i++)if(e.active(i))slider(str(ca::money::services[i]),200+i,e.fund[i],0,150);
+        for(int i=0;i<37;i++)if(e.active(i))slider(str(ca::money::services[i]),200+i,e.fund[i],0,150);
         row(@"Состояние дорог",[NSString stringWithFormat:@"%d%%",e.wear]);
         for(int i=1;i<14;i++)if(!e.active(i))row(str(ca::money::services[i]),@"Запланировано · 0 ₽");
     }else if(financeTab==4){

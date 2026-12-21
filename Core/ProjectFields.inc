@@ -27,12 +27,12 @@ void one(ca::traffic::Track& x){fields(static_cast<traffic::Trace&>(x),x.edge,x.
 void one(ca::traffic::Port& x){fields(x.track,x.d,x.site,x.space);}
 void one(ca::traffic::Space& x){fields(x.p,x.axis,x.entry,x.owner,x.sidewalk,x.curb,x.municipal,x.dock,x.parking,x.gate);}
 void one(ca::traffic::Arm& x){fields(x.edge,x.center,x.out,x.width,x.walk);}
-void one(ca::traffic::Junction& x){fields(x.arms,x.signal,x.waiting,x.walkers,x.crossing,x.priorityUnit,x.passed,x.totalWait,x.queue,x.priorityPhase,x.rank,x.powered,x.plan,x.bias,x.lastCycle,x.delay);}
+void one(ca::traffic::Junction& x){fields(x.arms,x.signal,x.waiting,x.walkers,x.crossing,x.priorityUnit,x.passed,x.totalWait,x.queue,x.priorityPhase,x.rank,x.powered,x.plan,x.wave,x.transitPhase,x.bias,x.lastCycle,x.delay);}
 void one(ca::traffic::Network& x){fields(x.sensitivity,x.lanes,x.nodes,x.byEdge,x.lookup,x.entries,x.walks,x.inbound,x.outbound,x.spurs,x.spaces,x.load,x.heat,x.junctionMap);}
 void one(ca::traffic::Agent& x){fields(x.unit,x.special,x.urgent,x.standby,x.disabled,x.loaded,x.pullOff,x.id,x.driverOf,x.person,x.family,x.freight,x.passengers,x.rig,x.externalTaxi,x.pickupCount,x.taxiRoute,x.onward,x.returning,x.kind,x.foot,x.braking,x.step,x.goal,x.route,x.hop,x.distance,x.speed,x.travelled,x.pause,x.wait,x.blend,x.cooldown,x.previous,x.indicator,x.contraflow,x.delayCause,x.priority,x.leaveAt,x.mergeAt,x.recheck,x.deferred,x.queueTime,x.searches,x.crossing,x.onRoad,x.connector,x.arrival,x.sidewalkDistance,x.reverseEnd,x.reversing,x.p,x.heading,x.trailer,x.steering);}
 void one(ca::traffic::Request& x){fields(x.start,x.dest,x.foot,x.id,x.kind,x.person);}
 void one(ca::traffic::Statistics& x){fields(x.moving,x.walking,x.parked,x.queued,x.drawCars,x.drawPeople,x.drawParked,x.kmh);}
-void one(ca::traffic::Simulation& x){fields(x.net,x.settings,x.stats,x.agents,x.displaced,x.reroute,x.events,x.deliveries,x.slowFreight,x.speedZone,x.limitThrough,x.testTraffic,x.showUnits,x.unitAnimations,x.topology,x.background,x.nearLane,x.serial,x.rng,x.changes,x.finished,x.arrivals,x.departures,x.walkTrips,x.stops,x.time,x.accum,x.recheckSeconds,x.redirects,x.routeBudget,x.tickNumber,x.generation,x.night,x.adaptive,x.priorityLights,x.entrances);}
+void one(ca::traffic::Simulation& x){fields(x.net,x.settings,x.stats,x.agents,x.displaced,x.reroute,x.events,x.deliveries,x.slowFreight,x.speedZone,x.limitThrough,x.testTraffic,x.showUnits,x.unitAnimations,x.topology,x.background,x.nearLane,x.serial,x.rng,x.changes,x.finished,x.arrivals,x.departures,x.walkTrips,x.stops,x.time,x.accum,x.recheckSeconds,x.redirects,x.routeBudget,x.tickNumber,x.generation,x.night,x.adaptive,x.priorityLights,x.fastUnits,x.entrances);}
 void one(ca::traffic::Simulation::Event& x){fields(x.person,x.success,x.space);}
 void one(ca::traffic::Simulation::Access& x){fields(x.door,x.gate,x.center,x.axis,x.front,x.radius);}
 void one(ca::life::Date& x){fields(x.year,x.month,x.day);}
@@ -43,7 +43,7 @@ void one(ca::life::Snapshot& x){fields(x.count,x.families,x.average,x.happy,x.wo
 void one(ca::life::Journey& x){fields(x.from,x.to,x.path,x.seconds);}
 void one(ca::life::RouteIndex& x){fields(x.cache,x.source,x.epoch);}
 void one(ca::life::Distant& x){fields(x.person,x.route,x.end,x.foot);}
-void one(ca::life::Population& x){fields(x.people,x.families,x.places,x.burning,x.refuge,x.homes,x.shops,x.employers,x.streets,x.opportunities,x.parking,x.distant,x.distantCars,x.distantWalks,x.receipts,x.economic,x.attractionBias,x.marketBias,x.routes,x.stats,x.history,x.completed,x.schedule,x.servicePenalty,x.generation,x.topology,x.minute,x.speed,x.baseline,x.lastArrival,x.arrived,x.departed,x.births,x.deaths,x.activeCount,x.lastCensus,x.admission,x.admissionCredit,x.taxiArrivals,x.carArrivals,x.migration,x.arrivedFamilies,x.canceled,x.arrivalsEnabled,x.expanded,x.onlyWalk,x.losses,x.carry,x.single,x.pending,x.ticket,x.boarding);}
+void one(ca::life::Population& x){fields(x.people,x.families,x.places,x.burning,x.unsafeHomes,x.walkPenalty,x.refuge,x.homes,x.shops,x.employers,x.streets,x.opportunities,x.parking,x.distant,x.distantCars,x.distantWalks,x.receipts,x.economic,x.attractionBias,x.marketBias,x.routes,x.stats,x.history,x.completed,x.schedule,x.servicePenalty,x.generation,x.topology,x.minute,x.speed,x.baseline,x.lastArrival,x.arrived,x.departed,x.births,x.deaths,x.activeCount,x.lastCensus,x.admission,x.admissionCredit,x.taxiArrivals,x.carArrivals,x.migration,x.arrivedFamilies,x.canceled,x.arrivalsEnabled,x.expanded,x.onlyWalk,x.losses,x.carry,x.single,x.pending,x.ticket,x.boarding);}
 void one(ca::life::Population::Receipt& x){fields(x.buyer,x.place,x.purpose,x.car);}
 void one(ca::life::Population::Loss& x){fields(x.person,x.where);}
 void one(ca::life::Population::Incoming& x){fields(x.key,x.kind,x.size,x.seed,x.car,x.started,x.progress,x.distance);}
@@ -69,7 +69,7 @@ void one(ca::trade::Deposit& x){fields(x.density,x.remaining,x.last);}
 void one(ca::trade::Resources& x){fields(x.changed,x.seed);}
 void one(ca::trade::Order& x){fields(x.id,x.vehicle,x.from,x.to,x.good,x.n,x.rig,x.created,x.due,x.eta,x.value,x.fee,x.phase);}
 void one(ca::trade::Totals& x){fields(x.imports,x.exports,x.made,x.spent,x.revenue,x.shipping,x.mined,x.madeCount,x.delivered,x.late,x.consumed);}
-void one(ca::trade::Industry& x){fields(x.resources,x.totals,x.history,x.docks,x.orders,x.suppliers,x.batches,x.quota,x.shortage,x.serial,x.last,x.marketDay,x.layer,x.resource,x.generation,x.topology,x.busy,x.freightHeat,x.operating,x.previous,x.visualMinute);}
+void one(ca::trade::Industry& x){fields(x.harvest,x.resources,x.totals,x.history,x.docks,x.orders,x.suppliers,x.batches,x.quota,x.shortage,x.serial,x.last,x.marketDay,x.layer,x.resource,x.generation,x.topology,x.busy,x.freightHeat,x.operating,x.previous,x.visualMinute);}
 void one(ca::utility::Run& x){fields(x.a,x.b,x.type,x.depth,x.condition);}
 void one(ca::utility::Arc& x){fields(x.a,x.b,x.channel,x.run,x.cap,x.use,x.station,x.street,x.flow);}
 void one(ca::utility::Node& x){fields(x.p,x.channel,x.arcs,x.supply,x.boost,x.filter);}
@@ -78,7 +78,7 @@ void one(ca::utility::Connection& x){fields(x.point,x.street);}
 void one(ca::utility::Network& x){fields(x.nodes,x.arcs,x.ports,x.borders,x.lighting,x.sources,x.parent,x.marked,x.queue,x.component,x.supplyLeft,x.epoch,x.spatial,x.head,x.pressure,x.wells,x.intakeBudget);}
 void one(ca::utility::Cell& x){fields(x.air,x.soil,x.river,x.ground,x.aquifer,x.maxVolume);}
 void one(ca::utility::Record& x){fields(x.minute,x.nominal,x.available,x.generation,x.bought,x.sold,x.demand,x.served,x.pumped,x.stored,x.quality,x.treated,x.dumped,x.spill,x.sludge,x.outages,x.people,x.connected,x.overload,x.population,x.industry,x.loss,x.batteries,x.charged,x.released,x.waterCap,x.sewerCap,x.pressure,x.waterLoss,x.totals,x.operating,x.income,x.cost);}
-void one(ca::utility::System& x){fields(x.net,x.lightPolicy,x.lightVersion,x.darkness,x.darkStreets,x.lit,x.streetDemand,x.streetPower,x.runs,x.terrain,x.clients,x.plants,x.alerts,x.history,x.stats,x.daily,x.lifetime,x.tariffs,x.subsidy,x.priority,x.buy,x.sell,x.localFirst,x.importLimit,x.exportLimit,x.layer,x.tool,x.depth,x.selection,x.start,x.end,x.changed,x.generation,x.topology,x.last,x.painted,x.maintenance,x.importFraction,x.exportFraction,x.accidentRate,x.autoMask,x.continuous,x.replacement,x.automaticDepth,x.catalogGroup,x.filter,x.inspection,x.diagnosis,x.inspected,x.inspectedChannel,x.awaitingFlow,x.crossings,x.window,x.metric,x.sortBy,x.page,x.producers,x.displayed);}
+void one(ca::utility::System& x){fields(x.windFactor,x.solarFactor,x.waterFactor,x.cooling,x.thirst,x.stormFlow,x.net,x.lightPolicy,x.lightVersion,x.darkness,x.darkStreets,x.lit,x.streetDemand,x.streetPower,x.runs,x.terrain,x.clients,x.plants,x.alerts,x.history,x.stats,x.daily,x.lifetime,x.tariffs,x.subsidy,x.priority,x.buy,x.sell,x.localFirst,x.importLimit,x.exportLimit,x.layer,x.tool,x.depth,x.selection,x.start,x.end,x.changed,x.generation,x.topology,x.last,x.painted,x.maintenance,x.importFraction,x.exportFraction,x.accidentRate,x.autoMask,x.continuous,x.replacement,x.automaticDepth,x.catalogGroup,x.filter,x.inspection,x.diagnosis,x.inspected,x.inspectedChannel,x.awaitingFlow,x.crossings,x.window,x.metric,x.sortBy,x.page,x.producers,x.displayed);}
 void one(ca::utility::System::Summary& x){fields(x.day,x.steps,x.data);}
 void one(ca::utility::System::Obstacle& x){fields(x.a,x.b,x.kind);}
 void one(ca::city::Part& x){fields(x.base,x.scale,x.tint,x.detail);}
@@ -94,7 +94,7 @@ void one(ca::metro::Line& x){fields(x.id,x.mode,x.color,x.count,x.interval,x.far
 void one(ca::metro::RideLeg& x){fields(x.first,x.second,x.from);}
 void one(ca::metro::Rider& x){fields(x.target,x.stop,x.since,x.vehicle,x.boarded,x.purpose,x.legs);}
 void one(ca::metro::Vehicle& x){fields(x.id,x.line,x.leg,x.hold,x.distance,x.prior,x.passengers,x.good,x.cargo,x.recipient,x.speed,x.queued);}
-void one(ca::metro::Transit& x){fields(x.lines,x.strips,x.cars,x.riders,x.waiting,x.nextLine,x.nextCar,x.lastTick,x.epoch,x.taxis,x.corridor,x.span,x.chartMode,x.cabFare,x.cabTrips,x.announced,x.cabIncome,x.cabCosts,x.days,x.feeder,x.error,x.routeMs);}
+void one(ca::metro::Transit& x){fields(x.groundAir,x.groundSea,x.roadWeather,x.lines,x.strips,x.cars,x.riders,x.waiting,x.nextLine,x.nextCar,x.lastTick,x.epoch,x.taxis,x.corridor,x.span,x.chartMode,x.cabFare,x.cabTrips,x.announced,x.cabIncome,x.cabCosts,x.days,x.feeder,x.error,x.routeMs);}
 void one(ca::metro::Transit::Day& x){fields(x.day,x.board);}
 void one(ca::metro::Sapling& x){fields(x.p,x.kind,x.size,x.yaw);}
 void one(ca::metro::Area& x){fields(x.points,x.cells,x.hectares,x.richness);}
@@ -104,3 +104,8 @@ void one(ca::metro::Message& x){fields(x.author,x.site,x.when,x.topic,x.likes,x.
 void one(ca::metro::Place& x){fields(x.signal,x.students,x.visits,x.load,x.mail,x.speed,x.reach,x.land,x.noise,x.air,x.problem,x.since,x.score,x.head,x.cover,x.mobile,x.wired,x.warmth,x.heat,x.fuel,x.coverage);}
 void one(ca::metro::Letter& x){fields(x.office,x.from,x.to,x.sender,x.recipient,x.kind,x.start,x.step,x.hold,x.distance,x.route);}
 void one(ca::metro::Expansion& x){fields(x.transit,x.land,x.sites,x.byGroup,x.post,x.feed,x.history,x.archive,x.last,x.graduates,x.missed,x.enrolled,x.delivered,x.tariff,x.netUse,x.operations,x.online,x.mailTime,x.demand,x.served,x.generation,x.layer,x.transparency,x.selected,x.publish,x.notifications,x.unread,x.autoFiber,x.autoHeat,x.heatRuns,x.subscribers,x.missingInternet,x.temperature,x.heatTariff,x.heatOutput,x.heatUsed,x.heatLoss,x.heatDemand,x.heatCost);}
+void one(ca::metro::Forecast& x){fields(x.sky,x.season,x.temp,x.rain,x.windSpeed,x.visibility,x.humidity,x.cloud,x.pressure,x.daylight);}
+void one(ca::metro::StreetWeather& x){fields(x.depth,x.ice,x.flood,x.salt,x.priority,x.damaged,x.cleared);}
+void one(ca::metro::Plow& x){fields(x.truck,x.road,x.until,x.diesel,x.salt);}
+void one(ca::metro::Impact& x){fields(x.type,x.start,x.end,x.severity,x.buildings,x.roads,x.residents,x.loss,x.center,x.radius);}
+void one(ca::metro::Climate& x){fields(x.visuals,x.notifications,x.last,x.seasonDays,x.frequency,x.severity,x.custom,x.forceSky,x.manual,x.seed,x.serial,x.changing,x.evacuation,x.sinceWarning,x.warned,x.warningTime,x.layer,x.cleared,x.affected,x.capacity,x.protectedPeople,x.monitors,x.freeTrucks,x.winterCost,x.reliefCost,x.snow,x.wet,x.soil,x.materials,x.stock,x.storage,x.runoff,x.now,x.event,x.history,x.streets,x.fleet,x.evacuate,x.damaged,x.scar,x.fronts,x.forestCall,x.forestStep,x.manualRoad,x.signalBills,x.signalCost,x.beds);}

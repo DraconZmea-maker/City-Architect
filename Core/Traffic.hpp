@@ -77,11 +77,12 @@ struct Junction {
     int queue[2]{},priorityPhase=-1,rank=0;
     bool powered=true;
     road::Program plan;
+    float wave=0;int transitPhase=-1;
     float bias=0,lastCycle=-1;
     float period()const{return plan.green+plan.cross+2*plan.yellow+3*plan.guard+plan.walkTime;}
     // Map custom timing into the canonical shader phase coordinates.
     float phaseTime(float t)const{
-        float n=fmodf(t+plan.offset,period());
+        float n=fmodf(t+plan.offset+wave,period());
         for(int group=0;group<2;++group){
             float g=group?plan.cross-bias:plan.green+bias;
             if(n<g)return 10*group+3;
@@ -92,10 +93,11 @@ struct Junction {
         return n<plan.walkTime?21:27;
     }
     void adapt(float time,bool night,bool adaptive,bool emergency){
-        float pass=floorf((time+plan.offset)/period());
+        float pass=floorf((time+plan.offset+wave)/period());
         if(lastCycle==pass)return;
         lastCycle=pass;bias=0;
-        if(plan.mode==2||adaptive||(plan.mode==4&&night))bias=(queue[0]-queue[1])*1.5f;
+        if(plan.mode==2||(plan.mode==0&&adaptive)||(plan.mode==4&&night))bias=(queue[0]-queue[1])*1.5f;
+        if(plan.mode==5&&transitPhase>=0)bias=transitPhase?-5:5;
         if((plan.mode==6||emergency)&&priorityPhase>=0)bias=priorityPhase?-6:6;
         bias=clamp(bias,3-plan.green,plan.cross-3);
     }

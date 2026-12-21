@@ -15,7 +15,7 @@ inline constexpr const char *titles[]={"НДФЛ","Жилая недвижимо
     "Дорожные работы","Застройка","Парковки","Отмена работ","Содержание дорог и света","Городские объекты","Кредит","Основной долг","Проценты",
     "Субсидии","Аренда","Покупки","Зарплата","Закупки","Внешние заказы","Транспорт","Капитал","Семейный резерв","Покупка жилья","Эксплуатация","Инженерные сети","Электричество","Вода","Канализация","Импорт энергии","Экспорт энергии","Обслуживание сетей","Льготы ЖКХ"};
 inline constexpr const char *services[]={"Дороги и освещение","Общественный транспорт","Электричество","Водоснабжение","Канализация","Здравоохранение",
-    "Полиция","Пожарная охрана","Спасатели","Похоронные службы","Образование","Вывоз мусора","Парки","Социальные программы","Городские здания","Скорая помощь","Дорожные службы","Исправительные учреждения","Почта","Связь","Цифровая инфраструктура","Трамваи","Такси","Метро","Железные дороги","Водный транспорт","Авиация","Спорт","Культура","Отопление","Эвакуация"};
+    "Полиция","Пожарная охрана","Спасатели","Похоронные службы","Образование","Вывоз мусора","Парки","Социальные программы","Городские здания","Скорая помощь","Дорожные службы","Исправительные учреждения","Почта","Связь","Цифровая инфраструктура","Трамваи","Такси","Метро","Железные дороги","Водный транспорт","Авиация","Спорт","Культура","Отопление","Эвакуация","Зимнее обслуживание","Гражданская оборона","Метеослужбы","Дорожная помощь","Восстановление","Управление движением"};
 inline constexpr const char *brackets[]={"Малообеспеченная","Низкий доход","Средний доход","Обеспеченная","Высокий доход"};
 inline constexpr const char *roles[]={"Без работы","Продавец","Повар","Оператор","Инженер","Специалист","Аналитик","Кладовщик","Учитель","Программист","Водитель","Врач","Полицейский","Пожарный","Спасатель","Научный сотрудник","Медицинский работник","Техник"};
 enum Alert {Broke,Deficit,Due,Unemployment,Failure,Slow,TaxRise,Growth,Underfunded,AlertCount};
@@ -103,7 +103,7 @@ struct Treasury {
         }
     }
     int roadLevel(int kind)const{return road::types[kind].express?4:kind==2?3:1;}
-    int rates[6]={10,10,10,10,10,10},fund[31]{},aid[4]{};
+    int rates[6]={10,10,10,10,10,10},fund[37]{},aid[4]{};
     int lastNote[AlertCount]{};
     Flow month,today,previous;
     Stats stats;
@@ -122,7 +122,7 @@ struct Treasury {
         if(begun)return;
         mode=choice;begun=true;
         cash=initial=mode==Easy?5000000:mode==Hard?500000:1000000;
-        fill_n(fund,31,100);fill_n(lastNote,AlertCount,-10000);
+        fill_n(fund,37,100);fill_n(lastNote,AlertCount,-10000);
         transfer(external,developers,25000000,Capital);
     }
     void notify(Alert code){
@@ -148,7 +148,7 @@ struct Treasury {
         transfer(cash,external,n,why,ref);return true;
     }
     void tax(int group,int value){if(group>=0&&group<6)rates[group]=clamp(value,0,30);}
-    bool active(int service)const{return service>=0&&service<31&&(expanded||service==30||(service<18&&service!=1&&service!=10&&service!=12));}
+    bool active(int service)const{return service>=0&&service<37&&(expanded||service==30||(service<18&&service!=1&&service!=10&&service!=12));}
     double efficiency(int service)const{return active(service)?fund[service]/100.:0.;}
     void funding(int group,int value){
         if(!active(group))return;

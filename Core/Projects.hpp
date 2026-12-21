@@ -1,5 +1,5 @@
 #pragma once
-#include "Catalogue.hpp"
+#include "Climate.hpp"
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -64,21 +64,21 @@ struct State {
     road::Graph graph;zone::Grid zones;city::District district;traffic::Simulation trafficSim;
     life::Population population;trade::Industry industry;utility::System networks;civic::Dispatch response;
     metro::Expansion growth;money::Economy economy;Clock clock;Orbit target;
-    double played=0;
+    metro::Climate climate;double played=0;
     void visit(Archive &a){
-        a.fields(graph,zones,district,trafficSim,population,industry,networks,response,growth,economy,clock,target,played);
+        a.fields(graph,zones,district,trafficSim,population,industry,networks,response,growth,economy,clock,target,climate,played);
     }
     template<class E> void capture(E &e){
         graph=e.editor.graph;zones=e.zones;district=e.district;trafficSim=e.trafficSim;population=e.population;
         industry=e.industry;networks=e.networks;response=e.response;growth=e.growth;economy=e.economy;
-        clock=e.clock;target=e.target;
+        clock=e.clock;target=e.target;climate=e.climate;
     }
     template<class E> void apply(E &e){
         for(auto &edge:graph.edges)road::Graph::serial(std::max(edge.uid,edge.origin));
         e.editor={};e.editor.graph=std::move(graph);e.zones=std::move(zones);e.district=std::move(district);
         e.trafficSim=std::move(trafficSim);e.population=std::move(population);e.industry=std::move(industry);
         e.networks=std::move(networks);e.response=std::move(response);e.growth=std::move(growth);
-        e.economy=std::move(economy);e.target=e.camera=target;e.clock=clock;e.networks.surface=&e.surface;
+        e.economy=std::move(economy);e.target=e.camera=target;e.clock=clock;e.climate=std::move(climate);e.networks.surface=&e.surface;
         e.growth.transit.surface=&e.surface;
         if(e.economy.begun){
             e.economy.attach(e.population,e.district);e.industry.attach(e.surface,e.population,e.district);
@@ -86,6 +86,27 @@ struct State {
         }
     }
     bool valid()const{
+        const auto &c=climate;
+        if(unsigned(c.frequency)>5||c.severity<1||c.severity>3||c.seasonDays<0||c.seasonDays>365||
+            c.forceSky< -1||c.forceSky>=16||unsigned(c.now.sky)>=16||unsigned(c.now.season)>=4||
+            c.warned< -1||c.warned>=metro::Tsunami||c.event.type< -1||c.event.type>=metro::Tsunami||
+            c.now.daylight<1||c.now.daylight>23||unsigned(economy.mode)>3||population.minute<0||played<0)return false;
+        for(int v:c.visuals)if(v<0||v>100)return false;
+        for(auto &kv:c.fleet)if(kv.second.truck.model<32||kv.second.truck.model>38||unsigned(kv.second.truck.stage)>civic::Returning)return false;
+        for(auto &kv:c.history)if(unsigned(kv.type)>=metro::Tsunami)return false;
+        for(auto &kv:district.lots){
+            auto &b=kv.second;
+            if(unsigned(b.kind)>=city::Count||b.design.project>=metro::Count||b.design.project< -1||
+                b.design.plant>=utility::Count||b.design.civic>=civic::count||unsigned(b.meter.fault)>3)return false;
+        }
+        for(auto &kv:response.calls){
+            auto &call=kv.second;
+            if(kv.first!=call.id||unsigned(call.type)>=civic::Types||unsigned(call.why)>=std::size(civic::reasons)||
+               unsigned(call.state)>civic::Failed||call.priority()<1||call.priority()>5)return false;
+        }
+        for(auto &kv:response.units)if(unsigned(kv.second.stage)>civic::Returning||unsigned(kv.second.model)>=32||unsigned(kv.second.task)>=civic::Tasks)return false;
+        for(auto &kv:response.posts)if(unsigned(kv.second.type)>=civic::count)return false;
+        for(auto &kv:growth.transit.lines)if(kv.second.stops.empty()||unsigned(kv.second.mode)>6)return false;
         auto &net=trafficSim.net;
         if(net.nodes.size()!=graph.nodes.size()||net.byEdge.size()!=graph.edges.size()||
            trafficSim.nearLane.size()!=net.lanes.size())return false;
@@ -96,11 +117,15 @@ struct State {
         for(auto &e:graph.edges)if(size_t(e.type)>=std::size(road::types)||e.path.size()<2||
             size_t(e.from)>=graph.nodes.size()||size_t(e.to)>=graph.nodes.size())return false;
         for(auto &n:graph.nodes)for(auto i:n.edges)if(size_t(i)>=graph.edges.size())return false;
+        for(auto &kv:net.lookup)if(size_t(kv.second)>=graph.edges.size())return false;
+        for(auto &edge:net.byEdge)for(int i:edge)if(size_t(i)>=net.lanes.size())return false;
         for(auto &l:net.lanes){
+            if(l.p.size()!=l.ds.size()||l.p.empty())return false;
             if(size_t(l.from)>=net.nodes.size()||size_t(l.to)>=net.nodes.size()||size_t(l.edge)>=graph.edges.size()||unsigned(l.phase)>1)return false;
             for(auto i:l.next)if(size_t(i)>=net.lanes.size())return false;
         }
         for(auto &v:trafficSim.agents){
+            if(unsigned(v.step)>traffic::Done||v.previous>=int(net.lanes.size())||v.contraflow>=int(net.lanes.size()))return false;
             if(v.step!=traffic::Done&&v.step!=traffic::Parked&&!v.doorstep()&&v.hop>=v.route.size())return false;
             for(int i:v.route)if(size_t(i)>=net.lanes.size())return false;
             if(v.step==traffic::Turning&&v.next()<0)return false;

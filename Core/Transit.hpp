@@ -127,6 +127,7 @@ struct Vehicle {
     }
 };
 struct Transit {
+    bool groundAir=false,groundSea=false;float roadWeather=1;
     map<int,Line> lines;
     map<Key,Strip> strips;
     vector<Vehicle> cars;
@@ -508,6 +509,7 @@ struct Transit {
         }
         for(auto &it:lines){
             auto &l=it.second;
+            if((groundAir&&l.mode==6)||(groundSea&&l.mode==5))continue;
             if((l.order&&l.last>=0)||!active(l,w)||w.now()-l.last<l.interval)continue;
             Key depotKey=l.stops.front();
             int allot=min(l.count,int(w.p.places.at(depotKey).workers.size())*2);
@@ -559,6 +561,7 @@ struct Transit {
                     else if(v.distance>=path.ds[6])speed=min(speed,6.f+(path.ds[7]-v.distance)*.37f);
                 }else if(v.distance<85||path.length()-v.distance<85)speed=6;
             }
+            if(l.mode<=2)speed*=roadWeather;
             if(l.mode==5)speed=min(speed,1.3f+.08f*min(v.distance,path.length()-v.distance));
             if(l.mode<=2){
                 V pos=path.pos(v.distance);

@@ -1,3 +1,4 @@
+#include "climate.hpp"
 #include "parking.hpp"
 #include "expansion.hpp"
 #include "civic.hpp"
@@ -26,7 +27,7 @@ int main(){
     advanced(s);
     zoningTests(s);
     buildingTests(s);
-    trafficTests(s);
+    trafficTests(s);climateTests(s);
     populationTests(s);
     economyTests(s);
     industryTests(s);

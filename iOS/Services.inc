@@ -158,17 +158,29 @@
         noise=.72f*noise+.28f*(float(ca::scramble(i)%2001)/1000-1);
         float signal=kind<3?sinf(phase)+.16f*sinf(3*phase):kind==5?noise*2:
             (sinf(phase)+noise)*(kind==3?(i%2205<660?.85f:.11f):.45f);
+        if(kind==6)signal=noise*1.6f+(ca::scramble(i)%100<3?.65f:0);
+        if(kind==7)signal=noise*(.42f+.18f*sinf(t*6.283f))+.11f*sinf(t*6.283f*126);
+        if(kind==8)signal=(noise+sinf(phase)*.7f)*expf(-4*t);
+        if(kind==9)signal=sinf(3619*t+64*sinf(t*6.283f));
+        if(kind==10)signal=.37f*sinf(phase*2)+noise*(i%1830<110?.93f:.32f);
+        if(kind==11)signal=noise*1.8f+.2f*sinf(phase*4);
         samples[i]=int16_t(6700*signal*std::min({1.f,t*90,(1-t)*90}));
     }
     AVAudioPlayer *player=[[AVAudioPlayer alloc] initWithData:data error:nullptr];
     player.numberOfLoops=-1;return player;
 }
 -(void)ambientAudio{
-    auto &s=engine->response;float level[6]={};
+    auto &s=engine->response;float level[12]={};
     auto point=engine->camera.frame(engine->surface,2).eye;
     auto source=[&](int i,ca::V pos){level[i]=std::max(level[i],1.f-ca::road::len(pos-point)/310.f);};
     if(engine->clock.running&&engine->population.speed&&!inMenu){
+        auto &weather=engine->climate;auto &sky=weather.now;
+        level[6]=sky.snow()?0:sky.rain*.43f;level[7]=sky.windSpeed*.016f;
+        level[8]=sky.sky==ca::metro::Thunder&&fmod(engine->clock.elapsed,9.)<1?.75f:0;
+        level[9]=weather.warned>=0&&(weather.notifications&8)?.38f:0;
+        level[11]=sky.sky==ca::metro::Blizzard?.28f:0;
         for(auto &a:engine->trafficSim.agents)if(a.unit){
+            if(a.special>=32){source(10,a.p);continue;}
             if(a.urgent)source(a.special<5?0:a.special<9?1:2,a.p);
             else if(!a.standby)source(4,a.p);
         }
@@ -177,7 +189,7 @@
             if(it.second.type==ca::civic::Repair&&it.second.arrived)source(3,it.second.pos);
         }
     }
-    for(int i=0;i<6;++i){
+    for(int i=0;i<12;++i){
         float gain=level[i]*(i<3?s.volume:s.sounds)*.01f;
         if(gain<=0){if(tones[i].playing)[tones[i] pause];continue;}
         if(!tones[i])tones[i]=[self tone:i];

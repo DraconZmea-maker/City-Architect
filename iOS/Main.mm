@@ -43,6 +43,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     dispatch_queue_t fileQueue;
     UIView *menu,*hud,*settings,*timePanel,*tools,*guide;
     UILabel *timeText,*fpsText,*distanceText;
+    UIButton *weatherButton;
     UIButton *pauseButton,*sunButton,*speedButton,*censusButton;
     UIView *lifePanel,*lifeBar;
     UIScrollView *lifeScroll;
@@ -83,7 +84,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     BOOL dispatchDistrict;
     uint32_t lastCall;
     uint64_t postKey,signalKey;
-    AVAudioPlayer *tones[6];
+    AVAudioPlayer *tones[12];
     double nextTone;
     int financeTab,graphPeriod,loanSize,loanMonths;
     BOOL municipal;
@@ -234,8 +235,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
     place(menu,label(@"ВЕРСИЯ   0.15",11,UIFontWeightBold,mint()),82,48,192,18);
-    place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,82,262,35);
-    place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,121,264,21);
+    place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,66,262,35);
+    place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,101,264,21);
     place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,188,258,40);
     place(menu,[self button:@"Мои города" symbol:@"building.2.fill" action:@selector(myCities) primary:NO],22,232,258,40);
     place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,276,258,40);
@@ -255,7 +256,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     hourSlider=[UISlider new];hourSlider.minimumValue=0;hourSlider.maximumValue=23.99;
     hourSlider.minimumTrackTintColor=mint();hourSlider.accessibilityLabel=@"Время суток";
     [hourSlider addTarget:self action:@selector(changeHour:) forControlEvents:UIControlEventValueChanged];
-    place(timePanel,hourSlider,124,5,125,44);
+    place(timePanel,hourSlider,119,5,60,44);
+    weatherButton=[self button:nil symbol:nil action:@selector(openForecast) primary:NO];
+    weatherButton.accessibilityLabel=@"Прогноз погоды";place(timePanel,weatherButton,182,5,76,44);
     pauseButton=[self button:nil symbol:@"pause.fill" action:@selector(pause) primary:YES];
     pauseButton.accessibilityLabel=@"Пауза времени";
     place(timePanel,pauseButton,261,5,44,44);
@@ -493,6 +496,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         timeText.tag=minute+1;
         timeText.text=[NSString stringWithFormat:@"%02d:%02d",minute/60,minute%60];
         if(!hourSlider.tracking)hourSlider.value=engine->clock.hour;
+        auto &sky=engine->climate.now;
+        UIButtonConfiguration *wc=weatherButton.configuration;
+        wc.title=[NSString stringWithFormat:@"%d°",int(roundf(sky.temp))];
+        wc.image=[UIImage systemImageNamed:sky.rain>0?(sky.snow()?@"snowflake":@"cloud.rain.fill"):sky.cloud>.6?@"cloud.fill":@"sun.max.fill"];
+        wc.imagePadding=2;wc.contentInsets=NSDirectionalEdgeInsetsMake(2,2,2,2);weatherButton.configuration=wc;
         UIButtonConfiguration *c=sunButton.configuration;
         c.image=[UIImage systemImageNamed:minute>=360&&minute<1080?@"sun.max.fill":@"moon.stars.fill"];sunButton.configuration=c;
     }

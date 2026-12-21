@@ -5,7 +5,7 @@ using namespace metal;
 
 struct Frame {
     float4x4 vp,lightVP;
-    float4 eye,right,up,forward,sun,light,params;
+    float4 eye,right,up,forward,sun,light,params,weather,season;
     float quality[24];
 };
 struct Vertex {packed_float3 point,normal,tint;};
@@ -31,10 +31,10 @@ vertex Raster forestVS(uint i [[vertex_id]],uint j [[instance_id]],device const 
     localPos.xz=rot*localPos.xz*t.variation.w;
     float3 p=t.base.xyz+localPos*t.base.w;
     float gust=sin(dot(t.base.xz,float2(.045,.018))+f.params.x*1.7);
-    p.xz+=float2(.032,.009)*gust*max(0.f,p.y-t.base.y)*f.quality[4];
+    p.xz+=float2(.032,.009)*(.55+f.season.y*.065)*gust*max(0.f,p.y-t.base.y)*f.quality[4];
     float3 normal=float3(v.normal);
     normal.xz=rot*normal.xz/t.variation.w;
-    return {f.vp*float4(p,1),p,normalize(normal),float3(v.tint)*t.variation.z,0.0};
+    return {f.vp*float4(p,1),p,normalize(normal),mix(float3(v.tint),float3(.56,.28,.08),smoothstep(.62,.78,f.season.x)*(1-smoothstep(.78,.93,f.season.x))*.73)*t.variation.z,0.0};
 }
 struct Sky {float4 position [[position]];float2 uv;};
 vertex Sky skyVS(uint i [[vertex_id]]){
@@ -69,15 +69,16 @@ fragment float4 skyFS(Sky in [[stage_in]],constant Frame& f [[buffer(1)]]){
     float3 sky=skyColor(d,f);
     if(d.y>.012 && f.quality[5]>.001){
         float2 uv=d.xz/(d.y+.11);
-        float2 p=uv*2.7+float2(-.008,.003)*f.params.x;
+        float2 p=uv*2.7+float2(-.008,.003)*f.params.x*(.4+f.season.y*.1);
         float vapor=grain(p)+.53*grain(p*2.35)+.25*grain(p*5.6);
         float cover=smoothstep(.22-f.quality[5]*.46,.46,vapor)*smoothstep(.012,.22,d.y);
         float3 cloud=mix(float3(.075,.102,.164),float3(1,.95,.89),f.sun.w);
-        sky=mix(sky,cloud*(.84+.24*vapor),cover*.87);
+        sky=mix(sky,cloud*(.84+.24*vapor),saturate((cover+.53*f.weather.x)*f.weather.x*1.25));
     }
     float stars=grit(floor(d.xz/(.25+d.y*d.y)*410));
     sky+=step(.998,stars)*smoothstep(.06,.3,d.y)*(1-f.sun.w)*f.quality[6];
-    return float4(sky,1);
+    float flash=f.season.z*(1-smoothstep(.0,.13,fmod(f.params.x,9.0)));
+    return float4(sky*(1-.28*f.weather.x)+float3(.58,.65,.79)*flash,1);
 }
 float visibility(float3 p,float3 n,constant Frame& f,depth2d<float> shadowTex) {
     if(f.params.z==0)return 1;
@@ -98,8 +99,8 @@ float visibility(float3 p,float3 n,constant Frame& f,depth2d<float> shadowTex) {
 }
 float3 haze(float3 c,float3 p,constant Frame& f){
     float d=distance(p,f.eye.xyz);
-    float amount=1-exp(-d*d*.00000014*f.quality[9]);
-    float3 rgb=mix(c,horizon(f),amount*.91);
+    float amount=1-exp(-d*d*(.00000014+f.weather.w*.000011)*f.quality[9]);
+    float3 rgb=mix(c*(1-.23*f.weather.x*f.season.w),horizon(f),amount*.91);
     float y=dot(rgb,float3(.2126,.7152,.0722));
     rgb=mix(float3(y),rgb,.45+f.quality[10]*1.1);
     rgb*=.76+.48*f.quality[11];
@@ -143,6 +144,7 @@ fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]]
         float strength=max(lines.x,lines.y)*(1-smoothstep(.65,2.4,max(footprint.x,footprint.y)));
         c=mix(c,float3(.61,.98,.84),strength*.39);
     }
+    if(f.up.w<=0)c=mix(c,float3(.79,.86,.92)*(.42+.58*f.sun.w),f.weather.z*saturate(in.normal.y+.12)*.88);
     return float4(haze(c,in.world,f),f.eye.w<0?.32:1.0);
 }
 fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
@@ -296,6 +298,12 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     }
     float alpha=(in.section.w!=0&&mat!=8&&mat!=9)?.67:1.0;
     if(f.eye.w<0&&in.section.w==0)color=mix(color,float3(.22,.67,.88),.18);
+    if((mat==0||mat==7)&&traffic.y<0&&in.section.w==0){
+        float puddle=smoothstep(.04,.31,grain(in.p.xz*.19));
+        float shimmer=pow(1-saturate(normalize(f.eye.xyz-in.p).y),3.);
+        color=mix(color,color*.61+horizon(f)*(.06+.55*shimmer*puddle),f.weather.y);
+        color=mix(color,float3(.72,.79,.85)*(.4+.6*f.sun.w),traffic.w*(.76+.15*puddle));
+    }
     return float4(haze(color,in.p,f),alpha);
 }
 
@@ -465,6 +473,7 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
     float3 sun=mix(float3(.1,.15,.25),float3(.82,.71,.57),f.sun.w);
     if(in.detail.w<0)glow=float3(0);
     float3 c=base*(sky*(.84+.16*n.y)*(.65+.7*f.quality[23])+direct*sun)+glow;
+    if(in.detail.w>=0)c=mix(c,float3(.83,.88,.92)*(.34+.66*f.sun.w),f.weather.z*smoothstep(.6,.95,n.y)*.86);
     return float4(haze(c,in.world,f),1);
 }
 

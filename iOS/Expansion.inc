@@ -27,6 +27,7 @@
     auto &m=engine->growth.feed.at(i);
     return [NSString stringWithFormat:@"%d/%u/%llu/%@",m.when,m.author,(unsigned long long)m.site,CAString(m.text.c_str())];
 }
+-(void)openForecast{[self utilityPage:52];}
 -(void)openRift{riftStart=0;[self utilityPage:36];}
 -(void)signalTool{
     [self closePopups];editingRoads=NO;[self closeFinance];[self openFlow];
@@ -42,6 +43,9 @@
 -(void)setCityParameter:(int)code value:(int)n{
     auto &x=engine->growth;auto &l=engine->draftLine;
     auto &c=engine->economy.council;
+    if(code>=590&&code<=595)engine->climate.visuals[code-590]=n;
+    if(code==596)engine->climate.custom=n;
+    if(code==597)engine->climate.severity=n;
     if(code>=580&&code<=585){
         auto &g=engine->editor.graph;auto &q=g.programs[signalKey];
         if(code==580)q.green=n;if(code==581)q.cross=n;if(code==582)q.yellow=n;
@@ -111,6 +115,33 @@
     int k=int(sender.tag);auto &x=engine->growth;auto &l=engine->draftLine;auto &tr=x.transit;
     auto w=engine->civicWorld();
     auto &c=w.e.council;
+    auto &weather=engine->climate;
+    if(k>=2000000&&financeTab==54){
+        int i=k%1000000;if(i>=int(cityKeys.count))return;
+        if(k>=3000000){auto road=cityKeys[i].unsignedLongLongValue;weather.manualRoad=weather.manualRoad==road?0:road;[self showFinance];return;}
+        auto &v=weather.streets[cityKeys[i].unsignedLongLongValue];v.priority=!v.priority;
+        [self showFinance];return;
+    }
+    if(k>=65&&k<=90){
+        if(k==65&&w.e.unlimited())weather.changing=!weather.changing;
+        if(k==66&&w.e.unlimited())weather.forceSky=(weather.forceSky+2)%17-1;
+        if(k==67)weather.seasonDays=weather.seasonDays==0?7:weather.seasonDays==7?14:weather.seasonDays==14?30:0;
+        if(k==68)weather.evacuation=!weather.evacuation;
+        if(k==69)weather.frequency=(weather.frequency+1)%6;
+        if(k>=70&&k<75){weather.layer=k-70;[self closeFinance];return;}
+        if(k>=75&&k<80)weather.notifications^=1<<(k-75);
+        if(k>=80&&w.e.unlimited()&&!weather.live(w.now())){
+            UIAlertController *a=[UIAlertController alertControllerWithTitle:CAString(ex::disasters[k-80]) message:@"Запустить событие? Повреждения сохранятся в городе." preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+            [a addAction:[UIAlertAction actionWithTitle:@"Запустить" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+                auto &engineRef=*self->engine;
+                engineRef.climate.event.center=engineRef.target.focus(engineRef.surface);engineRef.climate.manual=k-80;
+                [self closeFinance];
+            }]];
+            [self presentViewController:a animated:YES completion:nil];return;
+        }
+        [self showFinance];return;
+    }
     if(k<=-1&&k>=-500){
         NSUInteger n=-1-k;if(n>=riftArchive.count)return;
         [riftArchive removeObjectAtIndex:n];[NSUserDefaults.standardUserDefaults setObject:riftArchive forKey:@"rift.saved"];
@@ -182,7 +213,7 @@
         [NSUserDefaults.standardUserDefaults setObject:sectionStars forKey:@"sectionStars"];
     }else if(k>=200&&k<=208){
         personGroup=k-200;rosterOffset=0;[self utilityPage:49];return;
-    }else if(k>=101&&k<=145){
+    }else if(k>=101&&k<=160){
         if(!c.toggle(k-100,districtID,w.now())){forecastText.text=@"Сначала отмените несовместимую льготу";return;}
         bool enabled=districtID?bool(c.areas.at(districtID).rules&c.bit(k-100)):c.on(k-100);
         x.message(0,0,w.now(),1,std::string(enabled?"Введено · ":"Отменено · ")+ca::money::laws[k-101].name);
@@ -197,7 +228,14 @@
             if(k==61)g.signals[signalKey]=!net.nodes.at(net.junctionMap.at(signalKey)).signal;
             if(k==62)g.signals.erase(signalKey);
             if(k==63)q.mode=(q.mode+1)%7;
-            if(k==64)q.kind=(q.kind+1)%6;
+            if(k==64){
+                int kind=(q.kind+1)%6;q={};q.kind=kind;
+                if(kind==1){q.green=16;q.cross=10;q.guard=2;}
+                if(kind==2){q.walkTime=17;q.cross=4;}
+                if(kind==3){q.mode=5;q.green=21;q.guard=3;}
+                if(kind==4){q.mode=2;q.green=18;q.cross=8;}
+                if(kind==5){q.green=q.cross=12;q.guard=5;}
+            }
             engine->rebuildStreets(true);break;
         }
         case 30:x.autoFiber=!x.autoFiber;break;
@@ -283,7 +321,7 @@
         case 26:tr.span=tr.span==1?7:tr.span==7?30:tr.span==30?365:1;break;
         case 21:if(l.stops.size()>2)std::swap(l.stops[l.stops.size()-1],l.stops[l.stops.size()-2]);break;
     }
-    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||(k>=101&&k<=145)||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
+    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||(k>=101&&k<=160)||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
 }
 -(void)markCity:(ca::V)point{
     auto &pts=engine->survey;auto &land=engine->growth.land;auto w=engine->civicWorld();

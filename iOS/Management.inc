@@ -1,6 +1,8 @@
         auto &c=e.council;if(!c.areas.count(districtID))districtID=0;
-        if(financeTab==50){
-            full(@"Выбрать светофор на карте",60);
+        if(financeTab>=52){
+#include "Weather.inc"
+        }else if(financeTab==50){
+            full(@"Выбрать светофор на карте",60);rub(@"Обслуживание светофоров",engine->climate.signalCost);
             auto &net=w.sim.net;
             if(net.junctionMap.count(signalKey)){
                 auto &junction=net.nodes.at(net.junctionMap.at(signalKey));auto &q=junction.plan;
@@ -66,7 +68,7 @@
             full(districtID?[NSString stringWithFormat:@"Для района «%@» · выбрать весь город",str(c.areas.at(districtID).name.c_str())]:@"Весь город · выбрать район",districtID?34:1044);
             rub(@"Расходы на исполнение в сутки",c.cost(p.activeCount));
             for(int i=1;i<=ca::money::lawCount;i++){
-                if(districtID&&(i<=6||i==9||i==10||i==19||i==40))continue;
+                if(districtID&&(i<=6||i==9||i==10||i==19||i==40||i>=46))continue;
                 auto &law=ca::money::laws[i-1];
                 bool city=c.on(i),enabled=city||(districtID&&(c.areas.at(districtID).rules&c.bit(i)));
                 UIButton *b=btn([NSString stringWithFormat:@"%@ %@ · %d ₽",enabled?@"✓":@"○",str(law.name),law.cost],100+i,12,596,@"doc.text");

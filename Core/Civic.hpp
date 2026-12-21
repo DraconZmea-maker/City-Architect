@@ -68,7 +68,7 @@ struct Incident {
     int attack=-1,out=-1,fireArrival=-1;
     float area()const{return fire*(type==CarFire?.16f:type==FactoryFire?2.f:1.f);}
     bool spread=false;
-    const char *name()const{return type==Crime?crimes[detail]:type==Sickness?illness[detail]:titles[type];}
+    const char *name()const{return type==FactoryFire&&!site?"Лесной пожар":type==Crime?crimes[detail]:type==Sickness?illness[detail]:titles[type];}
     bool live()const{return state<Closed;}
     bool complete()const{for(int j=0;j<Tasks;++j)if(done[j]<need[j])return false;return true;}
 };
@@ -548,12 +548,13 @@ struct Dispatch {
         if(u.task==Tow&&(c.fire>0||(c.injured&&!c.triaged)||c.done[Help]<c.need[Help]||c.done[Law]<c.need[Law]))return;
         if(u.task==Fix){
             if(c.type==Repair){
-                auto &v=pavement[c.road];v=min(100.f,v+spec.rate*f.efficiency);
+                if(w.e.expanded&&!w.e.fund[34]){c.why=13;return;}
+                auto &v=pavement[c.road];v=min(100.f,v+spec.rate*f.efficiency*(w.e.expanded?w.e.fund[34]*.01f:1.f));
                 if(v<99)return;
             }else{
                 auto &b=w.d.lots.at(c.site);int &damage=land[c.site].damage;
                 if(damage>0){
-                    if(!w.e.spend(90,money::Repairs,c.site)){c.why=6;return;}
+                    if((w.e.expanded&&!w.e.fund[35])||!w.e.spend(90,money::Repairs,c.site)){c.why=6;return;}
                     damage=max(0,damage-2);b.condition=min(100,b.condition+2);return;
                 }
             }
@@ -687,6 +688,7 @@ struct Dispatch {
             if(v.foot||v.unit||v.disabled||v.step!=traffic::Travel||v.speed<2)continue;
             auto &l=w.sim.net.lanes[v.track()];auto id=w.g.edges[l.edge].uid;
             int risk=int((100-l.condition)*.5f+w.sim.net.heat[l.edge]*27+v.speed+2*w.sim.net.nodes[l.to].arms.size());
+            risk+=int((1-l.hazard)*110);
             if(!chance(risk,230000))continue;
             int type=pick(12);report(w,type==0?CarFire:type<5?Breakdown:Crash,0,1+pick(3),w.p.alive(v.person)?v.person:0,v.id,id);
         }
@@ -804,7 +806,7 @@ struct Dispatch {
                 it=calls.erase(it);
             }else ++it;
         }
-        w.p.burning.clear();
+        w.p.burning=w.p.unsafeHomes;
         for(auto &it:calls){
             auto &c=it.second;
             if(c.fire>0&&c.site&&(c.type==HouseFire||c.type==FactoryFire))w.p.burning.insert(c.site);

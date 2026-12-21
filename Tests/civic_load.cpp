@@ -1,4 +1,5 @@
 #include "../Core/ExpansionArchive.hpp"
+#include "../Core/Projects.hpp"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -92,6 +93,7 @@ int main(int argc,char **argv){
     for(auto &item:d.lots)if(item.second.design.plant==utility::Large)bank.firms.at(item.first).goods.qty[trade::Chem]=20;
     p.arrivalsEnabled=false;
     for(int i=0;i<rows;i++)hub.report(city,civic::Crime,1+2*i,1);
+    metro::Climate climate;climate.frequency=0;
     int peakCalls=0,peakUnits=0;double waterTime=0,peakStep=0;
     int peak=0,trucks=0,orders=0;V eye{0,100,0};
     auto begin=chrono::steady_clock::now();
@@ -106,7 +108,7 @@ int main(int argc,char **argv){
         networks.tick(g,bank,p,d,sim,market);
         double step=chrono::duration<double,milli>(chrono::steady_clock::now()-a).count();
         waterTime+=step;peakStep=max(peakStep,step);
-        hub.tick(city);expansion.tick(city,s,networks,hub,eye);
+        hub.tick(city);expansion.tick(city,s,networks,hub,eye);climate.tick(city,expansion,networks,hub);
         if(extra&&i==0&&argc>3)for(int j=0;j<3;j++){
             auto &a=p.places.at(n+1000+j);auto &meter=d.lots.at(n+1000+j).meter;
             fprintf(stderr,"stop %d edge %d jobs %d staff %zu power %.2f water %.2f sewage %.2f eff %.2f\n",
@@ -128,6 +130,17 @@ int main(int argc,char **argv){
     auto section=metro::save(expansion,city);
     auto loadStart=chrono::steady_clock::now();
     assert(!section.empty()&&metro::restore(expansion,city,section)&&bank.total()==bank.initial);
+    double sectionTime=chrono::duration<double,milli>(chrono::steady_clock::now()-loadStart).count();
+    auto beginSave=chrono::steady_clock::now();
+    auto state=make_unique<projects::State>();state->graph=g;state->population=p;state->trafficSim=sim;state->district=d;
+    state->economy=bank;state->industry=market;state->zones=grid;state->response=hub;state->growth=expansion;
+    state->networks=networks;state->climate=climate;
+    auto captured=chrono::steady_clock::now();auto bytes=projects::encode(*state);auto encoded=chrono::steady_clock::now();
+    auto restored=projects::decode(bytes.data(),bytes.size());auto loaded=chrono::steady_clock::now();
+    assert(restored&&restored->population.activeCount==n&&restored->economy.total()==bank.initial);
+    getrusage(RUSAGE_SELF,&usage);
+    fprintf(stderr,"%d snapshot/encode/restore %.2f %.2f %.2f ms %zu bytes\n",n,chrono::duration<double,milli>(captured-beginSave).count(),
+        chrono::duration<double,milli>(encoded-captured).count(),chrono::duration<double,milli>(loaded-encoded).count(),bytes.size());
     printf("%d | %.1f | %ld | %d | %d | %d | %d | %d | %d | %.3f | %.3f | %.2f | %.2f | %.2f | %d | %.2f | %.2f | %zu | %zu | %.2f\n",
-        n,ms,usage.ru_maxrss,peakCalls,peakUnits,peak,trucks,orders,int(networks.net.nodes.size()),hub.dispatchMs,hub.routeMs,rebuild,waterTime,peakStep,market.totals.delivered,peakMinute,transitMs,peakRuns,section.size(),chrono::duration<double,milli>(chrono::steady_clock::now()-loadStart).count());
+        n,ms,usage.ru_maxrss,peakCalls,peakUnits,peak,trucks,orders,int(networks.net.nodes.size()),hub.dispatchMs,hub.routeMs,rebuild,waterTime,peakStep,market.totals.delivered,peakMinute,transitMs,peakRuns,section.size(),sectionTime);
 }
