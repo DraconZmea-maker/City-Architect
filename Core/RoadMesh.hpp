@@ -115,9 +115,17 @@ struct Geometry {
         }
         Path samples{line[0]};
         for(size_t i=1;i<line.size();i++){
-            V delta=line[i]-line[i-1];int n=max(1,int(ceilf(flat(delta)/1.7f)));
-            for(int j=1;j<=n;j++)samples.push_back(line[i-1]+delta*(float(j)/n));
+            V delta=line[i]-line[i-1];if(flat(delta)<.002f)continue;
+            int n=max(1,int(ceilf(flat(delta)/1.7f)));
+            bool grounded=fabsf(line[i].y-s.ground(line[i].x,line[i].z))<.03f&&
+                          fabsf(line[i-1].y-s.ground(line[i-1].x,line[i-1].z))<.03f;
+            for(int j=1;j<=n;j++){
+                V point=line[i-1]+delta*(float(j)/n);
+                if(grounded&&j<n)point.y=s.ground(point.x,point.z);
+                samples.push_back(point);
+            }
         }
+        if(samples.size()<2)return;
         vector<V> axes;
         vector<float> dist(samples.size());
         for(size_t i=0;i<samples.size();i++){

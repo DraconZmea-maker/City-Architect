@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/Catalogue.hpp"
 #include "../Core/ExpansionArchive.hpp"
 #include <cassert>
 inline void expansionTests(const ca::Surface &s){
@@ -14,6 +15,7 @@ inline void expansionTests(const ca::Surface &s){
     std::unordered_set<int> unique;
     for(auto &entry:m::directory(e)){
         assert(unique.insert(entry.code).second&&m::code(entry.plan)==entry.code&&entry.price>0);
+        auto pixels=m::thumbnail(entry.plan);assert(!m::categoryName(entry).empty()&&count_if(pixels.begin(),pixels.end(),[](auto n){return !!n;})>8);
         city::Placement p;p.choice=entry.plan;auto a=p.sample();
         city::Kit kit;kit.build(a,0);assert(!kit.parts[city::Block].empty());
         if(entry.plan.project>=0)assert(a.units(false)==m::list[entry.plan.project].jobs);

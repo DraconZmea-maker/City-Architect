@@ -21,6 +21,29 @@ struct Record {
 struct System {
     static constexpr float hours=.25f;
     Network net;
+    int lightPolicy=1,lightVersion=0;
+    float darkness=0;
+    unordered_set<Key> darkStreets;
+    unordered_map<Key,float> lit;
+    float streetDemand=0,streetPower=0;
+    float brightness(Key id)const{auto it=lit.find(id);return it==lit.end()?0:it->second;}
+    void drawLights(const road::Graph &g,District &d,vector<float> &given){
+        bool refresh=false;
+        for(int i=0;i<int(g.edges.size());i++){
+            auto &r=g.edges[i];if(!road::types[r.type].lights)continue;
+            float factor=darkStreets.count(r.uid)?0:lightPolicy==0?.58f:lightPolicy==2?1.35f:lightPolicy==3&&stats.minute%1440<300?.4f:1;
+            float need=darkness*factor*.093f*ceilf(road::metres(r.path)/32);
+            if(need<=0)continue;
+            if(given[i]<0){given[i]=0;streetDemand+=need;stats.demand[0]+=need;}
+            float quality=1;
+            float kw=net.draw(net.lighting[i],need-given[i],d,quality);
+            given[i]+=kw;streetPower+=kw;stats.served[0]+=kw;
+            float now=factor*given[i]/need;
+            if(fabsf(brightness(r.uid)-now)>.001f)refresh=true;
+            lit[r.uid]=now;
+        }
+        if(refresh)++lightVersion;
+    }
     vector<Run> runs;
     array<Cell,1024> terrain{};
     vector<Key> clients,plants,alerts;
@@ -159,7 +182,7 @@ struct System {
     void resetTool(){start.reset();end.reset();selection=-1;}
     void sync(const road::Graph &g,District &d,uint64_t version){
         if(!changed&&generation==d.generation&&version==topology)return;
-        inspection.clear();diagnosis.clear();net.build(g,d,runs);awaitingFlow=true;generation=d.generation;topology=version;changed=false;painted=-1;
+        lit.clear();++lightVersion;inspection.clear();diagnosis.clear();net.build(g,d,runs);awaitingFlow=true;generation=d.generation;topology=version;changed=false;painted=-1;
         clients.clear();plants.clear();alerts.clear();
         for(auto &it:net.ports){
             clients.push_back(it.first);
@@ -389,6 +412,9 @@ struct System {
         // mutually exclusive per interval, including on separate islands.
         stable_sort(clients.begin(),clients.end(),[&](Key a,Key b){return priority[tier(d.lots.at(a))]>priority[tier(d.lots.at(b))];});
         float unused=1;
+        vector<float> lampSupply(g.edges.size(),-1);
+        streetDemand=streetPower=0;
+        if(!lit.empty()){lit.clear();++lightVersion;}
         auto exportSurplus=[&](){
             if(!sell)return;
             for(int n:net.borders){
@@ -403,6 +429,7 @@ struct System {
             auto &m=d.lots.at(k).meter;
             m.got[0]=net.draw(net.ports.at(k).point[0],m.need[0],d,unused);
         }
+        if(darkness>0)drawLights(g,d,lampSupply);
         // Storage and diesel only cover unmet demand. Neither source can feed exports.
         for(int phase=0;phase<2;++phase){
             bool any=false;
@@ -441,6 +468,7 @@ struct System {
                     auto &m=d.lots.at(k).meter;
                     m.got[0]+=net.draw(net.ports.at(k).point[0],m.need[0]-m.got[0],d,unused);
                 }
+                if(darkness>0)drawLights(g,d,lampSupply);
                 float used=net.sources[id].used;stats.bought+=used;budget-=used;
             }
         }

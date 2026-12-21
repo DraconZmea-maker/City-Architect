@@ -22,7 +22,7 @@ struct Actors {
         V colors[]={{.77f,.145f,.09f},{.07f,.27f,.46f},{.78f,.8f,.83f},{.185f,.22f,.24f},
             {.24f,.49f,.42f},{.55f,.565f,.52f},{.96f,.92f,.8f},{.4f,.16f,.22f}};
         V paint=a.kind==Taxi?V{.98f,.62f,.04f}:colors[scramble(a.id+73)%8];
-        if(a.unit)paint=a.special>=19?(a.special==21?V{.99f,.72f,.06f}:a.special==23?V{.57f,.36f,.18f}:V{.12f,.62f,.78f}):a.special<5?V{.13f,.29f,.66f}:a.special<9?V{.95f,.95f,.91f}:a.special<14?V{.93f,.12f,.06f}:a.special<16?V{.95f,.53f,.07f}:a.special<18?V{.13f,.15f,.18f}:V{.26f,.58f,.29f};
+        if(a.unit)paint=a.special>=28?V{.98f,.54f,.06f}:a.special>=24?V{.87f,.12f,.07f}:a.special>=19?(a.special==21?V{.99f,.72f,.06f}:a.special==23?V{.57f,.36f,.18f}:V{.12f,.62f,.78f}):a.special<5?V{.13f,.29f,.66f}:a.special<9?V{.95f,.95f,.91f}:a.special<14?V{.93f,.12f,.06f}:a.special<16?V{.95f,.53f,.07f}:a.special<18?V{.13f,.15f,.18f}:V{.26f,.58f,.29f};
         V rubber{.035f,.042f,.05f},glass{.14f,.275f,.36f},chrome{.62f,.68f,.7f};
         float len=a.length(),w=a.kind==Bike?.57f:a.kind==Lorry?2.31f:a.kind==SUV?1.96f:a.kind==Compact?1.65f:1.81f;
         bool truck=a.kind==Lorry,bike=a.kind==Bike;
@@ -58,7 +58,7 @@ struct Actors {
                         part({.61f*j,1.72f+r*.59f,-len*.14f},{.58f,len*.69f,.58f},{.52f,.34f,.16f},0,city::Tube,0,pi/2);
                 }else{
                     V box=a.unit?paint:a.rig==7?V{.91f,.98f,1}:a.rig==4?V{.88f,.54f,.15f}:a.rig==3?paint:chrome;
-                    float h=a.special==15?.24f:a.rig==4?1.15f:a.rig==1?.88f:a.rig==3?2.63f:2.47f;
+                    float h=civic::towModel(a.special)?.24f:a.rig==4?1.15f:a.rig==1?.88f:a.rig==3?2.63f:2.47f;
                     if(semi)trailerFrame();
                     part({0,1.38f+h*.5f,-len*.14f},{w,h,len*.67f},box,9);
                     if(semi)face(a.p,a.heading);
@@ -77,20 +77,31 @@ struct Actors {
             float roof=truck?2.45f:height+(a.kind==Van?.97f:.86f);
             V stripe=a.special>=5&&a.special<=8?V{.91f,.08f,.1f}:V{.91f,.91f,.91f};
             part({0,.74f,0},{w*1.01f,.22f,len*.8f},stripe);
-            if(a.special<14){
+            if(a.special<14||(a.special>=24&&a.special<=27)){
                 for(float dx:{-.36f,.36f}){
                     bool lit=a.urgent&&((sinf(time*21)>0)==(dx>0));
                     part({dx,roof+.1f,truck?len*.35f:0},{.64f,.18f,.31f},dx>0?V{1,.05f,.015f}:V{.04f,.25f,1},lit?18:0);
                 }
             }
             if(a.special>=5&&a.special<9)part({0,roof+.05f,-.5f},{1,.1f,.33f},stripe);
-            if(a.special>=19){
+            if(a.special>=19&&a.special<=23){
                 for(float x:{-.54f,.54f})part({x,roof+.1f,0},{.35f,.2f,.3f},{1,.61f,.07f},17);
                 if(a.special>=22)part({0,2.4f,-1},{1.6f,1.25f,3.8f},chrome,0,city::Tube);
                 if(a.special==21)for(float x:{-.5f,.5f})part({x,roof+.18f,-.2f},{.12f,.12f,4.2f},chrome);
             }
             if(a.special==10)for(float x:{-.4f,.4f})part({x,3.98f,-.82f},{.16f,.19f,5.3f},chrome);
-            if(a.special==15&&a.loaded){
+            if(a.special==25||a.special==29){
+                part({0,2.6f,1},{.45f,3.8f,.46f},paint);
+                part({0,4.36f,-.5f},{.51f,.48f,3.5f},stripe);
+            }
+            if(a.special==11||a.special==24||a.special==26||a.special==27){
+                float scale=a.special==24?.69f:a.special==27?1.14f:1;
+                part({0,3.69f,-.92f},{1.6f*scale,.45f,3.6f*scale},a.special==26?stripe:chrome);
+            }
+            if(a.special==28||a.special==30)
+                for(float x:{-.7f,.7f})part({x,1,-2},{.21f,a.special==30?1.4f:.74f,3.5f},paint);
+            if(a.special==31)part({0,1.37f,-.9f},{2,.7f,3},stripe);
+            if(civic::towModel(a.special)&&a.loaded){
                 part({0,1.99f,-1},{1.81f,.82f,4.35f},chrome);
                 part({0,2.64f,-1},{1.6f,.63f,2.29f},glass);
             }
@@ -125,6 +136,16 @@ struct Actors {
     }
     void person(const Agent &a,int lod,bool animate,float time){
         face(a.p,a.heading);
+        if(a.doorstep()&&!lod){
+            float remaining=a.step==Entering?a.connector.length()-a.distance:a.distance;
+            if(remaining<1.6f){
+                V entrance=a.connector.pos(a.step==Entering?a.connector.length():0);
+                face(entrance,a.heading*(a.step==Entering?1.f:-1.f));
+                float slide=.52f*(1-smooth(.2f,1.6f,remaining));
+                for(float s:{-1.f,1.f})part({s*(.33f+slide),1.14f,-.08f},{.62f,2.24f,.08f},{.16f,.34f,.45f});
+                face(a.p,a.heading);
+            }
+        }
         float scale=.90f+.026f*(a.id%8);
         V tops[]={{.96f,.51f,.16f},{.21f,.44f,.66f},{.3f,.6f,.4f},{.82f,.26f,.245f},{.85f,.84f,.73f},{.18f,.195f,.216f}};
         V top=tops[a.id%6],pants=tops[(a.id+3)%6]*.52f;

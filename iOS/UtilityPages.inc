@@ -36,7 +36,7 @@
             }
             note(@"Для солнечной фермы выделите площадь в меню «Территории». Внешний энергоузел ставится у края карты.");
             note(@"Энергия из отходов и коммунальные службы");
-            for(int i=ca::civic::depotStart-1;i<ca::civic::count;i++){
+            for(int i=ca::civic::depotStart-1;i<ca::civic::depotEnd;i++){
                 auto &c=ca::civic::catalog[i];
                 button([NSString stringWithFormat:@"%@ · %d ₽",str(c.name),c.price*e.factor()/100],450+i);y+=46;
             }

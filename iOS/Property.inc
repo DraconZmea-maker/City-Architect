@@ -93,7 +93,7 @@
     int stamp=(a.roadUID?0:10000)+int(a.phase)*1000+int(a.progress*100)+100*a.level;
     if(complete)stamp+=20000*((engine->networks.last+1)%10000);
     if(shownPhase==stamp&&!a.design.parking)return;
-    shownPhase=stamp;propertyPanel.hidden=NO;
+    shownPhase=stamp;propertyPanel.hidden=NO;[self hidePins];
     auto str=[](const char *v){return [NSString stringWithUTF8String:v];};
     propertyName.text=[NSString stringWithFormat:@"«%@» · %llu",str(ca::city::series[a.style]),(unsigned long long)(inspected%10000)];
     if(a.design.project>=0)propertyName.text=str(ca::metro::list[a.design.project].name);
@@ -105,6 +105,10 @@
     if(!complete)state=[NSString stringWithFormat:@"%@ · %d%%",state,int(a.progress*100)];
     NSString *capacity=a.units(true)?[NSString stringWithFormat:@"Жильё до %d чел.",a.units(true)]:@"";
     if(a.units(false))capacity=[capacity stringByAppendingFormat:@"%@%d раб. мест",capacity.length?@" · ":@"До ",a.units(false)];
+    if(complete){
+        int inside=0;for(auto &person:engine->population.people)inside+=person.id&&!person.moving&&person.where==inspected;
+        capacity=[capacity stringByAppendingFormat:@" · Внутри %d",inside];
+    }
     BOOL access=a.roadUID!=0;
     if(a.design.parking){
         int total=0,assigned=0,present=0;

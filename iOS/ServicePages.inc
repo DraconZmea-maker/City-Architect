@@ -51,6 +51,25 @@
             row(@"Свободные койки / всего",[NSString stringWithFormat:@"%d / %d",bedCount-usedBeds,bedCount]);
             if(poorStock)nrow(@"Больниц без полного запаса",poorStock);
             row(@"Пожары / здания с повреждениями",[NSString stringWithFormat:@"%d / %d",fire,damaged]);
+            int fireIdle=0,fireBusy=0,towIdle=0,towBusy=0,wet=0,stands=0,stored=0;
+            auto cityWorld=engine->civicWorld();
+            for(auto &it:s.units){
+                auto &u=it.second;if(!s.posts.count(u.base))continue;
+                auto &f=s.posts.at(u.base);auto role=cs::catalog[f.type].role;
+                if(u.stage==cs::Idle&&(u.slot>=f.available||u.condition<15))continue;
+                if(role==cs::Engine)++(u.stage==cs::Idle?fireIdle:fireBusy);
+                if(cs::Dispatch::suitable(cs::Tow,role))++(u.stage==cs::Idle?towIdle:towBusy);
+            }
+            for(auto &it:s.posts)if(cs::Dispatch::suitable(cs::Tow,cs::catalog[it.second.type].role))stored+=it.second.used;
+            for(auto &it:engine->district.lots)if(s.hydrant(cityWorld,it.first)){++stands;wet+=s.pressure(cityWorld,it.first);}
+            row(@"Гидранты с напором / всего",[NSString stringWithFormat:@"%d / %d",wet,stands]);
+            row(@"Пожарные · свободно / занято",[NSString stringWithFormat:@"%d / %d",fireIdle,fireBusy]);
+            nrow(@"Потушено",s.extinguished);
+            if(s.fireTrips)nrow(@"Среднее прибытие пожарных, мин",s.fireTravel/s.fireTrips);
+            if(s.extinguished)nrow(@"Среднее тушение, мин",s.attackMinutes/s.extinguished);
+            row(@"Эвакуаторы · свободно / занято",[NSString stringWithFormat:@"%d / %d",towIdle,towBusy]);
+            nrow(@"Доставлено на стоянку",s.towed);nrow(@"Хранятся на стоянке",stored);
+            if(s.towed)nrow(@"До разгрузки, мин",s.towMinutes/s.towed);
             row(@"Задержаны / дорожные ограничения",[NSString stringWithFormat:@"%d / %d",held,blocked]);
             row(@"Похоронные заявки / места",[NSString stringWithFormat:@"%d / %d",dead,burial]);
             note(@"Службы · коснитесь категории для выбора учреждения");
@@ -88,6 +107,13 @@
                 ++shown;
                 button([NSString stringWithFormat:@"№%u   %@ · %@ · риск %d",c.id,CAString(c.name()),CAString(cs::states[c.state]),c.severity],1000+c.id);y+=43;
                 note([NSString stringWithFormat:@"%@ · %.0f, %.0f м · до прибытия %d мин · на месте %d из %d",date(c.time),c.pos.x,c.pos.z,(c.first<0?(c.end?c.end:p.minute):c.first)-c.time,c.arrived,c.responders]);
+                if(c.fire>0){
+                    note([NSString stringWithFormat:@"Интенсивность %.1f · %.0f м² · вода %.2f м³ · машин %d / %d",c.fire,c.area(),c.waterUsed,c.assigned[cs::Fight],c.need[cs::Fight]]);
+                    if(c.assigned[cs::Fight]<3){button(@"Направить пожарный расчёт",-int(c.id));y+=46;}
+                }
+                if(c.live()&&c.need[cs::Tow]>c.done[cs::Tow]+c.assigned[cs::Tow]){
+                    button(@"Вызвать эвакуатор",-int(c.id));y+=46;
+                }
                 NSMutableArray *teams=[NSMutableArray array];
                 NSArray *rolesLocal=@[@"Полиция",@"Медики",@"Пожарные",@"Спасатели",@"Эвакуатор",@"Мусоровоз",@"Бюро",@"Ремонт"];
                 for(int j=0;j<cs::Tasks;j++)if(c.need[j])[teams addObject:rolesLocal[j]];
@@ -115,7 +141,7 @@
             note(@"Нулевая интенсивность сохраняет жизненный цикл, ремонт и сбор отходов.");
             button(@"Бюджет и финансирование служб",103);y+=46;
         }else if(financeTab==30){
-            for(int i=0;i<14;i++){button(str(cs::maps[i]),400+i,12+301*(i%2),294);if(i%2)y+=46;}
+            for(int i=0;i<16;i++){button(str(cs::maps[i]),400+i,12+301*(i%2),294);if(i%2)y+=46;}
             note(@"Покрытие учитывает направление полос, задержки в пути и работающие базы.");
         }else if(s.posts.count(postKey)&&engine->district.lots.count(postKey)){
             auto &post=s.posts.at(postKey);auto &v=cs::catalog[post.type];auto &b=engine->district.lots.at(postKey);

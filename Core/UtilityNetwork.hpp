@@ -52,6 +52,7 @@ struct Network {
     vector<Arc> arcs;
     unordered_map<Key,Connection> ports;
     vector<int> borders;
+    vector<int> lighting;
     vector<Feed> sources;
     vector<int> parent,marked,queue,component;
     vector<double> supplyLeft;
@@ -103,6 +104,7 @@ struct Network {
     void build(const road::Graph &g,const District &d,const vector<Run> &runs){
         *this=Network{};
         unordered_map<Key,int> index;
+        lighting.assign(g.edges.size(),-1);
         vector<array<vector<int>,3>> track(g.edges.size());
         for(int i=0;i<int(g.edges.size());i++){
             auto &e=g.edges[i];index[e.uid]=i;
@@ -112,6 +114,7 @@ struct Network {
                 V v=j==0?e.path.front():j==steps?e.path.back():road::atDistance(e.path,length*j/steps);
                 for(int c=0;c<3;c++)if(e.services&(1u<<c)){
                     int n=node(v,c);auto &t=track[i][c];
+                    if(!c&&j==steps/2)lighting[i]=n;
                     if(j)link(t.back(),n,lines[c==0?Cable:c==1?Pipe:Sewer].cap,-1,i);
                     t.push_back(n);
                 }

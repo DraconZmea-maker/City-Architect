@@ -190,7 +190,7 @@ float paint(float dist,float width,float aa){
 }
 fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
                           depth2d<float> sm [[texture(0)]],device const float4 *lights [[buffer(2)]],
-                          constant float2 &traffic [[buffer(3)]],texture2d<float> mineral [[texture(3)]],sampler detailSampler [[sampler(0)]]){
+                          constant float4 &traffic [[buffer(3)]],texture2d<float> mineral [[texture(3)]],sampler detailSampler [[sampler(0)]]){
     float x=in.tag.x,y=in.tag.y,a=abs(x);
     int mat=int(in.tag.z+.5),type=int(in.tag.w+.5);
     float w=in.section.x,m=in.section.y,lane=in.section.z;
@@ -288,7 +288,7 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
         color=mix(color,loadColor,.69);
     }
     if(mat==10)color+=.14*(1-f.sun.w);
-    if(mat==6)color=mix(float3(1.35,1.18,.72),color,f.sun.w);
+    if(mat==6)color=mix(color,float3(1.35,1.18,.72),saturate((1-f.sun.w)*traffic.z));
     if(in.section.w!=0){
         float3 accent=in.section.w<0?float3(1,.212,.14):float3(.1,1,.37);
         color=mix(color,accent,(mat==8||mat==9||a>=w-.22)?.87:.37);

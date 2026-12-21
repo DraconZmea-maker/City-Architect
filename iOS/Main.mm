@@ -29,7 +29,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     child.frame=CGRectMake(x,y,w,h);[parent addSubview:child];
 }
 #include "RoadIcons.hpp"
-@interface Atlas : UIViewController<MTKViewDelegate,UIGestureRecognizerDelegate>
+@interface Atlas : UIViewController<MTKViewDelegate,UIGestureRecognizerDelegate,UICollectionViewDataSource,UICollectionViewDelegate>
 @end
 @implementation Atlas {
     std::unique_ptr<ca::Renderer> engine;
@@ -102,12 +102,20 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     uint64_t inspected;
     int shownPhase;
     UIButton *buildEntry,*flowEntry,*placeConfirm;
-    UIScrollView *modelList;
+    UICollectionView *modelList;
+    std::vector<ca::metro::Entry> shelfEntries;
+    UIButton *shelfCategory,*shelfFilter,*shelfMode,*paintChoice,*placeChoice;
+    UILabel *shelfEmpty;
+    UIView *shelfBar;
+    UITextField *shelfSearch;
+    NSString *selectedCategory;
+    int shelfRule;
+    NSCache<NSNumber*,UIImage*> *thumbnails;
     UIView *modelDetail,*placePanel,*flowPanel,*flowSettings;
     UISegmentedControl *toneControl;
     UILabel *modelTitle,*modelInfo,*galleryHint,*placeHint,*flowStats,*flowHint;
     NSMutableArray<UILabel *> *flowValues;
-    NSMutableArray<UIButton *> *modelItems;
+
     UITapGestureRecognizer *extraTap;
     double lastTrace;
     UIView *roadPanel,*catalog,*snaps;
@@ -324,7 +332,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(cityTool){inspectTap.enabled=YES;tools.hidden=roadEntry.hidden=zoneEntry.hidden=servicesEntry.hidden=utilityEntry.hidden=buildEntry.hidden=flowEntry.hidden=distanceText.hidden=YES;}
     layerText.hidden=lifeBar.hidden||(!engine->economy.layer&&!engine->industry.layer&&!engine->networks.layer&&!engine->response.layer&&!engine->growth.layer);
     payerButton.hidden=hide||!engine->placement.active;
-    noticeText.hidden=YES;
+    noticeText.hidden=YES;[self hidePins];
     [self refreshCensus];[self updateCash];
     canvas.preferredFramesPerSecond=hide?30:frameLimit;
     measureStart=0;frames=0;
@@ -423,6 +431,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(self.presentedViewController||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     if(now>nextTone){nextTone=now+.2;[self ambientAudio];}
     bool drew=engine->render(view,dt);engine->clock.running=running;
+    [self updatePins];
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];
     if(!measureStart)measureStart=now;
@@ -458,7 +467,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         UIButtonConfiguration *c=sunButton.configuration;
         c.image=[UIImage systemImageNamed:minute>=360&&minute<1080?@"sun.max.fill":@"moon.stars.fill"];sunButton.configuration=c;
     }
-    [self updatePins];
+
     int dist=int(engine->camera.distance);
     if(distanceText.tag!=dist){
         distanceText.tag=dist;distanceText.text=[NSString stringWithFormat:@"Дистанция  %d м",dist];
@@ -474,6 +483,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 #include "Census.inc"
 #include "Property.inc"
 #include "Flow.inc"
+#include "Shelf.inc"
 #include "Catalogue.inc"
 @end
 

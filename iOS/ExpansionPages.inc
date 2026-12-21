@@ -26,47 +26,6 @@
                 note(@"Следующие открытия");
                 for(auto &item:ex::directory(e))if(item.level==e.level+1)rub(str(item.name.c_str()),item.price);
             }
-        }else if(financeTab==33){
-            btn(cityQuery.length?cityQuery:@"Поиск",1,12,164,@"magnifyingglass");
-            btn((@[@"Порядок",@"Цена",@"Размер",@"Вместимость"])[citySort],2,181,144);
-            btn((@[@"Все",@"Избранное",@"Недавние"])[cityShelf],4,330,141);
-            btn(@"Сброс",20,476,132);y+=47;
-            btn([NSString stringWithFormat:@"Плотность · %@",(@[@"любая",@"низкая",@"средняя",@"высокая"])[cityDensity]],3,12,280);
-            btn(cityGroup?@"Все категории":@"Категории ниже",10000,300,308);y+=47;
-            if(!cityGroup){
-                NSMutableArray *names=[@[@"Жильё",@"Торговля",@"Заводы",@"Офисы",@"Смешанные",@"Парковки",@"Производство",@"Энергия",@"Вода",@"Канализация"] mutableCopy];
-                for(auto name:ca::civic::names)[names addObject:str(name)];
-                for(auto name:ex::sections)[names addObject:str(name)];
-                if(!cityQuery.length&&!cityShelf){
-                    for(int i=0;i<int(names.count);i++){btn(names[i],10001+i,12+200*(i%3),195);if(i%3==2)y+=47;}
-                    if(names.count%3)y+=47;
-                }
-            }else if(cityGroup==1){
-                NSArray *types=@[@"Частные",@"Коттеджи",@"Таунхаусы",@"Малоэтажные",@"Среднеэтажные",@"Высотные",@"Небоскрёбы",@"Все"];
-                for(int i=0;i<8;i++){btn(types[i],9000+(i+1)%8,12+150*(i%4),146);if(i%4==3)y+=47;}
-            }
-            auto entries=ex::directory(e);
-            std::stable_sort(entries.begin(),entries.end(),[&](auto &a,auto &b){
-                if(citySort==1)return a.price<b.price;
-                if(citySort==2)return a.size<b.size;
-                if(citySort==3)return a.capacity>b.capacity;
-                if(cityShelf==2)return [recentIDs indexOfObject:@(a.code)]<[recentIDs indexOfObject:@(b.code)];
-                return a.section<b.section;
-            });
-            int found=0;
-            for(auto &v:entries){
-                if(cityGroup&&v.section!=cityGroup)continue;
-                if(cityFilter&&v.section==1){int sub[]={1,1,2,3,4,5,6,7,5};if(sub[v.plan.model/4]!=cityFilter)continue;}
-                if(cityDensity&&cityDensity!=v.density)continue;
-                NSString *title=str(v.name.c_str());BOOL star=[starIDs containsObject:@(v.code)];
-                if(cityQuery.length&&![title localizedCaseInsensitiveContainsString:cityQuery])continue;
-                if(cityShelf==1&&!star)continue;
-                if(cityShelf==2&&![recentIDs containsObject:@(v.code)])continue;
-                NSString *symbol=e.open(v.level)?v.section==1?@"house.fill":v.section==20?@"graduationcap.fill":v.section>=24&&v.section<=30?@"tram.fill":@"building.2.fill":@"lock.fill";
-                btn([NSString stringWithFormat:@"%@ · %lld ₽ · ур. %d",title,v.price,v.level],50000+v.code,12,540,symbol);
-                btn(nil,60000+v.code,558,49,star?@"star.fill":@"star");y+=47;++found;
-            }
-            if(!found)note(@"Нет совпадений. Сбросьте фильтры или уточните запрос.");
         }else if(financeTab==34){
             num(@"Учащиеся",x.enrolled);num(@"Не получили место",x.missed);num(@"Выпускники",x.graduates);
             int grades[7]={};for(auto &q:p.people)if(q.id)++grades[q.education];

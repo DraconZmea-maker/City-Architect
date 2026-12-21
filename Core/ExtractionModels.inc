@@ -1,5 +1,16 @@
         // Specialised production is keyed by recipe, including auto-grown districts.
         int resource=a.design.recipe>=0?a.design.recipe:a.production.recipe;
+        if(a.industrial()&&resource==11){
+            add(0,.01f,0,width-.3f,.08f,depth-.3f,gray,Concrete);
+            add(-.18f*width,.1f,2,.52f*width,4,.54f*depth,wood,Timber);
+            add(-.18f*width,4.1f,2,.56f*width,2,.59f*depth,iron,Roof,Gable);
+            add(-.18f*width,.12f,2-.27f*depth,4,3,.18f,coal,Door);
+            add(-.32f*width,4,4,1.8f,6,1.8f,white,Sheet,Tube);
+            for(int j=0;j<4;j++)for(int k=0;k<4-j;k++)
+                add(width*.28f,.1f+j*.52f,1+k*.8f+j*.4f,width*.31f,.52f,.76f,wood,Timber);
+            for(int j=0;j<5;j++)add(width*.29f,.1f,-4-j*.57f,width*.33f,.46f,.48f,amber,Timber);
+            return;
+        }
         if(a.industrial()&&resource>=0&&resource<=10){
             float X=width/24,Z=depth/24,S=min(X,Z);
             auto put=[&](float x,float y,float dz,float sx,float sy,float sz,V c,Finish m=Solid,Shape shape=Block){

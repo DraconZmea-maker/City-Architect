@@ -47,24 +47,35 @@ inline constexpr Facility catalog[]={
     {"Управление коммунальных работ",Rescue,Salvage,67000,18,6,0,4},
     {"Служба электросетей",Rescue,Salvage,26000,8,3,0,2},
     {"Служба водопровода",Rescue,Salvage,24000,7,3,0,2},
-    {"Служба канализации",Rescue,Salvage,31000,9,3,0,3}
+    {"Служба канализации",Rescue,Salvage,31000,9,3,0,3},
+    {"Спецчасть «Стрела»",Fire,Engine,96000,18,4,0,5},
+    {"Малая служба эвакуации",Road,Towing,14500,3,1,2,1},
+    {"Эвакуационный центр «Магистраль»",Road,Towing,92000,18,8,12,5},
+    {"Штрафстоянка «Контур»",Road,Pound,54000,9,2,52,3},
+    {"Центр техпомощи «Старт»",Road,Towing,42000,8,3,6,4}
 };
 inline constexpr int count=sizeof(catalog)/sizeof(*catalog);
 inline constexpr int funds[]={6,5,15,7,8,9,16,11,17};
-constexpr int depotStart=count-5;
-inline int budget(int type){return type>=depotStart+2?2+type-depotStart-2:funds[catalog[type].branch];}
-inline constexpr const char *vehicles[]={"Патруль","Внедорожник полиции","Дорожный патруль","Фургон полиции","Автозак","Скорая помощь","Реанимобиль","Медицинский микроавтобус","Перевозка пациентов","Автоцистерна","Автолестница","Тяжёлая цистерна","Спасательный автомобиль","Командный автомобиль","Дорожная мастерская","Эвакуатор","Катафалк","Спецфургон","Мусоровоз","Аварийный фургон","Ремонтный грузовик","Электрики","Водоканал","Илосос"};
+constexpr int depotStart=38,depotEnd=43;
+inline bool repairDepot(int type){return type>=depotStart&&type<depotEnd;}
+inline float tank(int m){return m==11||m==27?9.f:m==24?3.f:m==9||m==26?6.f:4.f;}
+inline bool towModel(int m){return m==15||(m>=28&&m<=31);}
+inline int budget(int type){return repairDepot(type)&&type>=depotStart+2?2+type-depotStart-2:funds[catalog[type].branch];}
+inline constexpr const char *vehicles[]={"Патруль","Внедорожник полиции","Дорожный патруль","Фургон полиции","Автозак","Скорая помощь","Реанимобиль","Медицинский микроавтобус","Перевозка пациентов","Автоцистерна","Автолестница","Тяжёлая цистерна","Спасательный автомобиль","Командный автомобиль","Дорожная мастерская","Эвакуатор","Катафалк","Спецфургон","Мусоровоз","Аварийный фургон","Ремонтный грузовик","Электрики","Водоканал","Илосос","Малая цистерна","Автоподъёмник","Пенное тушение","Промышленная цистерна","Частичная погрузка","Эвакуатор с краном","Тяжёлый эвакуатор","Техпомощь"};
 inline int model(int type,int i){
-    if(type>=depotStart)return 19+type-depotStart;
+    if(repairDepot(type))return 19+type-depotStart;
     auto &s=catalog[type];
     switch(s.branch){
         case Police:return s.role==Highway?2:i%3==2?3:i%3;
         case Prison:return 4;
         case Medicine:return s.role==Clinic?7+i%2:5+i%2;
         case Medic:return 5+i%2;
-        case Fire:return 9+i%5;
+        case Fire:{
+            constexpr int fleet[][8]={{24},{9,10,11},{11,10,25,9,12,13},{27,26,11,9},{9,11,10,25,26,27,12,13},{12,25,10,11}};
+            return fleet[type==43?5:type-14][i];
+        }
         case Rescue:return 12;
-        case Road:return s.role==Workshop?14:15;
+        case Road:return s.role==Workshop?14:type==47?31:type==45&&i==0?30:i%4==0?15:27+i%4;
         case Funeral:return 16+i%2;
         default:return 18;
     }

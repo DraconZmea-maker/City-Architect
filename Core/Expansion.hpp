@@ -267,7 +267,7 @@ struct Expansion {
             auto &c=it.second;
             if(c.type==civic::Crime)incidents[c.site]=7;
             if(c.type==civic::Sickness||c.type==civic::Injury)incidents[c.site]=6;
-            if(c.type>=civic::HouseFire&&c.type<=civic::CarFire)incidents[c.site]=5;
+            if(c.fire>0)incidents[c.site]=5;
         }
         for(auto &item:sites){
             Key k=item.first;auto &m=item.second;

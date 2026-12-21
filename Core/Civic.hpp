@@ -18,8 +18,8 @@ constexpr const char *crimes[]={"Кража","Грабёж","Вандализм"
 constexpr const char *illness[]={"Лёгкое заболевание","Инфекция","Хроническое состояние","Возрастное заболевание","Загрязнение","Качество воды","Травма"};
 constexpr const char *states[]={"Ожидает экипаж","В пути","На месте","Перевозка","Обслуживание","Завершено","Не обслужено"};
 constexpr const char *stages[]={"На базе","К вызову","На месте","Перевозка","На базу"};
-constexpr const char *reasons[]={"","Нет свободного экипажа","Нет маршрута","Нет свободных мест","Нужны медматериалы","Ожидание воды","Недостаточно средств","Объект недоступен","Экипаж занят","Нет электропитания"};
-constexpr const char *maps[]={"Обычный вид","Доступность полиции","Преступность","Доступность врачей","Здоровье","Пожарная охрана","Риск пожара","Спасатели","Активные вызовы","Состояние дорог","ДТП","Похоронные службы","Отходы","Санитария"};
+constexpr const char *reasons[]={"","Нет свободного экипажа","Нет маршрута","Нет свободных мест","Нужны медматериалы","Ожидание воды","Недостаточно средств","Объект недоступен","Экипаж занят","Нет электропитания","Нет пожарной части","Нет работников","Нет автомобильного доступа","Отключено финансирование","Не хватает пожарных машин","Недостаточное давление"};
+constexpr const char *maps[]={"Обычный вид","Доступность полиции","Преступность","Доступность врачей","Здоровье","Пожарная охрана","Риск пожара","Спасатели","Активные вызовы","Состояние дорог","ДТП","Похоронные службы","Отходы","Санитария","Гидранты с водой","Активные пожары"};
 struct Post {
     int type=0,fleet=0,limit=0,staff=0,available=0,used=0,reserved=0,served=0,visits=0;
     float efficiency=0,battery=0,carry=0,residue=0;
@@ -40,6 +40,9 @@ struct Incident {
     int need[Tasks]{},assigned[Tasks]{},done[Tasks]{};
     int arrived=0,responders=0;
     float fire=0;
+    float waterUsed=0;
+    int attack=-1,out=-1,fireArrival=-1;
+    float area()const{return fire*(type==CarFire?.16f:type==FactoryFire?2.f:1.f);}
     bool spread=false;
     const char *name()const{return type==Crime?crimes[detail]:type==Sickness?illness[detail]:titles[type];}
     bool live()const{return state<Closed;}
@@ -54,6 +57,19 @@ struct World {
     Agent *agent(Id id)const{for(auto &a:sim.agents)if(a.id==id&&a.step!=traffic::Done)return &a;return nullptr;}
 };
 struct Dispatch {
+    int extinguished=0,fireTrips=0,towed=0;
+    long long attackMinutes=0,fireTravel=0,towMinutes=0;
+    map<Key,int> hydrants; // 0 off, 1 surface, 2 underground. Default on urban frontages.
+    int hydrant(World w,Key k)const{
+        auto i=hydrants.find(k);if(i!=hydrants.end())return i->second;
+        auto it=w.sim.net.lookup.find(w.d.lots.at(k).roadUID);
+        return it!=w.sim.net.lookup.end()&&w.g.edges[it->second].type<=3?1:0;
+    }
+    bool pressure(World w,Key k)const{
+        if(!k||!w.d.lots.count(k))return false;
+        auto &m=w.d.lots.at(k).meter;
+        return hydrant(w,k)&&m.got[1]>0&&m.pressure>=3;
+    }
     map<Key,Post> posts;
     map<Id,Unit> units;
     map<Id,Incident> calls;
@@ -126,7 +142,7 @@ struct Dispatch {
             if(t<0||posts.count(it.first))continue;
             auto &f=posts[it.first];auto &v=catalog[t];f.type=t;f.limit=f.fleet=v.fleet;
             for(int i=0;i<f.fleet;++i){
-                auto &u=units[++vehicle];u.id=vehicle;u.base=it.first;u.slot=i;u.model=model(t,i);
+                auto &u=units[++vehicle];u.id=vehicle;u.base=it.first;u.slot=i;u.model=model(t,i);if(v.branch==Fire)u.water=tank(u.model);
             }
         }
         for(auto it=land.begin();it!=land.end();)if(!w.p.places.count(it->first))it=land.erase(it);else ++it;
@@ -151,6 +167,10 @@ struct Dispatch {
         if(hourly&&v.branch<=Rescue&&power>=.99f&&budget>0&&f.battery<3&&w.e.spend(15,money::PublicCare,k)){f.battery+=1;f.cost+=15;}
         if(power<.5f&&f.battery>=1){power=.7f;if(hourly)f.battery-=1;}
         f.efficiency=m.enabled&&b.roadUID&&f.staff?min(1.f,budget*min(1.f,.5f+float(f.staff)/v.jobs)*power*(.35f+.65f*min(m.ratio(1),m.ratio(2)))):0;
+        // Engines carry their own pump and water. A dry station can dispatch,
+        // but cannot replenish a tank until supply returns.
+        if(v.branch==Fire&&m.enabled&&b.roadUID&&f.staff&&power>0)
+            f.efficiency=min(1.5f,budget*(.55f+.45f*float(f.staff)/v.jobs)*power);
         if(w.p.expanded&&employees)f.efficiency*=.75f+.25f*trained/employees;
         f.available=min({f.limit,f.staff,int(ceilf(f.efficiency*f.fleet))});
         if(!hourly||!m.enabled)return;
@@ -285,11 +305,17 @@ struct Dispatch {
             }
         }
         float score=1.e20f;Unit *winner=nullptr;life::Journey best;
-        c.why=1;
+        c.why=task==Fight?10:1;
+        if(task==Fight&&c.site&&!w.d.lots.at(c.site).roadUID){c.why=12;return;}
         for(auto &it:posts){
             auto &f=it.second;auto &v=catalog[f.type];
-            if(!f.available||!suitable(task,v.role))continue;
-            if(f.type>=depotStart){
+            if(!suitable(task,v.role))continue;
+            if(task==Fight&&c.why==10){
+                auto &b=w.d.lots.at(it.first);
+                c.why=!b.roadUID?12:!w.e.fund[budgetIndex(f)]||!b.meter.funding?13:!f.staff?11:!b.meter.ratio(0)&&!f.battery?9:1;
+            }
+            if(!f.available)continue;
+            if(repairDepot(f.type)){
                 if(c.type!=UtilityFault)continue;
                 int channel=w.d.lots.at(c.site).meter.fault;
                 if(f.type>=depotStart+2&&channel!=f.type-depotStart-1)continue;
@@ -297,7 +323,18 @@ struct Dispatch {
             Unit *idle=nullptr;int busy=0;
             for(auto &entry:units){
                 auto &u=entry.second;if(u.base!=it.first||u.slot>=f.available)continue;
-                if(u.stage!=Idle)++busy;else if(!idle&&u.condition>=15)idle=&u;
+                if(u.stage!=Idle){++busy;continue;}
+                if(u.condition<15)continue;
+                if(task==Fight&&u.water<min(1.5f,.06f+c.fire*.035f)&&!pressure(w,c.site)){
+                    c.why=c.site&&w.d.lots.at(c.site).meter.got[1]>0?15:5;continue;
+                }
+                auto fit=[&](const Unit &v){
+                    if(task==Tow)return int(c.type==Breakdown?v.model==31:c.severity==3?v.model==30:v.model==15);
+                    if(task!=Fight)return 0;
+                    bool high=c.site&&w.d.lots.at(c.site).floors()>9;
+                    return int(high?(v.model==10||v.model==25):c.type==FactoryFire?(v.model==26||v.model==27):v.model==9||v.model==11);
+                };
+                if(!idle||fit(u)>fit(*idle))idle=&u;
             }
             if(!idle)continue;
             if(task==Fight&&idle->water<=0&&w.d.lots.at(it.first).meter.got[1]<=0&&(!c.site||land[c.site].hydrant<.06f)){c.why=5;continue;}
@@ -305,20 +342,29 @@ struct Dispatch {
             auto trip=route(w,it.first,{},c.site,c.pos,0,c.road);
             if(!trip){c.why=2;continue;}
             float rank=trip.seconds+busy*35.f/f.available+(1-f.efficiency)*50;
-            if(f.type>=depotStart)rank*=.55f;
+            if(repairDepot(f.type))rank*=.55f;
             if(v.role==Highway&&c.type==Crash)rank*=.65f;
             if(rank<score){score=rank;winner=idle;best=std::move(trip);}
         }
         if(!winner)return;
         auto &u=*winner;bool urgent=task<=Help&&c.type!=Beat;
         auto &lane=w.sim.net.lanes[best.to.track];
-        if(c.vehicle)best.to.d=max(2.f,best.to.d-12.f-c.responders*9.f);
+        if(c.vehicle)best.to.d=max(2.f,best.to.d-12.f-min(3,c.responders)*9.f);
         auto stop=curb(w,best,c.responders);
         best.to.d=clamp(lane.project(stop),2.f,lane.length()-2);
         if(best.from.track==best.to.track&&best.to.d<=best.from.d+1){c.why=2;return;}
         if(!drive(w,u,best,stop,Outbound,urgent)){c.why=8;return;}
         u.call=c.id;u.task=task;u.target=c.site;
         ++c.assigned[task];++c.responders;c.state=Assigned;c.why=0;
+    }
+    bool request(World w,Id id,int task){
+        auto it=calls.find(id);if(it==calls.end())return false;
+        auto &c=it->second;
+        if((task==Fight&&(c.fire<=0||c.assigned[Fight]>=3))||
+           (task==Tow&&c.need[Tow]<=c.assigned[Tow]+c.done[Tow]))return false;
+        int n=c.assigned[task];assign(w,c,task);
+        if(n==c.assigned[task])return false;
+        c.need[task]=max(c.need[task],c.assigned[task]+c.done[task]);return true;
     }
     void complete(World w,Incident &c,int task){
         ++c.done[task];--c.assigned[task];
@@ -406,14 +452,34 @@ struct Dispatch {
     map<Id,vector<Id>> pickups;
     void work(World w,Unit &u,Incident &c){
         auto &f=posts.at(u.base);auto &spec=catalog[f.type];
-        if(f.efficiency<=0){c.why=9;return;}
+        if(u.task==Fight&&c.fire<=0){
+            if(w.now()<c.out+3)return;
+            complete(w,c,Fight);++f.served;home(w,u,c.site,c.pos,c.road);return;
+        }
+        if(f.efficiency<=0){
+            c.why=f.staff?9:11;
+            if(u.task==Fight){--c.assigned[Fight];home(w,u,c.site,c.pos,c.road);}
+            return;
+        }
         if(u.task==Fight&&c.fire>0){
-            bool hydrant=c.site&&land[c.site].hydrant>=.06f;
-            if(u.water<=0&&!hydrant){
+            if(w.now()<u.due)return;
+            bool hydrant=pressure(w,c.site)&&land[c.site].hydrant>=.06f;
+            if(u.water<.05999f&&!hydrant){
                 c.why=5;--c.assigned[Fight];home(w,u,c.site,c.pos,c.road);return;
             }
             if(hydrant)land[c.site].hydrant-=.06f;else u.water=max(0.f,u.water-.06f);
-            c.fire=max(0.f,c.fire-(1.4f+spec.rate)*f.efficiency);return;
+            if(c.attack<0)c.attack=w.now();
+            c.waterUsed+=.06f;
+            float boost=(u.model==26||u.model==27)&&c.type==FactoryFire?1.55f:
+                (u.model==10||u.model==25)&&c.site&&w.d.lots.at(c.site).floors()>9?1.5f:1.f;
+            c.fire=max(0.f,c.fire-(1.4f+spec.rate)*f.efficiency*boost);
+            if(!c.fire){
+                c.out=w.now();++extinguished;attackMinutes+=1+c.out-c.attack;
+                // Unfilled reinforcement requests are not completion prerequisites.
+                c.need[Fight]=c.done[Fight]+c.assigned[Fight];c.why=0;painted=-1;
+                if(c.type==HouseFire||c.type==FactoryFire)c.need[Help]=c.assigned[Help]+c.done[Help];
+            }
+            return;
         }
         if(w.now()<u.due)return;
         if(u.task==Fix&&c.type==Rebuild){
@@ -463,7 +529,11 @@ struct Dispatch {
             }
             return;
         }
-        if(!calls.count(u.call))return;
+        if(!calls.count(u.call)){
+            if(!a){u.stage=Idle;u.agent=u.call=0;}
+            else if(a->standby){auto &l=w.sim.net.lanes[a->track()];home(w,u,0,a->p,w.g.edges[l.edge].uid);}
+            return;
+        }
         auto &c=calls.at(u.call);
         if(!a||!c.live()||(u.stage==Hauling&&!posts.count(u.target))){
             if(u.stage==Hauling&&posts.count(u.target))posts.at(u.target).reserved-=max(1,u.load);
@@ -481,10 +551,14 @@ struct Dispatch {
         auto &f=posts.at(u.base);
         if(u.stage==Outbound){
             ++c.arrived;c.state=OnSite;u.stage=Working;
+            if(u.task==Fight&&c.fireArrival<0){
+                c.fireArrival=w.now();fireTravel+=w.now()-c.time;++fireTrips;
+            }
             if(c.first<0){c.first=w.now();auto &s=stats[c.type];s.response+=c.first-c.time;++s.arrivals;}
-            u.due=w.now()+int((3+2*c.severity)/max(.2f,f.efficiency));u.condition=max(0.f,u.condition-.8f);
+            u.due=w.now()+(u.task==Fight?2:int((3+2*c.severity)/max(.2f,f.efficiency)));u.condition=max(0.f,u.condition-.8f);
         }else if(u.stage==Working)work(w,u,c);
         else if(u.stage==Hauling){
+            if(u.task==Tow){++towed;towMinutes+=w.now()-c.time;}
             auto &dest=posts.at(u.target);int qty=max(1,u.load);
             dest.reserved-=qty;dest.used+=qty;c.state=Processing;c.why=0;
             if(u.task==Collect){
@@ -583,15 +657,17 @@ struct Dispatch {
         if(c.fire>0){
             if(c.site){
                 auto &m=w.d.lots.at(c.site).meter;
-                if(m.got[1]>0)land[c.site].hydrant=min(1.f,land[c.site].hydrant+m.got[1]/60.f);
+                if(pressure(w,c.site))land[c.site].hydrant=min(1.f,land[c.site].hydrant+m.got[1]/60.f);
             }
-            c.fire=min(140.f,c.fire+.19f);
+            c.fire=min(140.f,c.fire+(c.fireArrival<0?.19f:.095f));
+            if(c.fire>88)c.need[Fight]=max(c.need[Fight],2);
+            if(c.fire>120)c.need[Fight]=max(c.need[Fight],3);
             if(c.site&&w.now()%8==0){
                 auto &b=w.d.lots.at(c.site);int &damage=land[c.site].damage;
                 damage=min(100,damage+1);b.condition=max(0,b.condition-1);
-                if(c.fire>88&&!c.spread&&chance(1,16)){
-                    for(auto &it:w.p.places)if(it.first!=c.site&&flat(it.second.p-c.pos)<33){
-                        report(w,HouseFire,it.first,1);c.spread=true;break;
+                if(c.fire>88&&!c.spread&&chance(1,c.fireArrival<0?16:64)){
+                    for(auto &it:w.p.places)if(it.first!=c.site&&flat(it.second.p-c.pos)<(w.d.lots.at(it.first).industrial()?39:29)){
+                        report(w,w.d.lots.at(it.first).industrial()?FactoryFire:HouseFire,it.first,1);c.spread=true;break;
                     }
                 }
             }
@@ -636,7 +712,7 @@ struct Dispatch {
             if(u.stage==Idle){
                 auto &b=w.d.lots.at(u.base);
                 if(catalog[posts.at(u.base).type].branch==Fire&&b.meter.got[1]>0)
-                    u.water=min(4.f,u.water+b.meter.got[1]/(60.f*max(1,posts.at(u.base).fleet)));
+                    u.water=min(tank(u.model),u.water+b.meter.got[1]/(60.f*max(1,posts.at(u.base).fleet)));
                 if(hourly&&u.condition<85&&w.e.spend(120,money::Repairs,u.base))u.condition=min(100.f,u.condition+12);
             }else advance(w,u);
             ++it;

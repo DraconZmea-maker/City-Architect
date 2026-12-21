@@ -33,7 +33,7 @@
 }
 -(void)lifeView:(int)mode{
     [self dismissProperty];guide.hidden=YES;lifeMode=mode;lifePage=0;
-    lifeScroll.contentOffset=CGPointZero;lifePanel.hidden=NO;[self.view bringSubviewToFront:lifePanel];
+    lifeScroll.contentOffset=CGPointZero;lifePanel.hidden=NO;[self hidePins];[self.view bringSubviewToFront:lifePanel];
     [self refreshCensus];
 }
 -(void)openCensus{

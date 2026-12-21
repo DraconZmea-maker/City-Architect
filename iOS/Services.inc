@@ -15,6 +15,13 @@
 -(void)serviceTap:(UIButton*)btn{
     auto &s=engine->response;auto &p=engine->population;
     int k=int(btn.tag);
+    if(k<0){
+        auto it=s.calls.find(-k);if(it==s.calls.end())return;
+        auto &c=it->second;
+        bool sent=s.request(engine->civicWorld(),c.id,c.fire>0?ca::civic::Fight:ca::civic::Tow);
+        CGPoint offset=financeBody.contentOffset;[self showFinance];financeBody.contentOffset=offset;
+        forecastText.text=sent?@"Экипаж выехал":CAString(ca::civic::reasons[c.why]);return;
+    }
     if(k>=1000){
         auto it=s.calls.find(k-1000);ca::V pos{};bool found=false;
         if(it!=s.calls.end()){pos=it->second.pos;found=true;}

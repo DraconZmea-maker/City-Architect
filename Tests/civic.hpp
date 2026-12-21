@@ -60,6 +60,38 @@ inline void civicTests(const ca::Surface &surface){
     complete(c::Injury,6,2);assert(p.people[6].health>=95&&!p.people[6].caseID);
     assert(e.firms.at(3).goods.qty[trade::MedicineBox]==15);
     complete(c::Sickness,6);assert(dispatch.posts.at(11).visits==1);
+    // A staffed engine must carry water on its first trip, even with no mains.
+    for(auto &pair:d.lots){auto &m=pair.second.meter;m.got[1]=0;m.got[2]=0;}
+    auto burn=[&](int type,int severity){
+        int count=dispatch.extinguished;
+        auto id=dispatch.report(w,type,1,severity);assert(id);
+        bool sprayed=false,restored=false,returned=false,sawFire=false;
+        for(int i=0;i<1800;i++){
+            step();
+            if(dispatch.calls.count(id)){
+                auto &call=dispatch.calls.at(id);
+                if(call.fire>0)sawFire=true;
+                if(call.waterUsed>0&&call.fire>0&&!restored){
+                    auto data=c::archive(dispatch,w);float heat=call.fire;
+                    assert(c::restore(data,dispatch,w));
+                    assert(dispatch.calls.at(id).fire==heat);restored=true;
+                    step();assert(dispatch.calls.at(id).fire<heat);sprayed=true;
+                }
+            }else{
+                bool home=true;
+                for(auto &item:dispatch.units)if(item.second.base==4&&item.second.stage!=c::Idle)home=false;
+                if(home){returned=true;break;}
+            }
+        }
+        assert(sawFire&&sprayed&&returned&&restored&&dispatch.extinguished==count+1);
+        auto it=find_if(dispatch.journal.begin(),dispatch.journal.end(),[&](auto &v){return v.id==id;});
+        assert(it!=dispatch.journal.end()&&it->state==c::Closed&&it->fire==0&&it->out>=it->attack&&it->waterUsed>0);
+        printf("Fire cycle %d: arrived +%d, out +%d, water %.2f, back +%d\n",type,it->fireArrival-it->time,it->out-it->time,it->waterUsed,p.minute-it->time);
+    };
+    dispatch.effects=false;burn(c::HouseFire,1);dispatch.effects=true;
+    for(auto &pair:d.lots){auto &m=pair.second.meter;m.got[1]=m.got[2]=2;m.pressure=12;}
+    for(int i=0;i<160;i++)step();
+    burn(c::FactoryFire,3);
     complete(c::HouseFire);complete(c::Industrial,0,2);
     dispatch.land[1].waste=37;complete(c::Trash);assert(dispatch.posts.at(9).used>=37);
     complete(c::Death);assert(dispatch.posts.at(8).used==1);

@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/Directory.hpp"
+#include "../Core/Catalogue.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -80,9 +80,14 @@ class Renderer {
     traffic::Actors actors;
     id<MTLRenderPipelineState> motionPS,depthMotion;
     id<MTLBuffer> lightMap;
+    int paintedLights=-1;
     void illumination(){
+        paintedLights=networks.lightVersion;
         road::Illumination field;
-        for(auto &pair:streets)for(auto lamp:pair.second.lamps)field.add(lamp);
+        for(auto &pair:streets){
+            float amount=networks.brightness(pair.second.ident);if(amount<=0)continue;
+            for(auto lamp:pair.second.lamps){lamp.w/=amount;field.add(lamp);}
+        }
         auto data=field.pack();
         lightMap=[dev newBufferWithBytes:data.data() length:data.size()*sizeof(F4) options:MTLResourceStorageModeShared];
     }
@@ -222,7 +227,7 @@ class Renderer {
             [e setRenderPipelineState:(depthOnly?depthMotion:motionPS)];mobile.draw(e,blocks);
         }
         [e setRenderPipelineState:(depthOnly?depthRoad:roadPS)];
-        float status[2]={trafficSim.cycle(),-1.f};
+        float status[4]={trafficSim.cycle(),-1.f,0,0};
         if(!depthOnly){
             [e setFragmentBuffer:lightMap offset:0 atIndex:2];
             [e setFragmentBytes:status length:sizeof(status) atIndex:3];
@@ -239,6 +244,10 @@ class Renderer {
                     status[1]=trafficMap?net.heat[i]:i<int(industry.freightHeat.size())?industry.freightHeat[i]:0;
                 }
                 [e setFragmentBytes:status length:sizeof(status) atIndex:3];
+            }
+            if(!depthOnly){
+                float light=networks.brightness(item.second.ident);
+                if(light!=status[2]){status[2]=light;[e setFragmentBytes:status length:sizeof(status) atIndex:3];}
             }
             item.second.draw(e,camera,depthOnly);
         }
@@ -296,7 +305,7 @@ public:
         portrait.upload(kit.parts,dev);
     }
     void showroom(id<MTLCommandBuffer> cmd,MTLRenderPassDescriptor *desc,float aspect,FrameData u){
-        auto a=placement.sample();V focus{0,a.height()*.46f,0};
+        aspect*=.73f/.58f;auto a=placement.sample();V focus{0,a.height()*.46f,0};
         float radius=max(a.height()+5,a.width*1.18f)*1.65f*galleryScale;
         V back=unit({sinf(galleryYaw),.44f,cosf(galleryYaw)});
         V right=unit(cross(back*(-1),{0,1,0}));
@@ -308,6 +317,8 @@ public:
         auto e=[cmd renderCommandEncoderWithDescriptor:desc];
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];[e setFragmentBytes:&u length:sizeof(u) atIndex:1];
         [e setFragmentTexture:shadowMap atIndex:0];[e setDepthStencilState:test];[e setRenderPipelineState:cityPS];
+        double w=desc.colorAttachments[0].texture.width,h=desc.colorAttachments[0].texture.height;
+        MTLViewport viewport{w*.04,h*.145,w*.73,h*.58,0,1};[e setViewport:viewport];
         bindMaterial(e);portrait.draw(e,blocks);[e endEncoding];
     }
     bool zoning=false;
@@ -484,7 +495,9 @@ public:
         population.advance(trafficSim,district,elapsed,f.eye);
         economy.tick(population,district,trafficSim);
         industry.tick(surface,economy,population,district,trafficSim);
+        networks.darkness=1-smooth(-.11f,.16f,sun.y);
         networks.tick(editor.graph,economy,population,district,trafficSim,industry);
+        if(paintedLights!=networks.lightVersion)illumination();
         response.faultRate=networks.accidentRate;response.tick(civicWorld());
         if(economy.begun)growth.tick(civicWorld(),surface,networks,response,f.eye);
         trafficSim.showUnits=response.visible;trafficSim.unitAnimations=response.animations;

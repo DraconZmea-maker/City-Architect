@@ -23,8 +23,8 @@ inline void paint(Dispatch &d,World w){
         auto &l=net.lanes[i];
         for(int j:l.next)push(j,t+l.length()*(1+4*net.load[i])/l.limit+3);
     }
-    unordered_set<Key> active,crashes;
-    for(auto &entry:d.calls){active.insert(entry.second.site);if(entry.second.vehicle)crashes.insert(entry.second.road);}
+    unordered_set<Key> active,crashes,fires;
+    for(auto &entry:d.calls){active.insert(entry.second.site);if(entry.second.fire>0)fires.insert(entry.second.site);if(entry.second.vehicle)crashes.insert(entry.second.road);}
     for(auto &entry:w.d.lots){
         auto &b=entry.second;Key k=entry.first;
         int n=-2;
@@ -48,6 +48,8 @@ inline void paint(Dispatch &d,World w){
             else if(d.layer==9&&d.pavement.count(b.roadUID))n=int(d.pavement[b.roadUID]);
             else if(d.layer==10)n=crashes.count(b.roadUID)?0:100;
             else if(d.layer==12)n=max(0,100-int(v.waste*3));
+            else if(d.layer==14)n=d.pressure(w,k)?100:0;
+            else if(d.layer==15)n=fires.count(k)?0:100;
             else if(d.layer==13)n=max(0,100-3*a.sanitation);
         }
         if(b.overlay!=n){b.overlay=n;w.d.dirty.insert(b.tile());}
@@ -56,6 +58,21 @@ inline void paint(Dispatch &d,World w){
 inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f){
     float t=d.animations?w.sim.time:0;
     int left=64;
+    if(d.effects)for(auto &c:d.journal){
+        if(w.now()-c.end>20)break;
+        if(c.out<0||w.now()-c.out>=16||flat(c.pos-f.eye)>530)continue;
+        float r=.25f*(16-w.now()+c.out);
+        float h=w.d.lots.count(c.site)?w.d.lots.at(c.site).height():1;
+        a.face(c.pos,{1,0,0});a.part({1,h+6+.4f*(w.now()-c.out),0},{r,r*1.6f,r},{.45f,.46f,.48f},0,city::Crown);
+    }
+    if(d.layer==14)for(auto &it:w.d.lots){
+        auto k=it.first;int type=d.hydrant(w,k);
+        if(!type||flat(it.second.streetGate-f.eye)>320)continue;
+        a.face(it.second.streetGate+it.second.across*2,it.second.back);
+        V color=d.pressure(w,k)?V{.09f,.89f,.45f}:V{1,.2f,.09f};
+        a.part({0,.34f,0},{.52f,type==2?.09f:.73f,.52f},color,0,city::Tube);
+        if(type==1)a.part({0,.56f,0},{.8f,.17f,.19f},{.92f,.9f,.83f});
+    }
     for(auto &entry:d.calls){
         auto &c=entry.second;
         if(c.type==Beat||flat(c.pos-f.eye)>530)continue;
@@ -65,17 +82,33 @@ inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f){
         float h=site?w.d.lots.at(c.site).height():1;
         a.face(p,{1,0,0});
         if(c.fire>0&&d.effects){
+            float scale=clamp(sqrtf(c.fire/55.f),.13f,1.7f);
             for(int i=0;i<6;i++){
-                float r=1+fmodf(t*1.5f+i*.71f,5.f);
+                float r=scale*(1+fmodf(t*1.5f+i*.71f,5.f));
                 a.part({sinf(i*2.f)*2,h+r*.33f,cosf(i*2.f)*2},{1.6f,r,1.3f},{1,.1f+.06f*r,.02f},18,city::Crown);
                 a.part({r*.85f,h+3+r*2,0},{r,r*1.4f,r},{.25f,.245f,.24f},0,city::Crown);
             }
-            if(c.arrived)for(int i=0;i<12;++i){
-                float s=fmodf(i*.0833f+t,1.f);
-                a.face(c.pos+(p-c.pos)*s,{1,0,0});
-                a.part({0,1+h*s+9*s*(1-s),0},{.26f,.26f,.26f},{.43f,.78f,.98f});
+            for(auto &item:d.units){
+                auto &u=item.second;if(u.call!=c.id||u.task!=Fight||u.stage!=Working||w.now()<u.due)continue;
+                auto vehicle=w.agent(u.agent);if(!vehicle||(!u.water&&!d.pressure(w,c.site)))continue;
+                V from=vehicle->p,dir=unit(road::horizontal(p-from));a.face(from,dir);
+                a.part({0,.22f,1.45f},{.12f,.1f,3},{.95f,.76f,.19f});
+                a.part({0,.89f,2.7f},{.53f,1.36f,.42f},{.15f,.21f,.31f});
+                a.part({0,1.66f,2.7f},{.51f,.35f,.48f},{1,.82f,.16f},0,city::Crown);
+                if(u.model==10||u.model==25){
+                    float size=min(30.f,h)*min(1.f,(w.now()-u.due+1)/6.f);
+                    for(float dx:{-.38f,.38f})a.part({dx,3+size*.43f,size*.25f},{.15f,.19f,size},{.87f,.88f,.92f},0,city::Block,0,-1.05f);
+                }
+                from=from+dir*2.7f;
+                for(int i=0;i<18;++i){
+                    float s=fmodf(i/18.f+t,1.f);
+                    a.face(from+(p-from)*s,dir);
+                    a.part({0,1.3f+h*s+9*s*(1-s),0},{.22f,.22f,.38f},{.43f,.78f,.98f});
+                }
             }
-        }else if(c.type==Trash){
+        }else if(c.out>=0&&!c.road)continue;
+        else if(c.type==Trash){
+
             a.face(c.pos,{1,0,0});
             for(int i=0;i<3;i++)a.part({float(i),.55f,0},{.94f,1.f,.82f},{.14f,.34f,.23f});
         }else if(c.road){

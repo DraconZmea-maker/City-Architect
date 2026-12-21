@@ -27,6 +27,7 @@
                 float xx=wide*(j-1.5f)*.225f;
                 add(xx,.1f,-depth*.2f,wide*.192f,y-1.35f,.18f,garage?iron:glass,garage?Sheet:Window,Block,1+(g==metro::School));
             }
+            add(0,.06f,-depth*.2f-.04f,1.52f,2.4f,.19f,glass,Door);
             if(g==metro::Radio||t==metro::Tower){
                 float height=8+t%4*5;
                 add(0,y,0,.76f,height,.76f,iron,Sheet,Tube);

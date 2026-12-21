@@ -23,7 +23,7 @@ template<class IO> void config(IO &io,Dispatch &s){
 inline string archive(Dispatch &s,World w){
     ostringstream out;out.imbue(locale::classic());out<<setprecision(9);
     auto io=[&](auto ...v){((out<<v<<' '),...);out<<'\n';};
-    io("CA-CIVIC",11,w.now(),w.sim.serial,w.p.activeCount,w.p.arrivedFamilies,w.p.canceled,w.p.migration,w.p.arrivalsEnabled);
+    io("CA-CIVIC",15,w.now(),w.sim.serial,w.p.activeCount,w.p.arrivedFamilies,w.p.canceled,w.p.migration,w.p.arrivalsEnabled);
     config(io,s);for(auto group:funds)io(w.e.fund[group]);
     io(s.posts.size());for(auto &entry:s.posts){
         io(entry.first,w.d.lots.at(entry.first).meter.funding,w.d.lots.at(entry.first).meter.enabled);fields(io,entry.second);
@@ -38,7 +38,12 @@ inline string archive(Dispatch &s,World w){
     io(s.pavement.size());for(auto &v:s.pavement)io(v.first,v.second);
     io(s.pickups.size());for(auto &v:s.pickups){io(v.first,v.second.size());for(auto id:v.second)io(id);}
     for(auto &q:w.p.people)if(q.id&&q.caseID)io(q.id,q.caseID,q.care,q.institution);
-    io(0,"END");return out.str();
+    io(0,s.extinguished,s.fireTrips,s.attackMinutes,s.fireTravel,s.towed,s.towMinutes);
+    auto extra=[&](auto &c){io(c.waterUsed,c.attack,c.out,c.fireArrival);};
+    for(auto &it:s.calls)extra(it.second);
+    for(auto &c:s.journal)extra(c);
+    io(s.hydrants.size());for(auto &h:s.hydrants)io(h.first,h.second);
+    io("END");return out.str();
 }
 inline bool restore(const string &data,Dispatch &s,World w){
     istringstream in(data);in.imbue(locale::classic());
@@ -46,7 +51,7 @@ inline bool restore(const string &data,Dispatch &s,World w){
     Dispatch next;int version=0,minute=0,active=0,arrivals=0,canceled=0,speed=0;
     Id serial=0;string tag;bool enabled=false;
     io(tag,version,minute,serial,active,arrivals,canceled,speed,enabled);
-    if(!in||tag!="CA-CIVIC"||version!=11||minute!=w.now()||serial!=w.sim.serial||active!=w.p.activeCount)return false;
+    if(!in||tag!="CA-CIVIC"||(version!=11&&version!=15)||minute!=w.now()||serial!=w.sim.serial||active!=w.p.activeCount)return false;
     config(io,next);int levels[Branches]={};for(auto &v:levels)io(v);
     auto length=[&](){int n=0;if(!(in>>n)||n<0||n>1000000){in.setstate(ios::failbit);return 0;}return n;};
     for(int n=length();n&&in;--n){
@@ -61,12 +66,12 @@ inline bool restore(const string &data,Dispatch &s,World w){
     }
     for(int n=length();n&&in;--n){
         Unit u;fields(io,u);
-        if(!next.posts.count(u.base)||u.model<0||u.model>23||u.stage<0||u.stage>Returning||u.task<0||u.task>=Tasks)return false;
+        if(!next.posts.count(u.base)||u.model<0||u.model>31||!isfinite(u.water)||u.water<0||u.water>10||u.stage<0||u.stage>Returning||u.task<0||u.task>=Tasks)return false;
         if(u.agent&&(!w.agent(u.agent)||w.agent(u.agent)->unit!=u.id))return false;
         if(!next.units.emplace(u.id,u).second)return false;
     }
     for(int j=0;j<2;j++)for(int n=length();n&&in;--n){
-        Incident c;fields(io,c);if(c.type<0||c.type>=Types||c.state<0||c.state>Failed||c.why<0||c.why>9||c.detail<0||c.detail>6)return false;
+        Incident c;fields(io,c);if(c.type<0||c.type>=Types||c.state<0||c.state>Failed||c.why<0||c.why>15||!isfinite(c.fire)||c.fire<0||c.fire>140||c.detail<0||c.detail>6)return false;
         if(!j)next.calls.emplace(c.id,c);else next.journal.push_back(c);
     }
     for(int n=length();n&&in;--n){
@@ -82,6 +87,13 @@ inline bool restore(const string &data,Dispatch &s,World w){
     Id id=0;while(in>>id&&id){
         if(!w.p.alive(id))return false;
         auto &q=people[id];io(q.caseID,q.care,q.institution);if(!next.calls.count(q.caseID))return false;
+    }
+    if(version==15){
+        io(next.extinguished,next.fireTrips,next.attackMinutes,next.fireTravel,next.towed,next.towMinutes);
+        auto extra=[&](auto &c){io(c.waterUsed,c.attack,c.out,c.fireArrival);};
+        for(auto &it:next.calls)extra(it.second);
+        for(auto &c:next.journal)extra(c);
+        for(int n=length();n&&in;--n){Key k=0;int t=0;io(k,t);if(t<0||t>2)return false;next.hydrants[k]=t;}
     }
     if(!(in>>tag)||tag!="END")return false;
     w.p.people.swap(people);w.p.arrivedFamilies=arrivals;w.p.canceled=canceled;w.p.migration=speed;w.p.arrivalsEnabled=enabled;

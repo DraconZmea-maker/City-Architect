@@ -77,7 +77,7 @@
     [self dismissProperty];[self closeLife];guide.hidden=YES;
     tools.userInteractionEnabled=lifeBar.userInteractionEnabled=timePanel.userInteractionEnabled=NO;
     financeShade.hidden=NO;[self.view bringSubviewToFront:financeShade];
-    financePanel.hidden=NO;canvas.userInteractionEnabled=NO;
+    financePanel.hidden=NO;[self hidePins];canvas.userInteractionEnabled=NO;
     [self.view bringSubviewToFront:financePanel];[self showFinance];
 }
 -(void)closeFinance{
@@ -174,6 +174,7 @@
     }else{graphPeriod=tag-10;[self showFinance];}
 }
 -(void)showFinance{
+    if(financeTab==33){financeTab=32;[self closeFinance];[self openLibrary];return;}
     auto &e=engine->economy;auto &p=engine->population;
     for(UIView *v in financeTabs.subviews)if([v isKindOfClass:UIButton.class]){
         UIButton *b=(UIButton*)v;UIButtonConfiguration *c=b.configuration;

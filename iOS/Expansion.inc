@@ -20,7 +20,7 @@
     }
 }
 -(void)openCity{[self utilityPage:32];}
--(void)showCityCatalog{[self closeExtra];[self utilityPage:33];}
+-(void)showCityCatalog{[self closeExtra];[self openLibrary];}
 -(void)rememberModel{
     NSNumber *n=@(ca::metro::code(engine->placement.choice));
     [recentIDs removeObject:n];[recentIDs insertObject:n atIndex:0];if(recentIDs.count>30)[recentIDs removeLastObject];
@@ -226,7 +226,16 @@
     }
     int page=(cityTool==4?37:cityTool>=5?38:39);cityTool=0;pts.clear();land.preview.clear();[self syncPanels];[self utilityPage:page];
 }
+-(void)hidePins{
+    for(UIButton *b in pins)b.hidden=YES;
+    pinTime=0;
+}
 -(void)updatePins{
+    if(inMenu||photoMode||self.presentedViewController||!settings.hidden||!financePanel.hidden||
+       !propertyPanel.hidden||!lifePanel.hidden||!flowSettings.hidden||hud.hidden||cityMenu.hidden||
+       engine->gallery||engine->placement.active||engine->trafficMap||cityTool){
+        if(pinTime)[self hidePins];return;
+    }
     if(!engine||CACurrentMediaTime()<pinTime)return;
     pinTime=CACurrentMediaTime()+.12;
     for(UIButton *b in pins)b.hidden=YES;

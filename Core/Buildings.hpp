@@ -105,7 +105,11 @@ struct Site {
     }
     V entrance()const{
         V d=back;for(int i=0;i<design.rotation;i++)d=road::side(d)*(-1);
-        return center+d*setback();
+        if(design.civic>=0)return local(-5,.07f,-4.75f);
+        if(design.recipe==11)return local(-width*.18f,.1f,2-.27f*depth-.18f);
+        if(design.recipe>=0&&design.recipe<=10)return local(-width/3,.09f,-depth*.30f);
+        if(design.project>=0)return local(0,.08f,-depth*.2f-.18f);
+        return center+d*(setback()-.14f);
     }
     float seconds()const{return 5.f+min(15.f,.36f*floors()+.3f*land.size());}
     float frameHeight()const{
