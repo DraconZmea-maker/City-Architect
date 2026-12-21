@@ -371,7 +371,7 @@ struct Editor {
     Path points,draft;
     Mode mode=Line;
     unsigned services=7;
-    int kind=0,selected=-1;
+    int kind=0,selected=-1,corridor=0;
     bool snapRoad=true,grid=false,angles=false,snapNode=true,snapParallel=false,snapHeight=true;
     bool continuous=false,underground=false,automatic=false,carry=false;
     float length=0,level=0,offset=22,tension=1,angle=0,rotation=0;
@@ -495,7 +495,7 @@ struct Editor {
                     error="Ширина не помещается между дорогами";
             }
             if(mode==Replace&&e.ring&&!types[kind].oneWay)error="Кольцо должно быть односторонним";
-            if(mode==Replace&&e.type==kind)error="Выберите другой тип дороги";
+            if(mode==Replace&&e.type==kind&&(!corridor||e.corridor==corridor))error="Выберите другой тип дороги";
         }else draft=route(s,points,mode,tension);
         if(draft.size()>4800){draft.clear();error="Разделите маршрут на несколько частей";return;}
         if(draft.size()<2){if(points.size()>=2)error="Выберите другую точку";return;}
@@ -543,11 +543,22 @@ struct Editor {
         // Preserve previously laid conduits when a road is split or widened.
         unordered_map<uint64_t,const Edge*> previous;
         for(auto &e:graph.edges)previous[e.origin]=&e;
+        // Separate split sections may have different upgrades and utility wear.
+        unordered_map<uint64_t,const Edge*> exact;
+        for(auto &e:graph.edges)exact[e.uid]=&e;
         for(auto &e:next.edges){
             if(previous.count(e.origin)){
-                auto &old=*previous.at(e.origin);e.services=old.services;e.corridor=e.type<=2?old.corridor:0;
-                copy_n(old.utilityWear,3,e.utilityWear);
-            }else e.services=e.type<=3?services:0;
+                auto *source=previous.at(e.origin);
+                if(exact.count(e.uid))source=exact.at(e.uid);
+                else for(auto &old:graph.edges)if(old.origin==e.origin&&old.startStation<=e.startStation+.01f&&
+                    (old.startStation>source->startStation||source->startStation>e.startStation+.01f))source=&old;
+                e.services=source->services;e.corridor=e.type<=3?source->corridor:0;
+                copy_n(source->utilityWear,3,e.utilityWear);
+                if(mode==Replace&&corridor&&source==&graph.edges[selected])e.corridor=corridor;
+            }else{
+                e.services=e.type<=3?services:0;
+                if(e.type<=3&&!structure())e.corridor=corridor;
+            }
         }
         bool retain=continuous&&!structure()&&!selecting();
         V last=retain?draft.back():V{};

@@ -409,11 +409,11 @@ struct Population {
         }
         return best;
     }
-    bool walkLink(Simulation &sim,Id id,int edge,V from,V to){
+    bool walkLink(Simulation &sim,Id id,int edge,V from,V to,Key origin=0,Key destination=0){
         if(edge<0||flat(from-to)<=3)return false;
         for(int k:sim.net.byEdge[edge]){
             auto &l=sim.net.lanes[k];if(!l.foot)continue;
-            Port a{k,l.project(from)},b{k,l.project(to)};
+            Port a{k,l.project(from),origin},b{k,l.project(to),destination};
             if(b.d>a.d+3&&sim.launch(a,b,0,0,id)){++sim.walkTrips;return true;}
         }
         return false;
@@ -479,7 +479,7 @@ struct Population {
         auto [k,kind,n,seed,car,started,progress,distance]=it->second;
         if(!places.count(k)){pending.erase(it);sim.cancel(head);return;}
         auto &a=places.at(k);
-        if(ok&&space>=0&&space<int(sim.net.spaces.size())&&walkLink(sim,head,a.edge,sim.net.spaces[space].p,a.p))return;
+        if(ok&&space>=0&&space<int(sim.net.spaces.size())&&walkLink(sim,head,a.edge,sim.net.spaces[space].p,a.p,0,k))return;
         pending.erase(it);a.reserved-=n;--a.waiting;
         if(!ok||a.doors.empty()||a.capacity-a.occupied<n||int(a.families.size())>=a.apartments){sim.cancel(head);++canceled;lastCancel="Потерян маршрут или квартира";return;}
         Id id=Id(families.size());
@@ -525,7 +525,7 @@ struct Population {
                 }
                 if(!drive||drive.seconds+(p.preferred==Car?18:90)>walk.seconds)continue;
                 Id car=park.id;V pos=park.p;park.driverOf=p.id;
-                bool boardingNow=walkLink(sim,p.id,a.edge,a.p,pos);
+                bool boardingNow=walkLink(sim,p.id,a.edge,a.p,pos,p.where,0);
                 if(boardingNow)boarding[p.id]={car,exit,drive.to,std::move(drive.path)};
                 else{
                     if(!sim.depart(park,exit,drive.to,std::move(drive.path))){park.driverOf=0;continue;}
@@ -583,7 +583,7 @@ struct Population {
             auto &b=places.at(p.target);
             if(p.hasCar){--families[p.family].away;p.hasCar=false;p.rode=true;}
             for(auto &v:sim.agents)if(v.person==id&&v.step==traffic::Parked)v.passengers=0;
-            if(walkLink(sim,id,b.edge,sim.net.spaces[space].p,b.p)){p.mode=Walking;return;}
+            if(walkLink(sim,id,b.edge,sim.net.spaces[space].p,b.p,0,p.target)){p.mode=Walking;return;}
         }
         p.moving=false;p.where=p.target;p.target=0;p.doing=p.goal;
         p.travel=uint16_t(min(1440,minute-p.started));++completed[p.doing];

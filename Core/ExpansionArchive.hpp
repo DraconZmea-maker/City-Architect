@@ -48,6 +48,8 @@ inline bool fields(IO io,Expansion &x,World w){
     for(int i=0;i<(version>=15?31:29);i++){auto &n=funds[i];io(n);if(n<0||n>150)return false;}
     io(x.last,x.graduates,x.missed,x.enrolled,x.delivered,x.mailTime,x.operations,x.tariff,x.online,x.netUse,x.publish);
     if(version>=15){
+        io(x.notifications,x.unread);
+        if(x.notifications<0||x.notifications>7||x.unread<0||x.unread>200)return false;
         io(x.autoFiber,x.autoHeat,x.heatTariff,x.temperature,x.heatOutput,x.heatUsed,x.heatLoss,x.heatDemand,x.heatCost,x.missingInternet);
         for(auto &n:x.subscribers)io(n);
         io.sequence(x.heatRuns,[&](auto &v){io.point(v.first);io.point(v.second);});
@@ -84,6 +86,7 @@ inline bool fields(IO io,Expansion &x,World w){
     }
     io.table(tr.lines,[&](int k,Line &l){
         io(l.id,l.mode,l.color,l.count,l.interval,l.fare,l.period,l.variant,l.last,l.enabled,l.shared,l.name,l.trips,l.riders,l.freight,l.transfers,l.wait,l.minutes,l.earned,l.expense);
+        if(version>=15)io(l.streetRail);
         if(version>=14)io(l.disruption);
         if(version>=13)io(l.order,l.passengersAtStops,l.stopsVisited,l.missed,l.power,l.litres);
         io.sequence(l.stops,[&](Key &v){io(v);if(!w.p.places.count(v))io.ok=false;},48);
@@ -218,5 +221,12 @@ inline bool restore(Expansion &x,World w,const string &text){
     if(!fields({&stream,nullptr},candidate,w))return false;
     for(auto &it:candidate.sites)w.d.lots.at(it.first).internet=it.second.signal;
     x=std::move(candidate);x.attach(w);x.facilities(w);return true;
+}
+// Caller owns the recovery copy and the original city. Migration never
+// overwrites a nonempty backup or applies the section to another parent.
+inline bool migrate14(Expansion &x,World w,const string &source,string &backup){
+    if(source.compare(0,18,"\"CA-EXPANSION\" 14 ")!=0||!backup.empty())return false;
+    backup=source;
+    return restore(x,w,backup);
 }
 }

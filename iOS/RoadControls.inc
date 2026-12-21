@@ -28,6 +28,7 @@
         [roadActions addObject:b];[roadPanel addSubview:b];
     }
     catalog=plate();[self.view addSubview:catalog];
+    place(catalog,[self button:@"Дороги с рельсами" symbol:@"tram.fill" action:@selector(railTypes) primary:NO],7,184,550,42);
     catalogItems=[NSMutableArray array];catalogIcons=[NSMutableArray array];
     for(int i=0;i<9;i++){
         auto profile=ca::road::types[i];
@@ -78,7 +79,7 @@
         roadActions[i].frame=CGRectMake(x,51,(i<7?toolWidth:actionWidth)-3,46);
     }
     plainButton.frame=CGRectMake(CGRectGetMaxX(s)-239,s.origin.y+10,142,44);
-    catalog.frame=CGRectMake(cx-282,bot-h-196,564,186);
+    catalog.frame=CGRectMake(cx-282,bot-h-242,564,232);
     snaps.frame=CGRectMake(cx+w/2-420,bot-h-154,417,142);
     trajectory.frame=CGRectMake(cx-296,bot-h-196,592,186);
     tune.frame=CGRectMake(cx-200,bot-h-195,400,184);
@@ -93,8 +94,27 @@
     [self syncPanels];[self updateRoadUI];
 }
 -(void)chooseRoad{BOOL visible=catalog.hidden;[self closePopups];catalog.hidden=!visible;}
+-(void)railTypes{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Дороги с рельсами" message:@"Для модернизации используйте режим замены. Количество полос указано с учётом путей." preferredStyle:UIAlertControllerStyleAlert];
+    NSArray *names=@[@"Трамвай · 2 полосы",@"Трамвай · 4 полосы",@"Трамвай · 6 полос",@"Выделенное полотно",@"Совмещённые полосы",@"Односторонняя с трамваем",@"Пешеходная с трамваем",@"Отдельная линия трамвая",@"ЖД и 2 автомобильные полосы",@"ЖД и 4 автомобильные полосы",@"Промышленная с ЖД",@"Портовая с ЖД",@"Спецзона с ЖД"];
+    for(int i=0;i<int(names.count);i++){
+        [a addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){
+            self->catalog.hidden=YES;
+            if(i==7){
+                self->editingRoads=NO;self->engine->draftLine={};self->engine->draftLine.mode=1;
+                [self syncPanels];[self utilityPage:38];return;
+            }
+            int profiles[]={0,1,2,1,1,3,0,0,1,2,1,2,1},rules[]={3,3,3,4,3,3,4,0,5,6,7,8,9};
+            auto &r=self->engine->editor;r.kind=profiles[i];r.corridor=rules[i];
+            if(r.mode==ca::road::Remove)r.mode=ca::road::Replace;
+            r.refresh(self->engine->surface);[self updateRoadUI];
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
 -(void)setRoadType:(UIButton*)sender{
-    auto &r=engine->editor;r.kind=int(sender.tag);
+    auto &r=engine->editor;r.kind=int(sender.tag);r.corridor=0;
     if(r.mode==ca::road::Remove)r.mode=ca::road::Replace;
     r.refresh(engine->surface);catalog.hidden=YES;[self updateRoadUI];
 }
@@ -181,7 +201,7 @@
     int kind=r.mode==ca::road::Remove&&r.selected>=0?r.graph.edges[r.selected].type:r.kind;
     auto k=ca::road::types[kind];
     UIButtonConfiguration *cfg=roadSelect.configuration;
-    cfg.image=catalogIcons[kind];cfg.title=@"⌄";cfg.imagePadding=2;roadSelect.configuration=cfg;
+    cfg.image=catalogIcons[kind];cfg.title=r.corridor>=5?@"ЖД":r.corridor?@"Тр":@"⌄";cfg.imagePadding=2;roadSelect.configuration=cfg;
     NSString *name=[NSString stringWithUTF8String:k.name];
     roadStats.text=[NSString stringWithFormat:@"%@  ·  %.0f м  ·  %d км/ч  ·  %d ₽/м",name,k.width,k.speed,k.rate*engine->economy.factor()/100];
     if(r.structure()){

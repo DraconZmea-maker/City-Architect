@@ -75,6 +75,15 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
                 V off=side*lane.offset;
                 if(e.corridor==2||(e.corridor==1&&outer))segment(p+off,q+off,.37f,{.08f,.65f,.92f});
                 if(e.corridor>=3&&inner){
+                    if(e.corridor>=5){
+                        V shift=off+V{0,.025f,0};
+                        segment(p+shift,q+shift,2.4f,{.25f,.235f,.21f});
+                        if(near(p,260))for(float f=0;f<flat(q-p);f+=1.6f){
+                            V mid=p+shift+(q-p)*(f/flat(q-p));
+                            segment(mid-side*1.14f,mid+side*1.14f,.17f,{.39f,.32f,.25f});
+                        }
+                        off.y+=.08f;
+                    }
                     for(float k:{-.78f,.78f})segment(p+off+side*k,q+off+side*k,.15f,{.28f,.31f,.34f});
                     V wire=off+V{0,5.7f,0};segment(p+wire,q+wire,.08f,{.16f,.19f,.21f});
                     a.face(p+off,{1,0,0});a.part({0,5.7f,0},{.21f,.31f,.18f},{.83f,.45f,.13f});

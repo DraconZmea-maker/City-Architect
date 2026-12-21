@@ -114,7 +114,7 @@
                     note([NSString stringWithFormat:@"Интенсивность %.1f · %.0f м² · вода %.2f м³ · машин %d / %d",c.fire,c.area(),c.waterUsed,c.assigned[cs::Fight],c.need[cs::Fight]]);
                     if(c.assigned[cs::Fight]<3){button(@"Направить пожарный расчёт",-int(c.id));y+=46;}
                 }
-                if(c.live()&&c.need[cs::Tow]>c.done[cs::Tow]+c.assigned[cs::Tow]){
+                if(c.live()&&c.fire<=0&&c.need[cs::Tow]>c.done[cs::Tow]+c.assigned[cs::Tow]){
                     button(@"Вызвать эвакуатор",-int(c.id));y+=46;
                 }
                 NSMutableArray *teams=[NSMutableArray array];

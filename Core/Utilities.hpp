@@ -28,7 +28,6 @@ struct System {
     float streetDemand=0,streetPower=0;
     float brightness(Key id)const{auto it=lit.find(id);return it==lit.end()?0:it->second;}
     void drawLights(const road::Graph &g,District &d,vector<float> &given){
-        bool refresh=false;
         for(int i=0;i<int(g.edges.size());i++){
             auto &r=g.edges[i];if(!road::types[r.type].lights)continue;
             float factor=darkStreets.count(r.uid)?0:lightPolicy==0?.58f:lightPolicy==2?1.35f:lightPolicy==3&&stats.minute%1440<300?.4f:1;
@@ -39,10 +38,9 @@ struct System {
             float kw=net.draw(net.lighting[i],need-given[i],d,quality);
             given[i]+=kw;streetPower+=kw;stats.served[0]+=kw;
             float now=factor*given[i]/need;
-            if(fabsf(brightness(r.uid)-now)>.001f)refresh=true;
-            lit[r.uid]=now;
+            if(now>.001f)lit[r.uid]=now;
         }
-        if(refresh)++lightVersion;
+
     }
     vector<Run> runs;
     array<Cell,1024> terrain{};
@@ -418,7 +416,7 @@ struct System {
         float unused=1;
         vector<float> lampSupply(g.edges.size(),-1);
         streetDemand=streetPower=0;
-        if(!lit.empty()){lit.clear();++lightVersion;}
+        auto previousLights=std::move(lit);lit.clear();
         auto exportSurplus=[&](){
             if(!sell)return;
             for(int n:net.borders){
@@ -476,6 +474,8 @@ struct System {
                 float used=net.sources[id].used;stats.bought+=used;budget-=used;
             }
         }
+        if(previousLights.size()!=lit.size())++lightVersion;
+        else for(auto [key,level]:previousLights)if(fabsf(brightness(key)-level)>.001f){++lightVersion;break;}
         if(localFirst&&!stats.bought)exportSurplus();
         importFraction+=stats.bought*hours*5;exportFraction+=stats.sold*hours*1.25f;
         e.transfer(e.cash,e.external,Money(importFraction),money::GridBuy);

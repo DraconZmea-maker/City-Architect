@@ -58,7 +58,7 @@ struct Trace {
 struct Track:Trace {
     int edge=0,lane=0,from=0,to=0,phase=0;
     float baseLimit=0,limit=0,offset=0,condition=100;
-    bool foot=false,reserved=false,rails=false;
+    bool foot=false,reserved=false,rails=false,train=false;
     Rule rule=Rule::Open;
     vector<int> next,adjacent;
 };
@@ -109,8 +109,9 @@ struct Network {
                         if(fabsf(other.offset)>fabsf(l.offset))outer=false;
                         if(fabsf(other.offset)<fabsf(l.offset))inner=false;
                     }
-                    a.rails=a.rails&&inner;
-                    a.reserved=edge.corridor==2||(edge.corridor==1&&outer)||(edge.corridor==4&&inner);
+                    a.train=edge.corridor>=5&&inner;
+                    a.rails=a.rails&&inner&&!a.train;
+                    a.reserved=edge.corridor==2||(edge.corridor==1&&outer)||(edge.corridor>=4&&inner);
                 }
                 a.baseLimit=a.limit=l.foot?1.6f:k.speed/3.6f;a.rule=g.rule(l.to,e);a.phase=g.phase(l.to,e);
                 for(size_t i=0;i<p.size();i++){
@@ -219,7 +220,10 @@ struct Network {
     }
     vector<int> route(Port a,Port dest,int permit=0)const{
         if(a.track<0||dest.track<0||a.track>=int(lanes.size())||dest.track>=int(lanes.size()))return {};
-        auto allowed=[&](int i){return permit==2?lanes[i].rails:permit==1||!lanes[i].reserved;};
+        auto allowed=[&](int i){auto &l=lanes[i];
+            if(permit==2)return l.rails;
+            if(permit==3)return l.train;
+            return !l.reserved||(permit==1&&!l.rails&&!l.train);};
         if(!allowed(a.track)||!allowed(dest.track))return {};
         if(a.track==dest.track)return dest.d>a.d+3?vector<int>{a.track}:vector<int>{};
         if(lanes[a.track].foot!=lanes[dest.track].foot)return {};

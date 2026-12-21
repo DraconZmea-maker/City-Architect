@@ -6,6 +6,7 @@
     // Components join only streets with ducts. Explicit links can bridge components.
     void digital(World w){
         vector<int> parent(w.g.edges.size());
+        vector<bool> fiber(parent.size(),false);
         unordered_map<int,int> node;
         auto root=[&](int i){
             while(parent[i]!=i){parent[i]=parent[parent[i]];i=parent[i];}return i;
@@ -13,12 +14,16 @@
         auto join=[&](int a,int b){if(a>=0&&b>=0)parent[root(a)]=root(b);};
         for(int i=0;i<int(parent.size());i++){
             parent[i]=i;auto &edge=w.g.edges[i];if(!autoFiber||edge.type>3)continue;
+            fiber[i]=true;
             for(int j:{edge.from,edge.to})join(i,node.emplace(j,i).first->second);
         }
-        for(auto &run:land.fiber)join(w.g.closest(run.first,18,true).index,w.g.closest(run.second,18,true).index);
+        for(auto &run:land.fiber){
+            int a=w.g.closest(run.first,18,true).index,b=w.g.closest(run.second,18,true).index;
+            if(a>=0&&b>=0){fiber[a]=fiber[b]=true;join(a,b);}
+        }
         auto region=[&](Key k){
             int i=w.p.places.at(k).edge;
-            return i<0||i>=int(parent.size())?-1:root(i);
+            return i<0||i>=int(parent.size())||!fiber[i]?-1:root(i);
         };
         auto supply=[&](Key k){
             auto &b=w.d.lots.at(k);auto &m=b.meter;
@@ -26,13 +31,19 @@
             int t=project(w,k),workers=int(w.p.places.at(k).workers.size());
             return int(list[t].capacity*min(1.f,1.8f*workers/max(1,list[t].jobs))*m.ratio(0)*w.e.efficiency(19));
         };
+        for(auto k:byGroup[Radio])if(project(w,k)==FiberNode&&supply(k)){
+            int i=w.p.places.at(k).edge;if(i<0||i>=int(parent.size()))continue;
+            fiber[i]=true;
+            for(int j:{w.g.edges[i].from,w.g.edges[i].to})
+                for(int adjacent:w.g.nodes[j].edges)if(fiber[adjacent])join(i,adjacent);
+        }
         map<int,int> capacity,remaining;
         map<Key,int> free;
         unordered_map<int,vector<Key>> grid;
         auto bin=[](V q){return int(floorf(q.z/400))*64+int(floorf(q.x/400));};
         for(auto k:byGroup[Radio]){
             int t=project(w,k),j=region(k),available=supply(k);sites[k].load=0;
-            if(j<0||!available)continue;
+            if(!available||(j<0&&!generationOf(t)))continue;
             if(t==Exchange||t==Provider||t==Hub||t==Telecom)capacity[j]+=available;
             if(generationOf(t)){free[k]=available;grid[bin(gate(w,k))].push_back(k);}
         }
@@ -80,7 +91,7 @@
                 if(family.count)message(family.members[0],k,w.now(),3,"Дома снова работает интернет. Спасибо за подключение!");
             }
             if(m.signal&&w.now()%1440==0)for(Id id:a.families)if(id<w.e.budgets.size()){
-                auto &h=w.e.budgets[id];auto charge=min(h.cash,1LL*tariff*m.signal/100);
+                auto &h=w.e.budgets[id];auto charge=min(max(0LL,h.cash),1LL*tariff*m.signal/100);
                 w.e.transfer(h.cash,w.e.cash,charge,money::Sale,k);h.goods+=max(0LL,charge);
             }
         }
@@ -116,6 +127,7 @@
             auto &meter=site.meter;int id=component[edge];
             float out=v.capacity*effect(w,k)*.01f*min(meter.ratio(0),meter.ratio(1))*meter.wear*.01f;
             if(meter.fault)out=0;
+            if(!autoHeat&&links[edge].empty())out=0;
             if(t==HeatPoint||t==HeatPump){
                 if(t==HeatPump)pump[id]+=out;else transfer[id]+=out;
                 if(out>0){distance[edge]=0;q.emplace(0,edge);}continue;
@@ -150,7 +162,7 @@
                 m.heat+=min(demand-m.heat,b.meter.got[0]*.45f);
             heatUsed+=m.heat;m.warmth=clamp(int(100*m.heat/max(.01f,demand)),0,100);
             if(!a.families.empty()&&m.heat>0)for(Id id:a.families)if(id<w.e.budgets.size()){
-                auto &h=w.e.budgets[id];auto charge=min(h.cash,llround(m.heat*heatTariff/(24*a.families.size())));
+                auto &h=w.e.budgets[id];auto charge=min(max(0LL,h.cash),llround(m.heat*heatTariff/(24*a.families.size())));
                 w.e.transfer(h.cash,w.e.cash,charge,money::Sale,it.first);h.goods+=max(0LL,charge);
             }
         }

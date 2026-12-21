@@ -1,5 +1,5 @@
 -(void)buildUtilities{
-    utilityEntry=[self button:@"ЖКХ" symbol:@"bolt.fill" action:@selector(openUtilities) primary:YES];
+    utilityEntry=[self button:@"Разделы" symbol:@"square.grid.2x2.fill" action:@selector(openCity) primary:YES];
     [self.view addSubview:utilityEntry];
     utilityPanel=plate();[self.view addSubview:utilityPanel];
     utilityHint=label(nil,14,UIFontWeightSemibold,mint());utilityHint.numberOfLines=2;
@@ -12,7 +12,7 @@
     }
 }
 -(void)utilityPage:(int)page{
-    financeTab=page;[self openFinance];
+    priorTab=financePanel.hidden?32:financeTab;financeTab=page;[self openFinance];
     for(UIView *v in financeTabs.subviews)if(v.tag==page)[financeTabs scrollRectToVisible:v.frame animated:NO];
 }
 -(void)openUtilities{[self utilityPage:21];}

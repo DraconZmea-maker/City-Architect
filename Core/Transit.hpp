@@ -70,7 +70,7 @@ constexpr const char *buses[]={"Микроавтобус","Стандартны�
 constexpr const char *trams[]={"Малый","Стандартный","Длинный","Многосекционный","Низкопольный"};
 struct Line {
     int id=0,mode=0,color=0,count=1,interval=20,fare=15,period=0,variant=1,last=-5000;
-    bool enabled=true,shared=false;
+    bool enabled=true,shared=false,streetRail=false;
     string disruption;
     string name;
     vector<Key> stops; // depot, service stops, implicit return to depot
@@ -154,9 +154,9 @@ struct Transit {
             if(a==b||!w.p.places.count(a)||!w.p.places.count(b)||((!l.order||!i)&&(!matches(k,l.mode)||
                (!i?!depot(k):!station(k)))))return fail("Проверьте тип, готовность и порядок объектов");
             V x=gate(w,a),y=gate(w,b);Trace r;
-            if(l.mode==0||l.mode==2||(l.mode==1&&l.shared)){
-                r=street(w,s,a,b,l.mode==0?1:l.mode==1?2:0);
-                if(l.mode==1&&!r.length())return fail("Соедините остановки улицами с рельсами");
+            if(l.mode==0||l.mode==2||(l.mode==1&&l.shared)||(l.mode==4&&l.streetRail)){
+                r=street(w,s,a,b,l.mode==0?1:l.mode==1?2:l.mode==4?3:0);
+                if((l.mode==1||l.mode==4)&&!r.length())return fail("Соедините остановки улицами с рельсами");
             }
             else if(l.mode==5){
                 if(!berth(s,x)||!berth(s,y))return fail("Нужна глубокая вода в пределах 92 м");

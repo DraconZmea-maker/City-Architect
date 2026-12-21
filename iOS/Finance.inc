@@ -7,7 +7,7 @@
     place(menu,difficulty,12,149,278,34);
     place(menu,label(@"5 млн ₽       1 млн ₽       500 тыс. ₽      ∞",12,UIFontWeightBold,mint()),23,184,258,21);
     financeButton=[UIButton buttonWithType:UIButtonTypeCustom];
-    [financeButton addTarget:self action:@selector(openFinance) forControlEvents:UIControlEventTouchUpInside];
+    [financeButton addTarget:self action:@selector(openTreasury) forControlEvents:UIControlEventTouchUpInside];
     financeButton.backgroundColor=ink();financeButton.layer.cornerRadius=15;
     financeButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     financeButton.accessibilityLabel=@"Экономика";[self.view addSubview:financeButton];
@@ -27,7 +27,10 @@
     financeShade.hidden=YES;[self.view addSubview:financeShade];
     financePanel=plate();financePanel.hidden=YES;[self.view addSubview:financePanel];
     financeTabs=[UIScrollView new];financeTabs.showsHorizontalScrollIndicator=YES;
-    place(financePanel,financeTabs,8,6,571,49);
+    place(financePanel,financeTabs,58,6,521,49);
+    financeBack=[self button:nil symbol:@"chevron.left" action:@selector(returnSection) primary:NO];financeBack.accessibilityLabel=@"Назад";
+    place(financePanel,financeBack,8,6,46,43);
+    island=[UIView new];island.backgroundColor=UIColor.blackColor;island.layer.cornerRadius=9;island.hidden=YES;place(financePanel,island,264,9,112,18);
     NSArray *titles=@[@"Обзор",@"Бюджет",@"Налоги",@"Финансирование",@"Кредиты",@"Субсидии",@"Статистика",@"Операции",@"Слои",@"События",@"Производство",@"Ресурсы",@"Добыча",@"Переработка",@"Изделия",@"Склады",@"Логистика",@"Импорт",@"Экспорт",@"Запасы",@"Динамика",@"ЖКХ",@"Сети",@"Тарифы",@"Статистика ЖКХ",@"Карта ЖКХ",@"Объект",@"Службы",@"Вызовы",@"Настройки служб",@"Карта служб",@"Учреждение",@"Город",@"Каталог",@"Учёба",@"Потребности",@"Rift",@"Связь и почта",@"Транспорт",@"Территории",@"Карты",@"Динамика города",@"Обращения",@"Отопление",@"Районы",@"Законы",@"Расширенные налоги",@"Поддержка",@"Население",@"Жители"];
     CGFloat x=0;
     for(int i=0;i<int(titles.count);i++){
@@ -73,6 +76,7 @@
     }
     noticeText.hidden=financeButton.hidden||CACurrentMediaTime()>noticeEnd;
 }
+-(void)openTreasury{[self utilityPage:0];}
 -(void)openFinance{
     [self dismissProperty];[self closeLife];guide.hidden=YES;
     tools.userInteractionEnabled=lifeBar.userInteractionEnabled=timePanel.userInteractionEnabled=NO;
@@ -85,8 +89,9 @@
     tools.userInteractionEnabled=lifeBar.userInteractionEnabled=timePanel.userInteractionEnabled=YES;
     engine->economy.tune(engine->trafficSim);[self updateCash];
 }
+-(void)returnSection{int dest=priorTab==financeTab?32:priorTab;priorTab=32;financeTab=dest;[self showFinance];}
 -(void)selectFinance:(UIButton*)sender{
-    financeTab=int(sender.tag);historyPage=0;
+    priorTab=financeTab;financeTab=int(sender.tag);historyPage=0;
     [financeTabs scrollRectToVisible:sender.frame animated:YES];
     [self showFinance];
 }
@@ -184,6 +189,14 @@
     }
     for(UIView *v in financeBody.subviews.copy)if(![v isKindOfClass:UIImageView.class])[v removeFromSuperview];
     financeBody.contentOffset=CGPointZero;[self financeForecast];
+    BOOL phone=financeTab==36;
+    financeTabs.hidden=phone;island.hidden=!phone;
+    financePanel.layer.cornerRadius=phone?34:18;financePanel.layer.borderWidth=phone?5:1;
+    financePanel.layer.borderColor=[UIColor colorWithWhite:.68 alpha:phone?.85:.22].CGColor;
+    financeShade.backgroundColor=[UIColor colorWithWhite:.025 alpha:phone?.96:.38];
+    financePanel.backgroundColor=phone?[UIColor colorWithRed:.045 green:.058 blue:.12 alpha:1]:ink();
+    if(phone){engine->growth.unread=0;riftCount.hidden=YES;forecastText.text=@"Rift     /     Городская сеть";forecastText.textAlignment=NSTextAlignmentCenter;}
+    else forecastText.textAlignment=NSTextAlignmentLeft;
     CGFloat y=0;
     auto str=[](const char *t){return [NSString stringWithUTF8String:t];};
     auto row=[&](NSString *title,NSString *value,BOOL accent=NO){
@@ -222,6 +235,13 @@
         rub(@"Доходы с начала месяца",m.revenue);rub(@"Расходы с начала месяца",m.expense);
         rub(m.result()<0?@"Дефицит":@"Профицит",m.result());
         rub(@"Изменение с учётом кредитов",m.change());rub(@"Государственный долг",e.debt());
+        if(m.result()<0)note(@"Дефицит бюджета · расходы превышают доходы");
+        if(m.revenue||m.expense){
+            UIProgressView *ratio=[[UIProgressView alloc]initWithProgressViewStyle:UIProgressViewStyleDefault];
+            ratio.progressTintColor=mint();ratio.trackTintColor=UIColor.systemOrangeColor;
+            ratio.progress=float(m.revenue)/float(m.revenue+m.expense);
+            place(financeBody,ratio,12,y+4,592,6);y+=15;note(@"Доходы • зелёный     Расходы • оранжевый");
+        }
         if(!e.points.empty()){
             int n=std::min(30,int(e.points.size()));long long trend=0;
             for(int i=0;i<n;i++)trend+=e.points[e.points.size()-i-1].net;
@@ -288,15 +308,18 @@
         row(@"Безработица",[NSString stringWithFormat:@"%d%%",p.stats.unemployment()]);
         row(@"Прибыль / убыток / закрыты",[NSString stringWithFormat:@"%d / %d / %d",v.green,v.red,v.closed]);
         row(@"Банкротства за всё время",[NSString stringWithFormat:@"%d",e.failed]);
-        NSArray *periods=@[@"30 дней",@"Год",@"Всё время"];
-        for(int j=0;j<3;j++)action(periods[j],10+j,10+j*202,197);y+=47;
-        int size=int(e.points.size()),n=std::min(size,graphPeriod==0?30:graphPeriod==1?365:size);
+        NSArray *periods=@[@"Сутки",@"7 дней",@"30 дней",@"Месяц",@"Год",@"Вся история"];
+        for(int j=0;j<6;j++){action(periods[j],10+j,10+(j%3)*202,197);if(j%3==2)y+=47;}
+        int size=int(e.points.size()),limits[]={1,7,30,ca::life::calendar(e.day()).day,365,size},n=std::min(size,limits[graphPeriod]);
+        long long inc=0,spent=0;for(int j=size-n;j<size;j++){inc+=e.points[j].revenue;spent+=e.points[j].expense;}
+        note([NSString stringWithFormat:@"Факт · %@ · %d дн.",periods[graphPeriod],n]);
+        rub(@"Доходы",inc);rub(@"Расходы",spent);rub(@"Результат",inc-spent);
         if(n<2)note(@"Для графиков нужны данные за два разных игровых дня.");
-        for(int j=0;j<5&&n>=2;j++){
-            auto value=[&](int i){auto &v=e.points[size-n+i];return j==0?v.cash:j==1?v.net:j==2?v.taxes:j==3?v.debt:v.wage;};
+        for(int j=0;j<7&&n>=2;j++){
+            auto value=[&](int i){auto &v=e.points[size-n+i];return j==0?v.cash:j==1?v.net:j==2?v.taxes:j==3?v.debt:j==4?v.wage:j==5?v.revenue:v.expense;};
             long long lo=value(0),hi=lo;
             for(int i=1;i<n;i++){lo=std::min(lo,value(i));hi=std::max(hi,value(i));}
-            row((@[@"Казна",@"Результат дня",@"Налоги",@"Долг",@"Зарплата"])[j],[NSString stringWithFormat:@"%lld → %lld ₽",value(0),value(n-1)]);
+            row((@[@"Казна",@"Результат дня",@"Налоги",@"Долг",@"Зарплата",@"Доходы",@"Расходы"])[j],[NSString stringWithFormat:@"%lld → %lld ₽",value(0),value(n-1)]);
             UIView *plot=[UIView new];plot.backgroundColor=[UIColor colorWithWhite:1 alpha:.06];
             place(financeBody,plot,12,y,600,66);y+=72;
             UIBezierPath *path=[UIBezierPath bezierPath];

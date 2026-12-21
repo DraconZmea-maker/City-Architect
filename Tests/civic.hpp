@@ -88,10 +88,15 @@ inline void civicTests(const ca::Surface &surface){
         assert(it!=dispatch.journal.end()&&it->state==c::Closed&&it->fire==0&&it->out>=it->attack&&it->waterUsed>0);
         printf("Fire cycle %d: arrived +%d, out +%d, water %.2f, back +%d\n",type,it->fireArrival-it->time,it->out-it->time,it->waterUsed,p.minute-it->time);
     };
+    auto &subject=d.lots.at(1);
+    auto use=[&](city::Kind type){subject.kind=type;subject.use=city::types[type].use;};
+    use(city::Bungalow);
     dispatch.effects=false;burn(c::HouseFire,1);dispatch.effects=true;
     for(auto &pair:d.lots){auto &m=pair.second.meter;m.got[1]=m.got[2]=2;m.pressure=12;}
     for(int i=0;i<160;i++)step();
-    burn(c::FactoryFire,3);
+    use(city::Factory);burn(c::FactoryFire,3);
+    use(city::GlassTower);burn(c::HouseFire,2);
+    use(city::Condo);
     complete(c::HouseFire);complete(c::Industrial,0,2);
     dispatch.land[1].waste=37;complete(c::Trash);assert(dispatch.posts.at(9).used>=37);
     complete(c::Death);assert(dispatch.posts.at(8).used==1);

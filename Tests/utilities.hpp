@@ -87,12 +87,15 @@ inline void utilityTests(const ca::Surface &surface){
     for(int i=0;i<45;i++)tick();
     assert(sys.stats.spill>0);
     g.edges[0].services=7;sys.changed=true;tick();assert(!home.pending&&sys.stats.treated>0);
-    d.lots.at(2).meter.enabled=false;tick();assert(!home.got[0]&&d.lots.at(1).blackout);
+    sys.darkness=1;tick();assert(sys.streetPower>0&&sys.brightness(g.edges[0].uid)>0);
+    sys.darkStreets.insert(g.edges[0].uid);tick();assert(!sys.streetPower&&!sys.brightness(g.edges[0].uid));
+    sys.darkStreets.clear();tick();assert(sys.streetPower>0);
+    d.lots.at(2).meter.enabled=false;tick();assert(!sys.streetPower&&!sys.brightness(g.edges[0].uid));assert(!home.got[0]&&d.lots.at(1).blackout);
     auto high=d.lots.at(6).streetGate;
     u::Run external{high,roadAt(-2047),u::High};
     assert(sys.install(external,d,g,e));assert(!sys.install(external,d,g,e));
     sys.sell=true;tick();assert(sys.stats.bought>0&&!sys.stats.sold&&home.got[0]>0);
-    assert(d.lots.at(6).meter.rate>0);
+    assert(d.lots.at(6).meter.rate>0&&sys.streetPower>0);sys.darkness=0;
     sys.importLimit=1;tick();assert(sys.stats.bought<=1&&sys.stats.outages[0]);
     sys.importLimit=2400;
     u::Run link{high,d.lots.at(7).streetGate,u::High};

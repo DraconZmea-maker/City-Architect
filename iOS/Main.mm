@@ -59,7 +59,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     double pinTime;
     UIView *surveyBar;
     UILabel *surveyCaption;
-    UIView *financePanel,*financeShade;
+    UIView *financePanel,*financeShade,*island;
+    UILabel *riftCount;
+    UIButton *financeBack;
+    int priorTab,riftStart;
+    NSMutableArray<NSDictionary*> *riftArchive;
     UIScrollView *financeBody,*financeTabs;
     UILabel *forecastText,*cashDelta,*cashText,*noticeText,*layerText;
     UISegmentedControl *difficulty;

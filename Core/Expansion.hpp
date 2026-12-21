@@ -31,9 +31,19 @@ struct Expansion {
     uint64_t generation=~Key(0);
     int layer=0,transparency=78,selected=0;
     bool publish=true;
+    int notifications=7,unread=0;
+    bool notifies(int topic)const{return publish&&(notifications&(topic>=10?1:topic==3?2:4));}
     void message(Id id,Key key,int time,int topic,string text){
+        for(auto &m:feed){
+            if(time-m.when>90)break;
+            if(m.site==key&&m.topic==topic&&m.text==text&&!m.done)return;
+        }
+        if(notifies(topic))unread=min(200,unread+1);
         feed.push_front({id,key,time,topic,0,std::move(text),{},false});
-        if(feed.size()>200)feed.pop_back();
+        if(feed.size()>200){
+            auto it=find_if(feed.rbegin(),feed.rend(),[](const Message &m){return !m.likes;});
+            if(it==feed.rend())feed.pop_back();else feed.erase(next(it).base());
+        }
     }
     void attach(World w){
         w.e.progress(w.p.activeCount);w.p.expanded=true;
@@ -320,12 +330,18 @@ struct Expansion {
                 }
             }
         }
+        Key thanks=0;Id resident=0;int fixed=-1;
         for(auto &m:feed)if(m.topic>=10){
             auto it=sites.find(m.site);
             bool solved=it==sites.end()||(m.topic==18?it->second.signal>0:it->second.problem!=m.topic-10);
             if(solved&&!m.done&&it!=sites.end())m.replies.emplace_back(0,"Служба города проверила объект. Обращение закрыто.");
+            if(solved&&!m.done&&it!=sites.end()&&w.p.alive(m.author)){
+                thanks=m.site;resident=m.author;fixed=m.topic-10;
+            }
             m.done=solved;
         }
+        if(thanks)message(resident,thanks,w.now(),3,fixed==8?"Интернет снова работает!":fixed==5?"Спасибо пожарным за помощь!":
+            fixed==0?"У нас снова есть свет.":fixed==1?"Наконец-то дали воду!":string("Вопрос решён · ")+issues[fixed]);
     }
     void record(World w,utility::System &u,civic::Dispatch &d){
         long long passengers=0,loads=0,moneyIn=0,moneyOut=0;
@@ -350,8 +366,17 @@ struct Expansion {
         if(old<w.e.level)message(0,0,last,1,string("Новый уровень · ")+ranks[w.e.level-1]);
         bool changed=generation!=w.d.generation||first;
         if(changed)facilities(w);
+        // Incident transitions can occur between the hourly needs assessments.
+        for(auto &it:d.calls){
+            auto &c=it.second;
+            if(!c.site||!sites.count(c.site))continue;
+            auto &site=sites.at(c.site);
+            if(c.fire>0){site.problem=5;site.since=c.time;}
+            else if(c.out>=0&&site.problem==5)site.problem=-1;
+        }
         for(auto &c:d.journal){
             if(c.end!=last)break;
+            if(c.out>=0&&sites.count(c.site)&&sites.at(c.site).problem==5)sites.at(c.site).problem=-1;
             if(c.state==civic::Closed&&c.out>=0)message(0,c.site,last,3,"Пожарная охрана · пожар потушен за "+to_string(c.out-c.time)+" мин. с момента вызова.");
         }
         if(!d.calls.empty()){

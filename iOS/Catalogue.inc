@@ -34,8 +34,20 @@
     extraTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(extraPoint:)];
     extraTap.delegate=self;[canvas addGestureRecognizer:extraTap];extraTap.enabled=NO;
     [self buildFlow];[self buildUtilities];
-    servicesEntry=[self button:@"Службы" symbol:@"cross.case.fill" action:@selector(openServices) primary:YES];
+    servicesEntry=[self button:@"Rift" symbol:nil action:@selector(openRift) primary:YES];
+    UIGraphicsImageRenderer *logo=[[UIGraphicsImageRenderer alloc]initWithSize:CGSizeMake(24,24)];
+    UIImage *mark=[logo imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        UIBezierPath *path=[UIBezierPath bezierPath];
+        [path moveToPoint:CGPointMake(3,22)];[path addLineToPoint:CGPointMake(6,3)];[path addLineToPoint:CGPointMake(17,3)];
+        [path addCurveToPoint:CGPointMake(15,13) controlPoint1:CGPointMake(24,3) controlPoint2:CGPointMake(22,13)];
+        [path addLineToPoint:CGPointMake(10,13)];[path addLineToPoint:CGPointMake(19,22)];
+        path.lineWidth=3.6;path.lineJoinStyle=kCGLineJoinRound;[UIColor.whiteColor setStroke];[path stroke];
+    }];
+    UIButtonConfiguration *logoConfig=servicesEntry.configuration;logoConfig.image=[mark imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];servicesEntry.configuration=logoConfig;
     [self.view addSubview:servicesEntry];
+    riftCount=label(nil,11,UIFontWeightBold,UIColor.whiteColor);riftCount.textAlignment=NSTextAlignmentCenter;
+    riftCount.backgroundColor=UIColor.systemRedColor;riftCount.layer.cornerRadius=9;riftCount.clipsToBounds=YES;riftCount.hidden=YES;
+    place(servicesEntry,riftCount,0,-4,25,18);
 }
 -(void)layoutExtras:(CGRect)s{
     CGFloat cx=CGRectGetMidX(s),bot=CGRectGetMaxY(s)-6;

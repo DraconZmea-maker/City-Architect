@@ -43,6 +43,24 @@ inline void expansionTests(const ca::Surface &s){
     }
     e.sync(p,d,sim);market.sync(e,sim);
     x.facilities(w);x.digital(w);assert(x.online>0);
+    x.autoFiber=false;x.digital(w);assert(!x.online);
+    x.autoFiber=true;
+    for(int t:{m::ThreeG,m::FourG,m::FiveG}){
+        d.lots.at(9).design.project=t;x.facilities(w);x.digital(w);
+        assert(x.subscribers[m::generationOf(t)-3]>0);
+        d.lots.at(9).meter.got[0]=0;x.digital(w);assert(!x.subscribers[m::generationOf(t)-3]);
+        d.lots.at(9).meter.got[0]=2;
+    }
+    d.lots.at(8).design.project=m::Geothermal;d.lots.at(9).design.project=m::HeatPoint;
+    x.facilities(w);x.heating(w);
+    assert(x.heatOutput>0&&x.heatLoss>0&&x.heatUsed>0);
+    x.autoHeat=false;x.heating(w);assert(x.heatLoss==0);
+    x.autoHeat=true;
+    d.lots.at(8).design.project=m::Data;d.lots.at(9).design.project=m::Budget;
+    x.facilities(w);x.digital(w);
+    auto posts=x.feed.size();x.message(1,1,w.now(),3,"Спасибо!");x.message(1,1,w.now(),3,"Спасибо!");
+    assert(x.feed.size()==posts+1&&x.unread>0);
+    x.feed.front().likes=1;x.feed.front().replies.emplace_back(1,"Согласен");
     e.firms.at(8).goods.qty[trade::Electronics]=3;x.supply(w);assert(x.operations>0);
     auto &kid=p.people[2];kid.education=0;kid.age=8;x.schools(w);assert(kid.schoolKey==5);
     kid.where=5;kid.study=2999;x.lessons(w);assert(x.graduates==1);
@@ -50,6 +68,14 @@ inline void expansionTests(const ca::Surface &s){
     m::Line l;l.stops={2,3,10};assert(tr.commit(l,w,s));assert(!tr.commit(m::Line{},w,s));
     auto &r=p.people[1];r.where=3;r.moving=false;
     assert(tr.choose(w,r,10,life::Visit,{}));auto cash=e.budgets[1].cash;
+    // Written by the unmodified 0.14 core at the same stop, minute and population.
+    const std::string legacy=
+#include "expansion14.inc"
+    ;
+    auto beforeMigration=m::save(x,w);std::string archiveBackup;
+    assert(m::migrate14(x,w,legacy,archiveBackup)&&archiveBackup==legacy&&tr.lines.at(1).name=="Ёлочная № 7 · 15 ₽");
+    auto upgraded=m::save(x,w);assert(m::restore(x,w,upgraded)&&p.activeCount==7&&archiveBackup==legacy);
+    assert(!m::migrate14(x,w,legacy,archiveBackup)&&m::restore(x,w,beforeMigration));
     tr.lines.at(1).name="Ёлочная № 7 · 15 ₽";auto &gov=w.e.council;
     for(int rule=1;rule<=45;rule++){
         assert(gov.toggle(rule,0,500)&&gov.on(rule)&&gov.cost(500)>0);
@@ -62,6 +88,7 @@ inline void expansionTests(const ca::Surface &s){
     gov.merge(districtID,0);gov.benefits[3]=99;
     assert(!m::restore(x,w,saved.substr(0,saved.size()-8))&&gov.areas.empty()&&gov.benefits[3]==99);
     assert(!saved.empty());assert(!m::restore(x,w,saved.substr(0,saved.size()/2)));assert(m::restore(x,w,saved));assert(gov.district(gov.center(500))==districtID&&gov.areas.at(districtID).tax==123&&gov.benefits[3]==37);
+    assert(std::any_of(x.feed.begin(),x.feed.end(),[](auto &msg){return msg.likes==1&&!msg.replies.empty()&&msg.replies.back().second=="Согласен";}));
     assert(gov.decisions.size()==91&&gov.areas.at(districtID).rules==gov.bit(44));
     assert(tr.lines.at(1).name=="Ёлочная № 7 · 15 ₽");
     for(int i=0;i<650;i++){++p.minute;tr.tick(w,s,{});x.mail(w,s);}
@@ -92,13 +119,18 @@ inline void expansionTests(const ca::Surface &s){
     // Check full depot loops for every graph on the same known corridor.
     auto loop=[&](int mode,int depot,int one,int two,bool shared=false){
         d.lots.at(2).design.project=depot;d.lots.at(3).design.project=one;d.lots.at(10).design.project=two;
-        m::Line test;test.mode=mode;test.stops=l.stops;test.shared=shared;
+        m::Line test;test.mode=mode;test.stops=l.stops;test.streetRail=mode==4&&shared;test.shared=shared&&mode!=4;
         return tr.build(test,w,s)&&test.legs.size()==3;
     };
     assert(loop(1,m::TramDepot,m::TramStop,m::TramStop));
     assert(!loop(1,m::TramDepot,m::TramStop,m::TramStop,true));
     for(auto &lane:sim.net.lanes)lane.rails=!lane.foot;
     assert(loop(1,m::TramDepot,m::TramStop,m::TramStop,true));
+    assert(!loop(4,m::RailDepot,m::Platform,m::CentralRail,true));
+    for(auto &lane:sim.net.lanes){lane.rails=false;lane.train=!lane.foot;}
+    assert(loop(4,m::RailDepot,m::Platform,m::CentralRail,true));
+    assert(!loop(1,m::TramDepot,m::TramStop,m::TramStop,true));
+    for(auto &lane:sim.net.lanes)lane.train=false;
     assert(loop(2,m::TaxiPark,m::TaxiRank,m::TaxiRank));
     assert(loop(3,m::MetroDepot,m::Underground,m::Elevated));
     assert(loop(4,m::RailDepot,m::Platform,m::CentralRail));

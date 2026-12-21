@@ -10,6 +10,7 @@
     [self.view addSubview:cityMenu];cityMenu.hidden=YES;
     sectionStars=[[NSUserDefaults.standardUserDefaults arrayForKey:@"sectionStars"] mutableCopy]?:[NSMutableArray array];
     sectionRecent=[[NSUserDefaults.standardUserDefaults arrayForKey:@"sectionRecent"] mutableCopy]?:[NSMutableArray array];
+    riftArchive=[[NSUserDefaults.standardUserDefaults arrayForKey:@"rift.saved"] mutableCopy]?:[NSMutableArray array];
     personGroup=8;
     pins=[NSMutableArray array];cityKeys=[NSMutableArray array];
     recentIDs=[[NSUserDefaults.standardUserDefaults arrayForKey:@"recent12"] mutableCopy]?:[NSMutableArray array];
@@ -22,6 +23,11 @@
         place(surveyBar,b,447+i*57,6,51,48);
     }
 }
+-(NSString*)riftID:(int)i{
+    auto &m=engine->growth.feed.at(i);
+    return [NSString stringWithFormat:@"%d/%u/%llu/%@",m.when,m.author,(unsigned long long)m.site,CAString(m.text.c_str())];
+}
+-(void)openRift{riftStart=0;[self utilityPage:36];}
 -(void)openCity{[self utilityPage:32];}
 -(void)showCityCatalog{[self closeExtra];[self openLibrary];}
 -(void)rememberModel{
@@ -64,7 +70,7 @@
         if(kind==3&&s.length&&self->engine->economy.council.areas.count(index))self->engine->economy.council.areas.at(index).name=s.UTF8String;
         if(kind==4){self->personQuery=s;self->rosterOffset=0;}
         if(kind==5)self->sectionQuery=s;
-        if(kind==6)self->riftQuery=s;
+        if(kind==6){self->riftQuery=s;self->riftStart=0;}
         if(kind==1)self->engine->draftLine.name=s.UTF8String;
         if(kind==2&&s.length&&index<int(self->engine->growth.feed.size()))self->engine->growth.feed[index].replies.emplace_back(0,s.UTF8String);
         [self showFinance];
@@ -94,6 +100,11 @@
     int k=int(sender.tag);auto &x=engine->growth;auto &l=engine->draftLine;auto &tr=x.transit;
     auto w=engine->civicWorld();
     auto &c=w.e.council;
+    if(k<=-1&&k>=-500){
+        NSUInteger n=-1-k;if(n>=riftArchive.count)return;
+        [riftArchive removeObjectAtIndex:n];[NSUserDefaults.standardUserDefaults setObject:riftArchive forKey:@"rift.saved"];
+        [self showFinance];return;
+    }
     if(k<=-1001){districtID=-k-1000;[self showFinance];return;}
     if(k>=1000000){[self closeFinance];[self showPerson:k-1000000];return;}
     if(k>=70000){
@@ -101,7 +112,16 @@
         auto &m=x.feed[idx];
         if(cmd==0&&w.p.alive(m.author)){[self closeFinance];[self showPerson:m.author];return;}
         if(cmd==1&&w.d.lots.count(m.site)){auto p=w.d.lots.at(m.site).center;engine->target.x=p.x;engine->target.z=p.z;engine->target.distance=128;[self closeFinance];return;}
-        if(cmd==2)m.likes^=1;
+        if(cmd==2){
+            m.likes^=1;NSString *ident=[self riftID:idx];
+            for(NSDictionary *item in riftArchive.copy)if([item[@"id"] isEqual:ident])[riftArchive removeObject:item];
+            if(m.likes){
+                NSString *author=w.p.alive(m.author)?CAString(w.p.people.at(m.author).name().c_str()):@"Городские службы";
+                [riftArchive insertObject:@{@"id":ident,@"name":author,@"body":CAString(m.text.c_str()),@"when":@(m.when)} atIndex:0];
+                if(riftArchive.count>500)[riftArchive removeLastObject];
+            }
+            [NSUserDefaults.standardUserDefaults setObject:riftArchive forKey:@"rift.saved"];
+        }
         if(cmd==3){[self cityInput:2 index:idx];return;}
     }else if(k>=60000){
         int code=k-60000;
@@ -190,19 +210,25 @@
         case 49:[self cityInput:5 index:0];return;
         case 50:sectionShelf=(sectionShelf+1)%3;break;
         case 51:[self cityInput:6 index:0];return;
-        case 52:riftMode=(riftMode+1)%7;break;
+        case 52:riftMode=(riftMode+1)%7;riftStart=0;break;
+        case 58:riftStart=std::max(0,riftStart-12);break;
+        case 54:riftStart+=12;break;
+        case 55:case 56:case 57:x.notifications^=1<<(k-55);break;
         case 53:engine->networks.lightPolicy=(engine->networks.lightPolicy+1)%4;break;
         case 1:[self cityInput:0 index:0];return;
         case 2:citySort=(citySort+1)%4;break;
         case 3:cityDensity=(cityDensity+1)%4;break;
         case 4:cityShelf=(cityShelf+1)%3;break;
-        case 5:cityTopic=(cityTopic+1)%3;break;
+        case 5:riftStart=0;cityTopic=(cityTopic+1)%3;break;
         case 6:x.publish=!x.publish;break;
         case 7:{int mode=(l.mode+1)%7;l={};l.mode=mode;}l.color=l.mode;break;
         case 8:l.period=(l.period+1)%5;break;
         case 9:l.color=(l.color+1)%7;break;
         case 10:l.variant=(l.variant+1)%(l.mode==0?8:l.mode==1?5:4);break;
-        case 11:l.shared=!l.shared;break;
+        case 11:
+            if(l.mode==4&&l.shared){l.shared=false;l.streetRail=true;}
+            else if(l.streetRail)l.streetRail=false;
+            else l.shared=!l.shared;break;
         case 12:[self cityInput:1 index:0];return;
         case 13:{
             if(!tr.build(l,w,engine->surface)){forecastText.text=CAString(tr.error.c_str());return;}
@@ -221,12 +247,12 @@
         case 18:if(x.land.areas.erase(cityKey)&&w.d.lots.count(cityKey))w.d.lots.at(cityKey).areaYield=0;break;
         case 19:cityPeriod=(cityPeriod+1)%5;break;
         case 20:cityGroup=cityDensity=cityFilter=cityShelf=citySort=0;cityQuery=nil;break;
-        case 22:tr.corridor=(tr.corridor+1)%5;break;
+        case 22:tr.corridor=(tr.corridor+1)%10;break;
         case 23:l.reverseStops();break;
         case 24:{
             ca::metro::Line copy;
             copy.mode=l.mode;copy.color=(l.color+1)%7;copy.stops=l.stops;copy.bends=l.bends;
-            copy.shared=l.shared;copy.period=l.period;copy.count=l.count;copy.variant=l.variant;
+            copy.shared=l.shared;copy.streetRail=l.streetRail;copy.period=l.period;copy.count=l.count;copy.variant=l.variant;
             copy.name=l.name+" · 2";copy.interval=l.interval;copy.fare=l.fare;l=std::move(copy);
             break;
         }
@@ -252,7 +278,7 @@
     if(cityTool==7){
         auto h=w.g.closest(point,14,true);
         int mode=engine->growth.transit.corridor;
-        if(h.index<0||w.g.edges[h.index].type>2){surveyCaption.text=@"Выберите обычную городскую улицу";return;}
+        if(h.index<0||w.g.edges[h.index].type>3||(mode>=5&&(w.g.edges[h.index].type==0||w.g.edges[h.index].type==3))){surveyCaption.text=@"Для ЖД нужна улица на 4 или 6 полос";return;}
         auto &edge=w.g.edges[h.index];
         surveyCaption.text=edge.corridor==mode?@"Профиль уже установлен":[NSString stringWithFormat:@"Переоборудование · %lld ₽ · подтвердите",llround(ca::road::metres(edge.path)*(mode>=3?27:mode?7:0))];
     }
@@ -301,8 +327,9 @@
         if(cityTool>=8){c.index(w.d);engine->overlayMinute=-1;}
         if(cityTool==7){
             auto h=w.g.closest(pts[0],14,true);
-            if(h.index<0||w.g.edges[h.index].type>2)return;
+            if(h.index<0||w.g.edges[h.index].type>3)return;
             auto &edge=w.g.edges[h.index];int mode=x.transit.corridor;
+            if(mode>=5&&(edge.type==0||edge.type==3))return;
             if(edge.corridor!=mode){
                 if(!w.e.spend(llround(ca::road::metres(edge.path)*(mode>=3?27:mode?7:0)),ca::money::Road)){
                     surveyCaption.text=@"Недостаточно денег";return;
@@ -354,7 +381,9 @@
         UIButtonConfiguration *cfg=cityMenu.configuration;cfg.title=[NSString stringWithFormat:@"Город %d",shownLevel];cityMenu.configuration=cfg;
         [UIView animateWithDuration:.18 animations:^{self->cityMenu.transform=CGAffineTransformMakeScale(1.09,1.09);} completion:^(BOOL ok){self->cityMenu.transform=CGAffineTransformIdentity;}];
     }
-    if(x.publish&&!x.feed.empty()&&x.feed.front().when==w.now()&&noticeEnd<CACurrentMediaTime()){
+    riftCount.hidden=!x.unread||!x.publish;
+    if(!riftCount.hidden)riftCount.text=[NSString stringWithFormat:@"%d",x.unread];
+    if(!x.feed.empty()&&x.notifies(x.feed.front().topic)&&x.feed.front().when==w.now()&&noticeEnd<CACurrentMediaTime()){
         noticeText.text=CAString(x.feed.front().text.c_str());noticeEnd=CACurrentMediaTime()+3;
     }
     CGSize size=canvas.bounds.size;auto camera=engine->camera.frame(engine->surface,size.width/size.height);

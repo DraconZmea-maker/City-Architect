@@ -66,7 +66,7 @@ struct Stats {
     int green=0,red=0,closed=0;
     Money pay=0,family=0,savings=0,price=0;
 };
-struct Point {int day;Money cash,net,taxes,debt,wage;};
+struct Point {int day;Money cash,net,taxes,debt,wage,revenue=0,expense=0;};
 struct Loan {
     Money borrowed=0,left=0;
     int opened=0,months=0,rate=0,due=0;
@@ -205,6 +205,7 @@ struct Treasury {
             for(auto &l:r.links)if(r.mode!=road::Circle||l.ring)n+=roadPrice(l.path,l.type,s);
             n=n*115/100;
         }else n=roadPrice(r.draft,r.kind,s);
+        if(!r.structure()&&r.corridor>=3)n+=llround(r.length*(r.corridor>=5?45:27));
         Money lights=!r.structure()&&road::types[r.kind].lights?n*8/100:0;
         return {n+pipes(r),roadService(n+lights)+pipes(r)/100};
     }
@@ -280,7 +281,7 @@ struct Treasury {
         if(today.taxes()>0&&today.taxes()>previous.taxes())notify(TaxRise);
         creditBase=(creditBase*6+(today.taxes()-infrastructure()/30-facilities()/30)*30)/7;
         if(!points.empty()&&points.back().day==day()-1)points.pop_back();
-        points.push_back({day()-1,cash,today.result(),today.taxes(),debt(),stats.pay});
+        points.push_back({day()-1,cash,today.result(),today.taxes(),debt(),stats.pay,today.revenue,today.expense});
         if(points.size()>3650)points.pop_front();
         previous=today;today={};
         if(life::calendar(day()).day==1)month={};
@@ -734,7 +735,7 @@ struct Economy: Treasury {
                 if(!p.hour())midnight(p,d,sim);
                 upkeep();if(p.hour())summarize(p,d);
                 if(!points.empty()&&points.back().day==day())points.pop_back();
-                points.push_back({day(),cash,today.result(),today.taxes(),debt(),stats.pay});
+                points.push_back({day(),cash,today.result(),today.taxes(),debt(),stats.pay,today.revenue,today.expense});
             }
             for(Key key:batches[now%60])processFirm(key,p,d);
         }

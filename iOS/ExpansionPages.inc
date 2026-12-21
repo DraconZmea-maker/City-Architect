@@ -73,18 +73,7 @@
                     row(@"Земля · индекс / шум",[NSString stringWithFormat:@"%d / %d",v.land,v.noise]);
                 }
             }
-            btn((@[@"Все записи",@"Горожане",@"Официальные"])[cityTopic],5,12,290);btn(x.publish?@"Уведомления включены":@"Уведомления выключены",6,308,300);y+=47;
-            int index=0;
-            for(auto &m1:x.feed){
-                int code=70000+5*index++;
-                if((financeTab==42&&m1.topic<10)||(cityTopic==1&&!m1.author)||(cityTopic==2&&m1.author))continue;
-                NSString *author=m1.author?(p.alive(m1.author)?str(p.people[m1.author].name().c_str()):@"Бывший житель"):@"Администрация";
-                row(author,date(m1.when),YES);note(str(m1.text.c_str()));
-                if(m1.topic>=10)note(m1.done?@"Проблема устранена":@"Открыто");
-                btn(@"Автор",code,12,138);btn(@"Место",code+1,158,145);
-                btn(m1.likes?@"♥ 1":@"♡",code+2,310,95);btn(@"Ответить",code+3,412,194);y+=46;
-                for(auto &reply:m1.replies)note([NSString stringWithFormat:@"↳ %@ · %@",p.alive(reply.first)?str(p.people[reply.first].name().c_str()):@"Администрация",str(reply.second.c_str())]);
-            }
+#include "Rift.inc"
         }else if(financeTab==37){
             num(@"Подключено жителей",x.online);num(@"Трафик за час · усл. ед.",x.netUse);
             row(@"Абоненты 3G / 4G / 5G",[NSString stringWithFormat:@"%d / %d / %d",x.subscribers[0],x.subscribers[1],x.subscribers[2]]);
@@ -114,10 +103,10 @@
             note([NSString stringWithFormat:@"%@ · %.0f км/ч · коснитесь числа мест для смены модели",str(l.model()),l.speed()*3.6]);
             if(l.mode==2)slider(@"Заказ такси · базовый тариф, ₽",508,tr.cabFare,0,180);
             if(l.mode==0||l.mode==1){
-                btn((@[@"Обычная улица",@"Полосы автобуса",@"Только автобусы",@"Совместные рельсы",@"Отдельные рельсы"])[tr.corridor],22,12,292);
+                btn((@[@"Обычная улица",@"Полосы автобуса",@"Только автобусы",@"Совместные рельсы",@"Отдельные рельсы",@"ЖД обособленная",@"ЖД центральная",@"ЖД промышленная",@"ЖД портовая",@"ЖД спецзоны"])[tr.corridor],22,12,292);
                 btn(@"Изменить улицу",5007,314,294);y+=47;
             }
-            if(l.mode==1||l.mode==4)full(l.mode==1?(l.shared?@"Трамвай на дороге":@"Отдельное полотно"):(l.shared?@"Эстакада":@"Наземные пути"),11);
+            if(l.mode==1||l.mode==4)full(l.mode==1?(l.shared?@"Трамвай на дороге":@"Отдельное полотно"):(l.streetRail?@"ЖД на улице":l.shared?@"Эстакада":@"Наземные пути"),11);
             note(@"Сначала выберите базу, затем остановки по порядку. Нажатие на строку маршрута удаляет точку. Последний участок ведёт обратно в депо.");
             if(l.mode==5)note(@"Базой служит пристань. Для причала нужна глубина не менее 1,6 м.");
             if(l.mode==6)note(@"Для ангара и каждого терминала задайте ВПП и перрон. Нужна топливная база в 250 м от ангара.");
