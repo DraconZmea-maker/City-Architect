@@ -70,7 +70,15 @@ inline void civicTests(const ca::Surface &surface){
             step();
             if(dispatch.calls.count(id)){
                 auto &call=dispatch.calls.at(id);
-                if(call.fire>0)sawFire=true;
+                if(call.fire>0){
+                    assert(p.burning.count(1));
+                    if(!sawFire&&severity==1){
+                        auto &resident=p.people[1];
+                        assert(resident.where==1&&p.evacuate(resident,sim));
+                        assert(resident.target!=1&&resident.moving&&resident.mode==life::Walking);
+                    }
+                    sawFire=true;
+                }
                 if(call.waterUsed>0&&call.fire>0&&!restored){
                     auto data=c::archive(dispatch,w);float heat=call.fire;
                     assert(c::restore(data,dispatch,w));
@@ -83,6 +91,7 @@ inline void civicTests(const ca::Surface &surface){
                 if(home){returned=true;break;}
             }
         }
+        assert(p.burning.empty());
         assert(sawFire&&sprayed&&returned&&restored&&dispatch.extinguished==count+1);
         auto it=find_if(dispatch.journal.begin(),dispatch.journal.end(),[&](auto &v){return v.id==id;});
         assert(it!=dispatch.journal.end()&&it->state==c::Closed&&it->fire==0&&it->out>=it->attack&&it->waterUsed>0);
@@ -108,21 +117,26 @@ inline void civicTests(const ca::Surface &surface){
     for(int i=0;i<80;i++)step();
     int lane=-1;
     for(auto port:sim.net.inbound)if(!sim.net.lanes[port.track].foot)lane=port.track;
-    assert(lane>=0&&sim.launch({lane,0},{lane,530},traffic::Sedan));
-    auto damaged=sim.agents.back().id;
-    for(int i=0;i<400&&w.agent(damaged)->distance<420;i++)step();
-    auto crash=dispatch.report(w,c::Crash,0,1,0,damaged,uid);
-    assert(crash&&w.agent(damaged)->disabled);
-    bool loaded=false;
-    for(int i=0;i<1200&&dispatch.calls.count(crash);i++){
-        step();for(auto &a:sim.agents)if(a.unit&&a.loaded)loaded=true;
+    for(int cause:{c::Crash,c::CarFire}){
+        int fires=dispatch.extinguished;
+        assert(lane>=0&&sim.launch({lane,0},{lane,530},traffic::Sedan));
+        auto damaged=sim.agents.back().id;
+        for(int i=0;i<400&&w.agent(damaged)->distance<420;i++)step();
+        auto crash=dispatch.report(w,cause,0,1,0,damaged,uid);
+        assert(crash&&w.agent(damaged)->disabled);
+        bool loaded=false;
+        for(int i=0;i<1200&&dispatch.calls.count(crash);i++){
+            step();for(auto &a:sim.agents)if(a.unit&&a.loaded)loaded=true;
+        }
+        if(dispatch.calls.count(crash)){
+            auto &c=dispatch.calls.at(crash);
+            fprintf(stderr,"tow %d status %d why %d police %d count %d tow %d\n",loaded,c.state,c.why,c.done[c::Law],c.arrived,c.assigned[c::Tow]);
+            for(auto &a:sim.agents)fprintf(stderr,"u %u step %d d %.2f wait %.1f p %.1f z %.1f goal %.2f off %.2f\n",a.unit,int(a.step),a.distance,a.wait,a.p.x,a.p.z,a.goal.d,a.pullOff.x);
+        }
+        assert(loaded&&!w.agent(damaged)&&dispatch.stats[cause].completed);
+        if(cause==c::CarFire)assert(dispatch.extinguished==fires+1);
+        for(int i=0;i<180;i++)step();
     }
-    if(dispatch.calls.count(crash)){
-        auto &c=dispatch.calls.at(crash);
-        fprintf(stderr,"tow %d status %d why %d police %d count %d tow %d\n",loaded,c.state,c.why,c.done[c::Law],c.arrived,c.assigned[c::Tow]);
-        for(auto &a:sim.agents)fprintf(stderr,"u %u step %d d %.2f wait %.1f p %.1f z %.1f goal %.2f off %.2f\n",a.unit,int(a.step),a.distance,a.wait,a.p.x,a.p.z,a.goal.d,a.pullOff.x);
-    }
-    assert(loaded&&!w.agent(damaged)&&dispatch.stats[c::Crash].completed);
     d.lots.at(1).meter.fault=2;
     complete(c::UtilityFault,0,2);
     assert(!d.lots.at(1).meter.fault&&d.lots.at(1).meter.wear==95);
@@ -130,5 +144,17 @@ inline void civicTests(const ca::Surface &surface){
         auto b=d.lots.at(2);b.design.civic=i;city::Kit model;model.build(b,0);
         assert(b.units(false)==c::catalog[i].jobs&&model.count()>4);
     }
+    // With only one engine available, queue the other fire and reuse the engine.
+    auto &station=dispatch.posts.at(4);
+    station.limit=0;step();
+    auto first=dispatch.report(w,c::HouseFire,1,1);
+    auto second=dispatch.report(w,c::HouseFire,2,1);
+    int baseline=dispatch.extinguished;
+    for(int t=0;t<12;t++)step();
+    assert(dispatch.calls.at(first).fire>0&&dispatch.calls.at(second).fire>0);
+    assert(!dispatch.calls.at(first).assigned[c::Fight]&&!dispatch.calls.at(second).assigned[c::Fight]);
+    station.limit=1;
+    for(int t=0;t<1200&&(dispatch.calls.count(first)||dispatch.calls.count(second));t++)step();
+    assert(dispatch.extinguished==baseline+2&&!dispatch.calls.count(first)&&!dispatch.calls.count(second));
     puts("Civic | dispatch, funding, patient, custody, fire, industrial rescue, burial, waste and road repair OK");
 }

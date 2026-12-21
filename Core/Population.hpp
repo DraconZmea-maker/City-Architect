@@ -147,6 +147,32 @@ struct Population {
     vector<Citizen> people{Citizen{}};
     vector<Family> families{Family{}};
     unordered_map<Key,Address> places;
+    // Rebuilt by the dispatcher from live calls, including after a restore.
+    unordered_set<Key> burning;
+    unordered_map<Key,Key> refuge;
+    bool evacuate(Citizen &p,Simulation &sim){
+        if(!burning.count(p.where)||!places.count(p.where)||p.inTransit||p.moving||p.caseID)return false;
+        auto &origin=places.at(p.where);
+        Key target=refuge[p.where];
+        if(!places.count(target)||burning.count(target)||places.at(target).closed){
+            vector<pair<float,Key>> safe;
+            for(auto &entry:places){
+                auto &a=entry.second;if(a.closed||a.doors.empty()||burning.count(entry.first))continue;
+                float dist=flat(a.p-origin.p);if(dist>=40&&dist<650)safe.emplace_back(dist,entry.first);
+            }
+            sort(safe.begin(),safe.end());target=0;
+            for(auto &v:safe)if(routes.best(sim.net,origin,places.at(v.second),true)){
+                target=v.second;break;
+            }
+            refuge[p.where]=target;
+        }
+        if(!target)return false;
+        auto path=routes.best(sim.net,origin,places.at(target),true);
+        if(!path){refuge.erase(p.where);return false;}
+        if(!sim.launch(path.from,path.to,0,0,p.id,&path.path))return false;
+        p.mode=Walking;p.goal=Stroll;p.started=minute;p.delayed=false;p.target=target;p.moving=true;
+        return true;
+    }
     vector<Key> homes,shops,employers,streets;
     unordered_map<int,vector<Key>> opportunities;
     vector<vector<int>> parking;
@@ -502,7 +528,7 @@ struct Population {
         return models[scramble(p.family)%7];
     }
     bool start(Citizen &p,Key dest,Activity goal,Simulation &sim,V eye){
-        if(!places.count(dest)||!places.count(p.where)||p.moving)return false;
+        if(!places.count(dest)||!places.count(p.where)||p.moving||burning.count(dest))return false;
         if(dest==p.where){
             p.doing=p.goal=goal;p.until=minute+65;++completed[goal];
             if(economic&&(goal==Dining||goal==Groceries))receipts.push_back({p.id,dest,goal,false});
@@ -719,6 +745,7 @@ struct Population {
         auto &p=people[id];
         if(p.caseID||p.inTransit)return;
         if(p.moving){if(minute-p.started>90)p.delayed=true;return;}
+        if(!burning.empty()&&burning.count(p.where)){evacuate(p,sim);return;}
         if(p.where&&!places.count(p.where)){stop(p,sim);return;}
         if(!p.work&&p.eligible()&&minute-p.lastSearch>=60){
             p.lastSearch=minute;findJob(p,sim.net);

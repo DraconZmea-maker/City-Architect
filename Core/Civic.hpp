@@ -334,10 +334,10 @@ struct Dispatch {
                     bool high=c.site&&w.d.lots.at(c.site).floors()>9;
                     return int(high?(v.model==10||v.model==25):c.type==FactoryFire?(v.model==26||v.model==27):v.model==9||v.model==11);
                 };
-                if(!idle||fit(u)>fit(*idle))idle=&u;
+                if(!idle||fit(u)>fit(*idle)||(task==Fight&&fit(u)==fit(*idle)&&u.water>idle->water))idle=&u;
             }
             if(!idle)continue;
-            if(task==Fight&&idle->water<=0&&w.d.lots.at(it.first).meter.got[1]<=0&&(!c.site||land[c.site].hydrant<.06f)){c.why=5;continue;}
+
             if(task==Aid&&v.role==Clinic&&c.severity>1)continue;
             auto trip=route(w,it.first,{},c.site,c.pos,0,c.road);
             if(!trip){c.why=2;continue;}
@@ -738,6 +738,12 @@ struct Dispatch {
                 it=calls.erase(it);
             }else ++it;
         }
+        w.p.burning.clear();
+        for(auto &it:calls){
+            auto &c=it.second;
+            if(c.fire>0&&c.site&&(c.type==HouseFire||c.type==FactoryFire))w.p.burning.insert(c.site);
+        }
+        if(w.p.burning.empty())w.p.refuge.clear();
         auto begin=Clock::now();
         vector<Incident*> queue;
         for(auto &it:calls){

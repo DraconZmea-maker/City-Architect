@@ -113,7 +113,8 @@ struct Council {
         mask^=bit(n);
         if(!id&&(mask&bit(n)))for(auto &entry:areas)entry.second.rules&=~bit(n);
         decisions.push_front({now,id,n,bool(mask&bit(n))});
-        if(decisions.size()>256)decisions.pop_back();return true;
+        if(decisions.size()>256)decisions.pop_back();
+        return true;
     }
     int multiplier(uint64_t k)const{int i=area(k);return areas.count(i)?areas.at(i).tax:100;}
     void credit(uint64_t k,long long n){int i=area(k);if(i&&areas.count(i))areas.at(i).revenue+=n;}
