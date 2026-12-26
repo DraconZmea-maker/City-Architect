@@ -154,7 +154,7 @@ struct Network {
                 int idx=int(lanes.size());byEdge[e].push_back(idx);
                 if(a.length()>10){
                     auto border=[&](int node){
-                        V q=g.nodes[node].p;return g.nodes[node].edges.size()==1&&max(fabsf(q.x),fabsf(q.z))>=Surface::half-12;
+                        V q=g.nodes[node].p;return g.nodes[node].edges.size()==1&&max(fabsf(q.x),fabsf(q.z))>=s.region.extent-12;
                     };
                     if(border(a.from))inbound.push_back({idx,0});
                     if(border(a.to))outbound.push_back({idx,a.length()});

@@ -69,7 +69,7 @@ inline bool buildable(const Surface &s,const Plot &p){
     float lo=1e5f,hi=-1e5f;
     for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++){
         V q=p.center+p.axis*float(2*i)+side(p.axis)*float(2*j);
-        if(max(fabsf(q.x),fabsf(q.z))>Surface::half)return false;
+        if(max(fabsf(q.x),fabsf(q.z))>s.region.extent)return false;
         float h=s.ground(q.x,q.z);if(h<.35f)return false;
         lo=min(lo,h);hi=max(hi,h);if(hi-lo>2.4f)return false;
     }

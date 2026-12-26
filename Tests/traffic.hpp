@@ -83,6 +83,18 @@ inline void trafficTests(const ca::Surface &s){
     for(int i=0;i<500;i++)sim.step(s,.05f,p(0,0),false);
     assert(sim.finished&&sim.agents.empty());
     sim.index();
+    // Same lane: a leader that has cleared the entrance does not lock the exit.
+    sim.time=l.phase?10:0;
+    assert(sim.launch({in,l.length()-3},{out,55},tr::Sedan));
+    assert(sim.launch({in,l.length()-12},{out,55},tr::Sedan));
+    bool convoy=false;
+    for(int j=0;j<120;j++){
+        sim.step(s,.05f,p(0,0),false);
+        if(net.nodes[hub].crossing.size()==2){
+            convoy=true;assert(rd::flat(sim.agents[0].p-sim.agents[1].p)>5.f);
+        }
+    }
+    assert(convoy);sim.agents.clear();sim.index();
     // Independent opposing straight paths on the same green.
     int opposite=-1,otherExit=-1;
     for(int i=0;i<int(net.lanes.size());++i){

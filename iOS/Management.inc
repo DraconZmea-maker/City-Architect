@@ -20,6 +20,13 @@
                     slider(@"Переход, сек.",584,q.walkTime,4,35);slider(@"Сдвиг фазы, сек.",585,q.offset,0,180);
                 }
             }
+            note(@"Синий · автоматический. Зелёный · установлен вручную.");
+            for(auto [key,id]:net.junctionMap)if(net.nodes[id].signal){
+                auto point=w.g.nodes[id].p;
+                BOOL manual=w.g.signals.count(key)>0;
+                NSString *title=[NSString stringWithFormat:@"%@  №%d · %.0f м, %.0f м · очередь %d",manual?@"🟢":@"🔵",id+1,point.x,point.z,net.nodes[id].waiting];
+                [cityKeys addObject:@(key)];full(title,2000000+int(cityKeys.count)-1);
+            }
         }else if(financeTab==43){
             row(@"Отопление · наружная температура",[NSString stringWithFormat:@"%d °C",x.temperature],YES);
             row(@"Мощность / нагрузка, кВт",[NSString stringWithFormat:@"%.0f / %.0f",x.heatOutput,x.heatDemand]);

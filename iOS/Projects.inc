@@ -44,7 +44,7 @@
         engine->snapshot=^(NSData *jpg){[jpg writeToURL:image atomically:YES];};
     }
     auto date=ca::life::calendar(city->population.day());
-    NSString *summary=[NSString stringWithFormat:@"Речная долина · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.16",
+    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.17",[self regionNames][city->region.kind],
         int(city->population.activeCount),city->economy.level,city->economy.cash,
         [difficulty titleForSegmentAtIndex:city->economy.mode],date.day,date.month,date.year,int(projectSeconds/3600),int(projectSeconds/60)%60];
     NSDictionary *info=@{@"title":title,@"summary":summary};
@@ -71,7 +71,7 @@
             }catch(...){ok=NO;}
             dispatch_async(dispatch_get_main_queue(),^{
                 self->writingCity=NO;
-                if(ok){self->projectID=key;self->projectName=title;}
+                if(ok){[NSUserDefaults.standardUserDefaults setObject:key forKey:@"lastSavedProject"];self->projectID=key;self->projectName=title;}
                 else [self projectNotice:@"Запись не завершена. Проверьте свободное место."];
                 if(self->projectShelf)[self myCities];
                 if(task!=UIBackgroundTaskInvalid)[UIApplication.sharedApplication endBackgroundTask:task];
@@ -92,6 +92,10 @@
     projectID=key;projectName=name;projectSeconds=state->played;
     difficulty.enabled=!engine->economy.begun;
     if(engine->economy.begun)difficulty.selectedSegmentIndex=engine->economy.mode;
+    UIButtonConfiguration *cfg=speedButton.configuration;
+    cfg.title=[NSString stringWithFormat:@"×%d",engine->population.speed];speedButton.configuration=cfg;
+    UIButtonConfiguration *pc=pauseButton.configuration;
+    pc.image=[UIImage systemImageNamed:engine->clock.running?@"pause.fill":@"play.fill"];pauseButton.configuration=pc;
     [self start];[self updateCash];
 }
 -(void)beforeSwitch:(void (^)(void))action{
@@ -102,13 +106,12 @@
     [a addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){action();}]];
     [self presentViewController:a animated:YES completion:nil];
 }
--(void)newProject{
-    [self beforeSwitch:^{
-        [self projectName:@"Новый город" completion:^(NSString *name){
-            auto state=std::make_unique<ca::projects::State>();
-            [self installCity:state.get() key:NSUUID.UUID.UUIDString name:name];[self saveCity];
-        }];
-    }];
+-(void)continueProject{
+    if(projectID){[self start];return;}
+    NSString *key=[NSUserDefaults.standardUserDefaults stringForKey:@"lastSavedProject"];
+    if(!key){[self myCities];return;}
+    NSDictionary *meta=[NSDictionary dictionaryWithContentsOfURL:[self slot:key suffix:@"plist"]];
+    [self loadProject:[self slot:key suffix:@"city"] key:key name:meta[@"title"]?:@"Мой город" importing:NO];
 }
 -(void)loadProject:(NSURL*)url key:(NSString*)key name:(NSString*)name importing:(BOOL)importing{
     [self beforeSwitch:^{

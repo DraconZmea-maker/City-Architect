@@ -87,11 +87,11 @@ inline bool allowed(int t,V q,const Surface &s){
     if(t<0)return true;
     if(t>=Count)return false;
     if(shore(t)){
-        if(t!=SeaWind&&fabsf(q.x-s.river(q.z))>130)return false;
+        if(!s.region.kind&&t!=SeaWind&&fabsf(q.x-s.river(q.z))>130)return false;
         V v=waterPoint(q,s,t==SeaWind?2.f:.5f);
         return v.x!=q.x||v.z!=q.z;
     }
-    if(t==GridGate)return max(fabsf(q.x),fabsf(q.z))>=1900;
+    if(t==GridGate)return max(fabsf(q.x),fabsf(q.z))>=s.region.extent-148;
     return true;
 }
 struct Meter {

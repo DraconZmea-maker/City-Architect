@@ -2,7 +2,7 @@
     void detour(Agent &a){
         --routeBudget;++a.searches;a.recheck=time+(a.urgent?.35f:1.f)*recheckSeconds;
         auto path=net.route({a.track(),a.distance},a.goal,a.urgent?4:0);
-        if(path.size()<2||path[1]==a.next())return;
+        if(path.size()<2)return;
         auto cost=[&](auto it,auto end){
             float n=0;
             while(it!=end){

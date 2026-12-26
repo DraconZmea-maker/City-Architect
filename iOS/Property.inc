@@ -123,6 +123,15 @@
         auto &m=a.meter;
         state=[NSString stringWithFormat:@"%@ · ⚡ %.0f%% · 💧 %.0f%% · ◉ %.0f%%",CAString(engine->networks.warning(a,engine->population,engine->economy)),100*m.ratio(0),100*m.ratio(1),100*m.ratio(2)];
         propertyFacts.text=[NSString stringWithFormat:@"%@ · ур. %d · %d этаж. · %d м²\n%@\n%@\n⚡ %.1f / %.1f кВт · %lld ₽\n💧 %.2f / %.2f м³/ч · %lld ₽\n◉ %.2f / %.2f м³/ч · %lld ₽\nСостояние %d%% · качество воды %.0f%%",str(ca::city::types[a.kind].title),a.level,a.floors(),a.area(),capacity,state,m.got[0],m.need[0],m.bill[0],m.got[1],m.need[1],m.bill[1],m.got[2],m.need[2],m.bill[2],a.condition,m.got[1]>0?100*m.quality:0];
+        if(a.home()&&engine->growth.sites.count(a.key)){
+            auto &link=engine->growth.sites.at(a.key);
+            propertyFacts.text=[propertyFacts.text stringByAppendingFormat:@"\nИнтернет · %@ · %d Мбит/с",str(ca::metro::linkIssues[link.connectionIssue]),link.speed];
+        }
+        if(engine->economy.firms.count(a.key)&&a.industrial()){
+            auto &firm=engine->economy.firms.at(a.key);
+            auto &v=firm.current;
+            propertyFacts.text=[NSString stringWithFormat:@"%@ · %@\n%@\nВыручка %lld ₽ · затраты %lld ₽\nЗарплата %lld · закупки %lld\nУход %lld · налоги %lld\nПрибыль %lld ₽ · вчера %lld ₽\nБаланс %lld ₽",str(ca::city::types[a.kind].title),a.municipal?@"Город":@"Частное",state,v.sales,v.cost(),v.payroll,v.supplies,v.care,v.tax,v.profit(),firm.last.profit(),firm.cash];
+        }
         return;
     }
     propertyFacts.text=[NSString stringWithFormat:@"%@\n%@\nУровень %d / 5   ·   Этажей %d\nУчасток %d м²  ·  Подъезд %@\nПроектная вместимость\n%@\nСостояние здания %d%%",

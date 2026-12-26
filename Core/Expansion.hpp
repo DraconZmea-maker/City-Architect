@@ -2,6 +2,7 @@
 #include "Landscape.hpp"
 namespace ca::metro {
 constexpr const char *needs[]={"Питание","Вода","Жильё","Электричество","Санитария","Здоровье","Безопасность","Учёба","Работа","Одежда","Электроника","Мебель","Автомобиль","Автосервис","Топливо","Зарядка","Интернет","Связь","Доставка","Развлечения","Спорт","Отдых","Культура","Общение","Мобильность","Банк","Чистый воздух","Тишина"};
+constexpr const char *linkIssues[]={"Есть связь","Авария","Нет электропитания","Нет персонала или финансирования","Нет связи с магистралью","Нет свободной ёмкости","Нет провайдера","Слабый сигнал"};
 constexpr const char *issues[]={"Нет электричества","Нет воды","Нет канализации","Грязная вода","Отходы","Пожар","Нужен врач","Преступление","Нет интернета","Нет почты","Нет мест в школе","Нужны работники","Мало покупателей","Нет товара","Задержка поставки","Нет парковки","Шум","Загрязнение","Убытки","Нет дороги","Повреждение","Нет транспорта"};
 constexpr const char *charts[]={"Жители","Рождения","Смерти","Миграция","Доходы","Расходы","Казна","Безработица","Зарплата","Жильё","Производство","Импорт","Экспорт","Электричество","Вода","Болезни","Преступность","Пассажиры","Грузы","Почта","Интернет","Вычисления","Загрязнение","Счастье","Выпускники","Цена земли"};
 struct Point {int minute;array<long long,26> value;};
@@ -10,7 +11,7 @@ struct Place {
     int signal=0,students=0,visits=0,load=0,mail=0,speed=0,reach=0,land=0,noise=0,air=0;
     int problem=-1,since=0,score=0,head=0;
     int cover=0;
-    int mobile=0,wired=0,warmth=100;
+    int mobile=0,wired=0,warmth=100,connectionIssue=0;
     float heat=0,fuel=0;
     array<int,3> coverage{};
 };
@@ -385,8 +386,9 @@ struct Expansion {
                 message(0,c.site,last,5,string(c.type==civic::HouseFire||c.type==civic::FactoryFire?"Пожарная охрана · ":"Полиция · ")+c.name());
         }
         if(changed||last%60==0){
-            land.geology(w,s);digital(w);schools(w);
+            land.geology(w,s);schools(w);
         }
+        if(changed||last%5==0)digital(w);
         if(last%60==0){
             land.environment(w,u);supply(w);heating(w);lessons(w);assess(w,u,d);record(w,u,d);
         }

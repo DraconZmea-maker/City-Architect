@@ -651,7 +651,11 @@ struct Population {
         v[Health]=p.health;
         v[Access]=uint8_t(pct((a.gate.track>=0?100:70)-min(50,p.travel/5)-(p.delayed?22:0)));
         v[Leisure]=p.doing==Sleep||p.doing==Rest||p.doing==Stroll||p.doing==Visit?100:max(30,v[Leisure]-1);
-        if(shops.empty())v[Food]=70;
+        if(economic){
+            v[Food]=uint8_t(max(0,int(v[Food])-1));
+            if(v[Food]<25&&minute%60<12&&p.health>20)--p.health;
+            v[Health]=p.health;
+        }else if(shops.empty())v[Food]=70;
         else if(p.doing!=Groceries&&p.doing!=Dining)v[Food]=max(18,v[Food]-1);
         // Safety, education and future utility/service hooks stay neutral.
         p.happy=uint8_t(pct((v[Housing]+2*v[Employment]+v[Food]+v[Leisure]+v[Access]*2+v[Comfort]+v[Health])/9+p.comfort-families[p.family].stress-places.at(p.home).utilityStress-a.sanitation));

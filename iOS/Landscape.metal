@@ -484,5 +484,7 @@ vertex CityRaster motionVS(uint i [[vertex_id]],uint j [[instance_id]],
     MotionPart a=parts[j];float3 v=float3(mesh[i].p),normal=float3(mesh[i].n);
     float3 p=a.origin.xyz+a.x.xyz*v.x+a.y.xyz*v.y+a.z.xyz*v.z;
     float3 n=normalize(normal.x*normalize(a.x.xyz)+normal.y*normalize(a.y.xyz)+normal.z*normalize(a.z.xyz));
-    return {f.vp*float4(p,1),p,n,v.xy+float2(.5,0),float2(1),a.color,float4(0)};
+    float4 screen=f.vp*float4(p,1);
+    if(int(a.color.w+.5)==19)screen.z*=.975;
+    return {screen,p,n,v.xy+float2(.5,0),float2(1),a.color,float4(0)};
 }

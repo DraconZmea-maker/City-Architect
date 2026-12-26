@@ -373,7 +373,7 @@ inline const char *validatePath(const Surface &s,int kind,const Path &p){
         V f=unit(horizontal(p[min(i+1,p.size()-1)]-p[i?i-1:0]));
         for(float d=-half;d<=half+.01f;d+=half*.5f){
             V v=p[i]+side(f)*d;
-            if(max(fabsf(v.x),fabsf(v.z))>Surface::half-.1f)return "За границей карты";
+            if(max(fabsf(v.x),fabsf(v.z))>s.region.extent-.1f)return "За границей карты";
             if(s.ground(v.x,v.z)<.12f&&p[i].y<1.f&&p[i].y>s.ground(v.x,v.z)-4.5f)
                 return "Недостаточный просвет над водой";
         }

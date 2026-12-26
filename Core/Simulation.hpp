@@ -118,6 +118,26 @@ struct Simulation {
         if(cache)conflicts[k]=hit;
         return !hit;
     }
+    // Reserve storage for every predecessor on the same connector.
+    bool exitSpace(const Agent &a,float buffer) const {
+        int lane=a.next();
+        float required=a.length()+buffer;
+        for(int idx:nearLane[lane]){
+            const auto &b=agents[idx];
+            if(b.id==a.id||b.step==Done||b.step==Parked)continue;
+            if(b.step==Turning&&b.track()==a.track()&&b.next()==lane)
+                required+=b.length()+buffer;
+        }
+        for(int idx:nearLane[lane]){
+            const auto &b=agents[idx];
+            if(b.id==a.id||b.step==Done||b.step==Parked)continue;
+            if(b.step==Turning&&b.track()==a.track()&&b.next()==lane)continue;
+            float d=b.step==Turning?(b.track()==lane?net.lanes[lane].length()+b.distance:0):
+                (b.step==Entering||b.step==Leaving?b.goal.d:b.distance);
+            if(d<required+b.length()*.5f)return false;
+        }
+        return true;
+    }
     bool freeTurn(const Agent &a,const Junction &node,const Surface &s){
         if(node.walkers)return false;
         for(int idx:node.crossing){
@@ -421,7 +441,7 @@ struct Simulation {
         if(a.step==Travel){
             float gap=clearance(a,a.track(),a.distance);
             if(!a.foot&&a.next()>=0&&a.previous<0&&a.contraflow<0&&time>=a.recheck&&routeBudget>0&&
-               (a.wait>(a.urgent?2:8)||net.lanes[a.next()].closed||net.lanes[a.next()].condition<1))detour(a);
+               (a.wait>(a.urgent?2:8)||net.load[a.next()]>(a.urgent?.42f:.72f)||net.lanes[a.next()].closed||net.lanes[a.next()].condition<1))detour(a);
             if(a.previous>=0)gap=min(gap,clearance(a,a.previous,a.distance));
             bool far=flat(a.p-eye)>420;
             bool yielding=false;
@@ -469,7 +489,7 @@ struct Simulation {
                 bool open=a.foot||(!red||a.urgent||remain<a.length()*.5f+.28f);
                 if(a.urgent&&red&&remain<22)cap=min(cap,3.8f);
                 if(!a.foot&&node.priorityUnit&&node.priorityUnit!=a.id&&remain>a.length()&&(!a.urgent||a.priority<=node.rank))open=false;
-                permit=open&&clear&&!exit.closed&&room(a.next(),0,a.length()+buffer,a.id);
+                permit=open&&clear&&!exit.closed&&(a.foot?room(a.next(),0,a.length()+buffer,a.id):exitSpace(a,buffer));
                 if(!a.foot&&!a.urgent&&l.rule==Rule::Yield&&node.delay>0&&a.wait<8)permit=false;
                 if(!permit)allowed=min(allowed,remain-a.length()*.5f-.36f);
                 a.delayCause=exit.closed?4:gap<4?1:!open?2:!clear?3:!permit?1:0;
@@ -540,6 +560,14 @@ struct Simulation {
         }
         a.braking=a.speed>pace;a.speed=min(pace,a.speed+dt*(a.step==Turning?2.9f:1.55f));
         float delta=a.speed*dt;
+        if(a.step==Turning&&!a.foot){
+            float left=stopAt-a.distance;
+            for(int idx:nearLane[a.next()]){
+                const auto &b=agents[idx];
+                if(b.id==a.id||b.step!=Travel||b.track()!=a.next())continue;
+                delta=min(delta,max(0.f,left+b.distance-(a.length()+b.length())*.5f-1.5f));
+            }
+        }
         if(a.step==Turning&&!a.foot)for(int idx:node.crossing){
             auto &b=agents[idx];
             if(b.step==Turning&&a.track()==b.track()&&a.next()==b.next()&&b.distance>a.distance)
@@ -666,7 +694,7 @@ struct Simulation {
     void advance(const Surface &s,float dt,V eye){
         constexpr float hz[]={8,14,22,30};
         float tick=1/hz[settings.mode];accum+=dt;
-        for(int n=0;n<10&&accum>=tick;n++){step(s,tick,eye);accum-=tick;}
+        for(int n=0;n<21&&accum>=tick;n++){step(s,tick,eye);accum-=tick;}
     }
 };
 }

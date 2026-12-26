@@ -5,7 +5,7 @@
 #include "ZoneRenderer.hpp"
 #include "CityRenderer.hpp"
 #include "Dynamic.hpp"
-#include "../Core/Climate.hpp"
+#include "../Core/Earthworks.hpp"
 #include "../Core/Lighting.hpp"
 
 namespace ca {
@@ -19,11 +19,13 @@ struct BufferMesh {
     id<MTLBuffer> vertices=nil,indices=nil;
     NSUInteger count=0;
     void upload(id<MTLDevice> dev,const Mesh &mesh){
+        if(mesh.indices.empty()){count=0;vertices=nil;indices=nil;return;}
         vertices=[dev newBufferWithBytes:mesh.vertices.data() length:mesh.vertices.size()*sizeof(Vertex) options:MTLResourceStorageModeShared];
         indices=[dev newBufferWithBytes:mesh.indices.data() length:mesh.indices.size()*sizeof(uint32_t) options:MTLResourceStorageModeShared];
         count=mesh.indices.size();
     }
     void draw(id<MTLRenderCommandEncoder> encoder,NSUInteger instances=1)const{
+        if(!count)return;
         [encoder setVertexBuffer:vertices offset:0 atIndex:0];
         [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count indexType:MTLIndexTypeUInt32
                 indexBuffer:indices indexBufferOffset:0 instanceCount:instances];
@@ -280,6 +282,7 @@ public:
     const auto &visibleResidents()const{return actors.visiblePeople;}
     void (^snapshot)(NSData *)=nil;
     void resetDisplay(){
+        earth.clear();roadGrade.clear();grading=false;land.upload(dev,surface.land);water.upload(dev,surface.water);backlog=0;
         gallery=zoning=trafficMap=false;placement={};draftLine={};survey.clear();
         blocks.loaded.clear();parcels={};streets.clear();resourceDay=overlayMinute=-1;
         rebuildStreets(true);updatePortals();reloadForest();
@@ -297,6 +300,7 @@ public:
     metro::Climate climate;
     metro::Line draftLine;
     vector<V> survey;
+#include "ReliefRenderer.inc"
     int overlayMinute=-1;
     const auto &visibleUnits()const{return actors.visibleUnits;}
     civic::World civicWorld(){return {population,district,trafficSim,economy,industry,editor.graph};}
@@ -437,7 +441,7 @@ public:
         proposal.upload(dev,mesh);
     }
     Orbit camera,target;
-    Clock clock;
+    Clock clock; double simulated=0,backlog=0;
     bool showGrid=false;
     int shadows=2,mirrors=1,textureTier=1;
     array<float,24> quality{.6,.6,.7,.5,.5,.6,.6,.65,.6,.6,.5,.5,.5,.6,.7,.6,.7,.7,.7,.6,.65,.5,.5,.5};
@@ -502,11 +506,14 @@ public:
         }
         if(zoning||placement.active)parcels.sync(zones,surface,dev);
         if(!shadowMap||!reflection||!reflectionDepth)return false;
-        double elapsed=population.elapsed(dt,clock.running&&!gallery);
+        bool running=clock.running&&!gallery;
+        backlog=running?min(1.,backlog+population.elapsed(dt,true)):0;
+        double elapsed=floor(min(backlog,.666667)*30)/30.;
+        backlog-=elapsed;simulated+=elapsed;
         district.advance(zones,float(elapsed));
         trafficSim.updatePorts(editor.graph,zones,district);
         clock.elapsed+=dt;
-        clock.hour=fmod(clock.hour+elapsed/30.,24.);
+        clock.hour=fmod((population.hour()+population.carry+elapsed*2)/60.,24.);
         if(response.follow&&response.units.count(response.follow)){
             if(auto *a=civicWorld().agent(response.units.at(response.follow).agent)){target.x=a->p.x;target.z=a->p.z;}
             else response.follow=0;
@@ -520,21 +527,27 @@ public:
         V sun=skyClock.sun(),light=sun.y>=0?sun:sun*(-1);
         light.y=max(.12f,light.y);light=unit(light);
         auto f=camera.frame(surface,float(w)/h);
-        if(elapsed>0)trafficSim.advance(surface,float(elapsed),f.eye);
-        population.advance(trafficSim,district,elapsed,f.eye);
-        if(economy.begun&&elapsed>0){
-            climate.tick(civicWorld(),growth,networks,response);
-            auto count=climate.scar.size();
-            climate.forest(civicWorld(),surface,growth,response);
-            if(count!=climate.scar.size())reloadForest();
-        }
-        economy.tick(population,district,trafficSim);
-        industry.tick(surface,economy,population,district,trafficSim);
-        networks.darkness=1-smooth(-.11f,.16f,sun.y);
-        networks.tick(editor.graph,economy,population,district,trafficSim,industry);
-        if(paintedLights!=networks.lightVersion)illumination();
-        response.faultRate=networks.accidentRate;response.tick(civicWorld());
-        if(economy.begun)growth.tick(civicWorld(),surface,networks,response,f.eye);
+        // Stop each batch on a calendar boundary so hourly and daily jobs cannot be skipped.
+        double remaining=elapsed;
+        do{
+            double batch=min(remaining,(1.-population.carry)*.5);
+            if(batch>0)trafficSim.advance(surface,float(batch),f.eye);
+            population.advance(trafficSim,district,batch,f.eye);
+            if(economy.begun&&batch>0){
+                climate.tick(civicWorld(),growth,networks,response);
+                auto count=climate.scar.size();
+                climate.forest(civicWorld(),surface,growth,response);
+                if(count!=climate.scar.size())reloadForest();
+            }
+            economy.tick(population,district,trafficSim);
+            industry.tick(surface,economy,population,district,trafficSim);
+            networks.darkness=1-smooth(-.11f,.16f,sun.y);
+            networks.tick(editor.graph,economy,population,district,trafficSim,industry);
+            if(paintedLights!=networks.lightVersion)illumination();
+            response.faultRate=networks.accidentRate;response.tick(civicWorld());
+            if(economy.begun)growth.tick(civicWorld(),surface,networks,response,f.eye);
+            remaining-=batch;
+        }while(remaining>1e-8);
         trafficSim.showUnits=response.visible;trafficSim.unitAnimations=response.animations;
         industry.visual(economy,district,trafficSim,population.minute);
         if(industry.layer==1&&(resourceDay!=population.minute/30||resourceKind!=industry.resource)){
@@ -549,6 +562,15 @@ public:
         else if(response.layer||response.painted>0)civic::paint(response,civicWorld());
         if(!gallery){
             actors.collect(trafficSim,f);
+            if(trafficMap)for(auto [key,id]:trafficSim.net.junctionMap){
+                if(!trafficSim.net.nodes[id].signal)continue;
+                V pos=editor.graph.nodes[id].p;
+                if(dot(pos-f.eye,f.forward)<0)continue;
+                float size=clamp(road::flat(pos-f.eye)*.024f,3.f,24.f);
+                actors.face(pos,{1,0,0});
+                V color=editor.graph.signals.count(key)?V{.12f,.95f,.37f}:V{.08f,.45f,1};
+                actors.part({0,2,0},{size,1.6f,size},color,19,city::Tube);
+            }
             for(auto k:industry.operating){
                 auto it=district.lots.find(k);if(it==district.lots.end())continue;
                 auto &b=it->second;if(road::flat(f.eye-b.center)>350)continue;

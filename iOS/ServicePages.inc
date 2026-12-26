@@ -75,6 +75,27 @@
             if(s.towed)nrow(@"До разгрузки, мин",s.towMinutes/s.towed);
             row(@"Задержаны / дорожные ограничения",[NSString stringWithFormat:@"%d / %d",held,blocked]);
             row(@"Похоронные заявки / места",[NSString stringWithFormat:@"%d / %d",dead,burial]);
+            int hearseIdle=0,hearseBusy=0,cremated=0,interred=0,slots=0;
+            long long funeralCost=0;
+            for(auto &entry:s.posts){
+                auto &post=entry.second;auto &facility=cs::catalog[post.type];
+                if(facility.branch!=cs::Funeral)continue;
+                funeralCost+=post.cost;
+                if(facility.role==cs::Furnace){cremated+=post.served;slots+=std::max(0,facility.places-post.used-post.reserved);}
+                if(facility.role==cs::Grave)interred+=post.used;
+            }
+            for(auto &entry:s.units){
+                auto &unit=entry.second;
+                if(!s.posts.count(unit.base))continue;
+                auto &post=s.posts.at(unit.base);
+                if(cs::catalog[post.type].branch!=cs::Funeral)continue;
+                if(unit.stage!=cs::Idle)++hearseBusy;
+                else if(unit.slot<post.available&&unit.condition>=15)++hearseIdle;
+            }
+            row(@"Катафалки · свободно / занято",[NSString stringWithFormat:@"%d / %d",hearseIdle,hearseBusy]);
+            row(@"Захоронений / кремаций",[NSString stringWithFormat:@"%d / %d",interred,cremated]);
+            nrow(@"Свободно в крематориях",slots);
+            row(@"Расходы похоронных служб",[NSString stringWithFormat:@"%lld ₽",funeralCost]);
             note(@"Службы · коснитесь категории для выбора учреждения");
             for(int j=0;j<cs::Branches;j++){
                 NSString *name=[NSString stringWithFormat:@"%@%@",j==serviceGroup?@"✓ ":@"",CAString(cs::names[j])];

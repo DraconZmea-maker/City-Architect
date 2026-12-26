@@ -493,6 +493,8 @@ struct Economy: Treasury {
         taxDue(f.cash,sector(d.lots.at(r.place)),price,r.place,f.current.tax);
         h.food+=price-extra;h.goods+=extra;personal[r.buyer].spent+=price;
         person.needs[life::Food]=100;
+        if(!meal)for(auto id:p.families[person.family].members)
+            if(id&&id<p.people.size()&&p.alive(id))p.people[id].needs[life::Food]=100;
     }
     void processFirm(Key key,Population &p,District &d){
         auto &a=p.places.at(key);auto &f=firms.at(key);if(a.closed)return;
@@ -565,6 +567,12 @@ struct Economy: Treasury {
             f.current.tax+=profit+emissions;council.taxes[3]+=profit;council.taxes[6]+=emissions;council.credit(key,profit+emissions);
         }
         f.last=f.current;f.current={};
+        if(b.municipal&&b.industrial()){
+            Money distributable=max(0LL,f.last.sales-f.last.cost());
+            Money reserve=max(5000LL,f.last.cost());
+            Money dividend=min(distributable,max(0LL,f.cash-reserve));
+            transfer(f.cash,cash,dividend,Sale,key);
+        }
         if(f.last.profit()>0){f.losses=0;++f.wins;}
         else{++f.losses;f.wins=0;}
         if(f.wins>=2)a.jobs=min(f.capacity+max(1,f.capacity/4),a.jobs+max(1,a.jobs/10));

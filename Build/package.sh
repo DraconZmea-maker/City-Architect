@@ -11,6 +11,8 @@ uname -m
 xcodebuild -version
 xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall Tests/world.cpp -o "$out/test"
 "$out/test"
+xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall Tests/terrain.cpp -o "$out/terrain"
+"$out/terrain"
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos clang++ -isysroot "$sdk" -target arm64-apple-ios16.0 -std=c++17 -fobjc-arc -O3 -Wall \
     -framework AVFoundation -framework Foundation -framework Metal -framework MetalKit -framework UIKit -framework QuartzCore \
@@ -30,7 +32,7 @@ sips -z 180 180 iOS/Icon.png --out "$app/Icon60@3x.png" >/dev/null
 xcrun lipo "$app/CityArchitect" -verify_arch arm64
 test -s "$app/default.metallib"
 test -x "$app/CityArchitect"
-ipa="$PWD/dist/City-Architect-0.16-unsigned.ipa"
+ipa="$PWD/dist/City-Architect-0.17-unsigned.ipa"
 (cd "$out" && zip -q -r build.ipa Payload)
 mv "$out/build.ipa" "$ipa"
 unzip -t "$ipa"

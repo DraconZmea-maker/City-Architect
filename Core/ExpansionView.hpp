@@ -95,7 +95,24 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
         if(!w.d.lots.count(it.first))continue;
         auto &b=w.d.lots.at(it.first);
         int r=b.production.recipe;
-        for(auto q:it.second.cells)if(near(q,650)){
+        auto &cells=it.second.cells;
+        if(r>=0&&r<4&&!cells.empty()&&w.market.passes.count(it.first)){
+            int progress=w.market.passes.at(it.first),size=int(cells.size());
+            bool harvest=progress>=size;
+            int idx=min(progress,size*2-1)%size;
+            V q=cells[idx];q.y=s.ground(q.x,q.z);
+            if(near(q,650)){
+                a.face(q,{0,0,1});
+                V paint=harvest?V{.96f,.62f,.04f}:V{.14f,.56f,.19f};
+                a.part({0,.94f,0},{2.4f,1.22f,4},paint);
+                a.part({0,2,-.55f},{1.9f,1.39f,1.9f},{.14f,.26f,.34f});
+                a.part({0,2.8f,-.55f},{2.2f,.22f,2.2f},paint);
+                a.part({0,.56f,harvest?2.47f:-2.5f},{harvest?6.f:4.f,.54f,.91f},paint);
+                for(float side:{-1.f,1.f})for(float z:{-1.3f,1.3f})
+                    a.part({side*1.15f,.6f,z},{.55f,1.2f,1.2f},{.09f,.09f,.08f},0,city::Crown);
+            }
+        }
+        for(auto q:cells)if(near(q,650)){
             a.face(q,{1,0,0});
             if(r<0)a.part({0,1,0},{6,.2f,5},{.07f,.21f,.42f},6,city::Block,0,.3f);
             else if(r<4)a.part({0,.45f,0},{7.8f,.55f,7.8f},r==1?V{.85f,.68f,.21f}:V{.37f,.63f,.19f});

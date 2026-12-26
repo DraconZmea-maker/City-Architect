@@ -65,20 +65,25 @@ struct State {
     life::Population population;trade::Industry industry;utility::System networks;civic::Dispatch response;
     metro::Expansion growth;money::Economy economy;Clock clock;Orbit target;
     metro::Climate climate;double played=0;
-    void visit(Archive &a){
+    Region region;
+    Surface::Changes patch;
+    void visit(Archive &a,bool legacy=false){
         a.fields(graph,zones,district,trafficSim,population,industry,networks,response,growth,economy,clock,target,climate,played);
+        if(!legacy)a.fields(region.kind,region.seed,region.relief,region.mountains,region.rivers,region.lakes,
+            region.extent,region.connections,region.woods,region.fertility,region.ore,region.temperature,patch,climate.lockedSeason,climate.lockedTemp,industry.passes,industry.fieldSize);
     }
     template<class E> void capture(E &e){
-        graph=e.editor.graph;zones=e.zones;district=e.district;trafficSim=e.trafficSim;population=e.population;
+        region=e.surface.region;patch=e.surface.changes();graph=e.editor.graph;zones=e.zones;district=e.district;trafficSim=e.trafficSim;population=e.population;
         industry=e.industry;networks=e.networks;response=e.response;growth=e.growth;economy=e.economy;
         clock=e.clock;target=e.target;climate=e.climate;
     }
     template<class E> void apply(E &e){
+        e.surface=Surface(region);e.surface.deform(patch);climate.climateOffset=region.temperature;
         for(auto &edge:graph.edges)road::Graph::serial(std::max(edge.uid,edge.origin));
         e.editor={};e.editor.graph=std::move(graph);e.zones=std::move(zones);e.district=std::move(district);
         e.trafficSim=std::move(trafficSim);e.population=std::move(population);e.industry=std::move(industry);
         e.networks=std::move(networks);e.response=std::move(response);e.growth=std::move(growth);
-        e.economy=std::move(economy);e.target=e.camera=target;e.clock=clock;e.climate=std::move(climate);e.networks.surface=&e.surface;
+        e.economy=std::move(economy);e.target=e.camera=target;e.clock=clock;e.climate=std::move(climate);e.networks.surface=&e.surface;e.editor.services=e.networks.autoMask;e.clock.hour=(e.population.hour()+e.population.carry)/60.;
         e.growth.transit.surface=&e.surface;
         if(e.economy.begun){
             e.economy.attach(e.population,e.district);e.industry.attach(e.surface,e.population,e.district);
@@ -87,6 +92,15 @@ struct State {
     }
     bool valid()const{
         const auto &c=climate;
+        if(population.carry<0||population.carry>=1||!region.valid()||c.lockedSeason< -1||c.lockedSeason>3||(c.lockedTemp!=99&&(c.lockedTemp< -50||c.lockedTemp>55)))return false;
+        if(population.speed!=1&&population.speed!=2&&population.speed!=3&&population.speed!=5&&population.speed!=10)return false;
+        for(auto [k,n]:industry.fieldSize)if(n<=0||n>100000)return false;
+        for(auto [k,n]:industry.passes)if(n<0||n>200000)return false;
+        int prev=-1;
+        for(auto [key,h]:patch){
+            if(key<=prev||key>=513*513||h<.35f||h>1000)return false;
+            prev=key;
+        }
         if(unsigned(c.frequency)>5||c.severity<1||c.severity>3||c.seasonDays<0||c.seasonDays>365||
             c.forceSky< -1||c.forceSky>=16||unsigned(c.now.sky)>=16||unsigned(c.now.season)>=4||
             c.warned< -1||c.warned>=metro::Tsunami||c.event.type< -1||c.event.type>=metro::Tsunami||
@@ -143,11 +157,11 @@ inline uint32_t checksum(const uint8_t *data,size_t n){
 }
 inline Bytes encode(State &s){
     require(s.valid());Archive a;a.out.resize(16);s.visit(a);
-    memcpy(a.out.data(),"CA16",4);uint64_t size=a.out.size();uint32_t crc=checksum(a.out.data()+16,size-16);
+    memcpy(a.out.data(),"CA17",4);uint64_t size=a.out.size();uint32_t crc=checksum(a.out.data()+16,size-16);
     memcpy(a.out.data()+4,&size,8);memcpy(a.out.data()+12,&crc,4);return std::move(a.out);
 }
 inline bool intact(const void *p,size_t n){
-    if(n<16||!p||memcmp(p,"CA16",4))return false;
+    if(n<16||!p||(memcmp(p,"CA16",4)&&memcmp(p,"CA17",4)))return false;
     auto b=(const uint8_t*)p;uint64_t size;uint32_t crc;
     memcpy(&size,b+4,8);memcpy(&crc,b+12,4);return size==n&&crc==checksum(b+16,n-16);
 }
@@ -155,7 +169,7 @@ inline std::unique_ptr<State> decode(const void *p,size_t n){
     try{
         if(!intact(p,n))return {};
         Archive a;a.input=(const uint8_t*)p+16;a.left=n-16;
-        auto s=std::make_unique<State>();s->visit(a);require(!a.left&&s->valid());return s;
+        auto s=std::make_unique<State>();s->visit(a,!memcmp(p,"CA16",4));require(!a.left&&s->valid());return s;
     }catch(const std::exception&){return {};}
 }
 }

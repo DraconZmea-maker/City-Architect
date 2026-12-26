@@ -32,6 +32,7 @@ struct Resources {
         if(type==Field)v=.85f-h/120+v*.45f;
         else if(type==Forest)v=h>290||h<3.2f?0:noise(q.x/224+23,q.z/224)+.36f*noise(q.x/63,q.z/63)-.20f;
         else if(type==Silica||type==Earth)v+=.2f*(1-smooth(90,430,fabsf(q.x-Surface::river(q.z))));
+        v*=.01f*(type==Field?s.region.fertility:type==Forest?s.region.woods:s.region.ore);
         int d=h<.4f?0:int(100*smooth(type<2?.35f:.53f,.93f,v));
         return {d,d*40,day};
     }
@@ -62,6 +63,26 @@ struct Totals {
 };
 struct Industry {
     float harvest=1;
+    // Completed field passes and prepaid supplies by farm.
+    map<Key,int> passes;
+    map<Key,int> fieldSize;
+    void farmWork(Economy &e,Population &p,District &d){
+        for(auto it=fieldSize.begin();it!=fieldSize.end();){
+            auto k=it->first;
+            if(!d.lots.count(k)||!e.firms.count(k)){passes.erase(k);it=fieldSize.erase(it);continue;}
+            int cells=it++->second;
+            if(!cells||!p.places.count(k)||p.places.at(k).closed||p.places.at(k).workers.empty())continue;
+            auto &b=d.lots.at(k);auto &f=e.firms.at(k);
+            if(b.meter.reliability<.15f||b.meter.ratio(1)<.2f||passes[k]>=cells*2)continue;
+            if(!passes[k]){
+                Money fertilizer=8+cells/3,fuel=10+cells/4;
+                if(f.cash<fertilizer+fuel)continue;
+                e.transfer(f.cash,e.external,fertilizer,money::Purchase,k);
+                e.transfer(f.cash,e.external,fuel,money::Fuel,k);f.current.supplies+=fertilizer+fuel;
+            }
+            passes[k]=min(cells*2,passes[k]+max(1,int((3+min(8,int(p.places.at(k).workers.size())))*b.meter.ratio(1))));
+        }
+    }
     Resources resources;
     Totals totals;
     deque<Totals> history;
@@ -161,7 +182,10 @@ struct Industry {
         Deposit deposit;
         if(r.source>=0){
             if(p.expanded)n=int(n*site.areaYield);
-            if(r.source==Field)n=int(roundf(n*harvest));
+            if(r.source==Field){
+                if(fieldSize.count(k)&&passes[k]<2*fieldSize.at(k))return;
+                n=int(roundf(r.output*(p.expanded?site.areaYield:1.f)*harvest*site.meter.ratio(1)));
+            }
             deposit=resources.sample(s,p.expanded?site.sourcePoint:site.center,r.source,p.day());
             n=min({n,deposit.remaining,deposit.rate()});
             if(!n){f.state=NoLand;return;}
@@ -181,6 +205,7 @@ struct Industry {
         auto add=[&](int g,int units){
             f.qty[g]+=units;f.unitCost[g]=int(cost/(n+bonus));totals.made[g]+=units;
         };
+        if(r.source==Field)passes.erase(k);
         add(r.product,n);if(bonus)add(r.second,bonus);
         f.produced+=n+bonus;totals.madeCount+=n+bonus;
         ++f.cycles;f.next=p.minute+int(ceilf(r.minutes/max(.15f,site.meter.reliability)));f.state=Running;
@@ -362,7 +387,7 @@ struct Industry {
         if(!e.begun||last==p.minute)return;
         last=p.minute;sync(e,sim);
         if(marketDay!=p.day()){marketDay=p.day();quota.fill(96);}
-        progress(e,p,d,sim);
+        progress(e,p,d,sim);farmWork(e,p,d);
         for(Key k:batches[last%30]){
             auto &f=e.firms.at(k).goods;
             if(f.recipe<0&&(d.lots.at(k).design.project>=0||!d.lots.at(k).shop()))continue;

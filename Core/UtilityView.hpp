@@ -39,7 +39,7 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         V right=unit(road::side(axis)),up=unit(cross(axis,right))*(-1.f);
         a.shapes[city::Block].push_back({vec((x+y)*.5f-up*width*.5f,1),vec(right*width,0),vec(up*width,0),vec(axis,0),vec(color,float(mat))});
     };
-    auto line=[&](V x,V y,int c,bool overhead,V tint,bool highlight){
+    auto line=[&](V x,V y,int c,bool overhead,V tint,bool highlight,float depth=0){
         float dist=road::flat(y-x);
         if(!near((x+y)*.5f,dist*.5f))return;
         int n=max(1,int(ceilf(dist/(overhead?36.f:9.f))));
@@ -54,7 +54,8 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
                 a.part({0,height-.32f,0},{4,.27f,.32f},{.55f,.6f,.68f},9);
                 v.y+=height;
             }else{
-                v=v+road::side(axis)*(float(c%3)-1)*1.45f;v.y+=1+c*.27f;
+                // Common node coordinates keep branches joined even on bends.
+                v.y-=depth>0?depth:float(1+c%3);
                 if(j==0||j==n){
                     a.face(v,axis);a.part({0,0,0},{1.6f,.8f,1.6f},tint,19,city::Tube);
                 }
@@ -78,18 +79,21 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
         int c=edge.channel;
         bool overhead=edge.run>=0&&lines[u.runs[edge.run].type].depth<0;
         if(!underground&&!overhead)continue;
+        if(u.tool>=0&&u.tool<LineCount&&lines[u.tool].channel!=c)continue;
         if(!underground&&edge.station)continue;
+        if(underground&&u.tool<0&&u.layer>=14)continue;
         if(underground&&u.tool<0&&u.layer!=13&&c%3!=u.layer/2-1)continue;
         V tint=edge.load()>.95f?V{1,.05f,.04f}:palette[c]*(edge.use>0?1.f:.64f);
         bool selected=edge.run>=0&&u.selection==edge.run;
         V start=u.net.nodes[edge.a].p,end=u.net.nodes[edge.b].p;
-        line(start,end,c,overhead,selected?V{1,.05f,.04f}:tint,selected);
+        float depth=edge.run>=0?lines[u.runs[edge.run].type].depth+4*u.runs[edge.run].depth:float(1+c%3);
+        line(start,end,c,overhead,selected?V{1,.05f,.04f}:tint,selected,depth);
         if(underground&&fabsf(edge.flow)>.0001f&&road::flat(end-start)>7){
             V mid=(start+end)*.5f;
             if(!near(mid,4))continue;
             V dir=unit(road::horizontal(end-start))*(edge.flow>0?1.f:-1.f);
-            mid=mid+road::side(unit(road::horizontal(end-start)))*(float(c%3)-1)*1.45f;
-            mid.y=s.ground(mid.x,mid.z)+2+c*.27f;
+
+            mid.y=s.ground(mid.x,mid.z)-(depth>0?depth:float(c%3+1))+.5f;
             for(float sign:{-1.f,1.f})segment(mid+dir*2,mid-dir+road::side(dir)*sign*1.6f,.37f,{1,1,1},19);
         }
     }
@@ -111,7 +115,7 @@ inline void draw(System &u,District &d,traffic::Actors &a,const CameraFrame &f,c
     }
     if(u.tool>=0&&u.start){
         a.face(*u.start,{1,0,0});a.part({0,2,0},{2,4,2},{.3f,1,.62f},19,city::Tube);
-        if(u.end)line(*u.start,*u.end,lines[u.tool].channel,false,{.3f,1,.62f},true);
+        if(u.end&&u.tool<LineCount)line(*u.start,*u.end,lines[u.tool].channel,false,{.3f,1,.62f},true,lines[u.tool].depth+4*u.depth);
     }
     if(underground){
         if(u.tool>=0||u.layer<=13)for(auto &entry:u.net.ports){

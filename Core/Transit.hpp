@@ -414,7 +414,25 @@ struct Transit {
         if(!v.leg)return;
         if(v.cargo&&k==v.recipient&&w.e.firms.count(k)){
             auto &f=w.e.firms.at(k).goods;f.incoming[v.good]-=v.cargo;f.qty[v.good]+=v.cargo;
-            l.freight+=v.cargo;forwardCargo(w,l,k,v.good,v.cargo);v.cargo=0;
+            l.freight+=v.cargo;
+            // Settle only cargo actually unloaded at an operating border terminal.
+            V pos=gate(w,k);
+            if(surface&&l.enabled&&l.disruption.empty()&&freightHub(project(w,k))&&
+               max(abs(pos.x),abs(pos.z))>=surface->region.extent-148&&usable(w,k)){
+                int g=v.good,n=min(v.cargo,w.market.quota[g]);
+                auto &firm=w.e.firms.at(k);
+                Money price=n*trade::base(g)*3/2,fee=n*(l.mode==4?3:l.mode==5?2:8);
+                if(n>0&&price>fee&&f.consume(g,n)){
+                    w.e.transfer(w.e.external,firm.cash,price,money::Export,k);
+                    w.e.transfer(firm.cash,w.e.external,fee,money::Fuel,k);
+                    firm.current.sales+=price;firm.current.supplies+=fee;
+                    w.e.taxDue(firm.cash,w.e.sector(w.d.lots.at(k)),price,k,firm.current.tax);
+                    w.market.quota[g]-=n;w.market.totals.exports[g]+=n;w.market.totals.revenue+=price;
+                    v.cargo-=n;
+                }
+            }
+            if(v.cargo)forwardCargo(w,l,k,v.good,v.cargo);
+            v.cargo=0;
         }
         if(l.mode>=4&&!v.cargo&&v.leg+1<int(l.stops.size())&&w.e.firms.count(k)){
             Key dest=l.stops[v.leg+1];

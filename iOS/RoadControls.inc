@@ -152,7 +152,9 @@
         for(auto key:keys)if([self protectStop:key])return;
         void (^apply)(void)=^{
             auto &world=*self->engine;
-            if(world.economy.build(world.editor,world.surface)){
+            bool graded=world.roadGrade.ready();
+            if(world.roadGrade.buildRoad(world.surface,world.editor,world.economy)){
+                if(graded)world.afterEarth();
                 for(auto k:keys)world.district.retire(world.zones,k);
                 world.rebuildStreets();
                 [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
@@ -177,6 +179,10 @@
 }
 -(void)updateRoadUI{
     auto &r=engine->editor;
+    auto &grade=engine->roadGrade;
+    if(!grade.patch.empty()){grade.clear();r.refresh(engine->surface);}
+    if(editingRoads&&trace.state!=UIGestureRecognizerStateChanged)
+        grade.gradeRoad(engine->surface,r,engine->district,engine->economy.unlimited());
     engine->rebuildProposal(editingRoads);
     engine->showGrid=editingRoads&&r.grid;
     controlDrag.enabled=editingRoads;roadTap.enabled=editingRoads;
@@ -236,9 +242,15 @@
     auto &bank=engine->economy;
     if(r.ready()&&r.mode!=ca::road::Remove){
         auto q=bank.quote(r,engine->surface);
+        if(grade.ready()){
+            auto &s=engine->surface;ca::Surface::Changes old;
+            for(auto [key,h]:grade.patch)old.emplace_back(key,s.land.vertices[key].p.y);
+            s.deform(grade.patch);q=bank.quote(r,s);s.deform(old);q.price+=grade.cost;
+        }
         roadQuote.text=[NSString stringWithFormat:@"%.0f м · %.0f° · %lld ₽",r.length,r.structure()?r.rotation*180/ca::pi:r.angle,q.price];
         hint=[self moneyQuote:q];
         if(bank.pipes(r))hint=[NSString stringWithFormat:@"Сети +%lld ₽ включены · %@",bank.pipes(r),hint];
+        if(grade.ready())hint=[NSString stringWithFormat:@"Земляные работы %lld ₽ включены",grade.cost];
         if(!bank.afford(q.price))roadHint.textColor=UIColor.systemOrangeColor;
     }
     if(r.mode!=ca::road::Remove&&!bank.open(bank.roadLevel(r.kind))){

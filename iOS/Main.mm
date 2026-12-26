@@ -65,6 +65,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     NSMutableArray<NSNumber*> *recentIDs,*starIDs,*cityKeys;
     NSMutableArray<UIButton*> *pins;
     double pinTime;
+    UIView *regionPanel;ca::Region chosenRegion;CGFloat regionScroll;
     UIView *surveyBar;
     UILabel *surveyCaption;
     UIView *financePanel,*financeShade,*island;
@@ -234,10 +235,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,22,21,46,46);
     place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.16",11,UIFontWeightBold,mint()),82,48,192,18);
-    place(menu,label(@"Речная долина",29,UIFontWeightBold,cloud()),22,66,262,35);
-    place(menu,label(@"Лесистые холмы   ·   4,096 × 4,096 км",14,UIFontWeightMedium,[UIColor colorWithWhite:.87 alpha:1]),23,101,264,21);
-    place(menu,[self button:@"Открыть карту" symbol:@"map.fill" action:@selector(start) primary:YES],22,188,258,40);
+    place(menu,label(@"ВЕРСИЯ   0.17",11,UIFontWeightBold,mint()),82,48,192,18);
+    place(menu,[self button:@"Новый город · Выбор карты" symbol:@"map.fill" action:@selector(newProject) primary:NO],22,79,258,44);
+    place(menu,[self button:@"Продолжить" symbol:@"play.fill" action:@selector(continueProject) primary:YES],22,188,258,40);
     place(menu,[self button:@"Мои города" symbol:@"building.2.fill" action:@selector(myCities) primary:NO],22,232,258,40);
     place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,276,258,40);
 }
@@ -330,7 +330,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     CGFloat paneHeight=MIN(350.,s.size.height-10);
     visuals.frame=CGRectMake(CGRectGetMidX(s)-215,CGRectGetMidY(s)-paneHeight*.5,430,paneHeight);
     timePanel.frame=CGRectMake(x,y,310,54);tools.frame=CGRectMake(r-201,bot-54,201,54);
-    fpsText.frame=CGRectMake(r-78,y,78,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
+    fpsText.frame=CGRectMake(r-103,y,103,32);distanceText.frame=CGRectMake(x,bot-34,152,34);
     [self layoutRoadControls:s];[self layoutZones:s];[self layoutExtras:s];
     propertyPanel.frame=CGRectMake(r-278,y+57,278,244);
     CGFloat lifeScale=MIN(1.,MAX(.5,(r-x-400)/304.));
@@ -372,8 +372,28 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         auto &world=*engine;
         world.industry.attach(world.surface,world.population,world.district);
         if(world.editor.graph.edges.empty()){
-            world.editor.graph.add(0,ca::road::route(world.surface,{{-2047,0,300},{-610,0,300}},ca::road::Line));
-            world.editor.graph.edges.back().services=7;world.rebuildStreets();world.target.x=-560;world.target.z=300;world.target.distance=370;
+            int extent=world.surface.region.extent;
+            for(int port=0;port<world.surface.region.connections;port++){
+            ca::V start{-2047,0,300},finish{-610,0,300};
+            if(world.surface.region.kind){
+                float best=-1e6f;
+                for(int axis=0;axis<2;axis++)for(int sign:{-1,1})for(int i=-extent+200;i<=extent-200;i+=48){
+                    if(world.surface.region.connections>1&&port!=axis*2+(sign>0))continue;
+                    auto point=[&](int n){float a=sign*(extent-1.f-n*8);return axis?ca::V{float(i),0,a}:ca::V{a,0,float(i)};};
+                    float score=0,prior=0;
+                    for(int n=0;n<=extent/24;n++){
+                        auto p=point(n);float h=world.surface.ground(p.x,p.z);
+                        if(h<1)score-=1000;
+                        if(n)score-=fabsf(h-prior);prior=h;
+                    }
+                    if(score>best){start=point(0);finish=point(extent/24);best=score;}
+                }
+            }
+            world.editor.graph.add(0,ca::road::route(world.surface,{start,finish},ca::road::Line));
+            world.editor.graph.edges.back().services=world.editor.services;
+            if(!port){world.target.x=finish.x;world.target.z=finish.z;world.target.distance=370;}
+            }
+            world.rebuildStreets();
         }
     }
     if(!projectID){projectID=NSUUID.UUID.UUIDString;projectName=@"Речная долина";}
@@ -389,8 +409,15 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     c.image=[UIImage systemImageNamed:engine->clock.running?@"pause.fill":@"play.fill"];pauseButton.configuration=c;
     pauseButton.accessibilityLabel=engine->clock.running?@"Пауза времени":@"Продолжить время";
 }
--(void)nextTime{engine->clock.hour=fmod(floor(engine->clock.hour/6+1)*6,24.);}
--(void)changeHour:(UISlider*)s{engine->clock.hour=s.value;}
+-(void)setCityHour:(double)hour{
+    auto &p=engine->population;
+    int minute=std::clamp(int(hour*60),0,1439);
+    p.minute=p.day()*1440+minute;p.carry=0;
+    engine->clock.hour=minute/60.;
+    engine->climate.last=-1;
+}
+-(void)nextTime{[self setCityHour:fmod(floor(engine->clock.hour/6+1)*6,24.)];}
+-(void)changeHour:(UISlider*)s{[self setCityHour:s.value];}
 -(void)quality:(UISegmentedControl*)s{
     int value=int(s.selectedSegmentIndex);
     if(s.tag==0){resolution=value;engine->trafficSim.settings.factor=1;[self.view setNeedsLayout];}
@@ -459,7 +486,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         if(saveMinutes>0&&!writingCity&&!engine->gallery&&now-lastAutosave>=60*saveMinutes)[self saveCity];
     }
     bool running=engine->clock.running;
-    if(self.presentedViewController||projectShelf||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
+    if(self.presentedViewController||projectShelf||regionPanel||cityTool==15||engine->grading||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
     if(now>nextTone){nextTone=now+.2;[self ambientAudio];}
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!engine->snapshot&&!view.framebufferOnly)view.framebufferOnly=YES;
@@ -488,10 +515,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         auto &network=engine->networks;
         if(network.inspected&&network.layer==2+network.inspectedChannel*2)
             layerText.text=CAString(network.diagnosis.c_str());
-        fpsText.text=[NSString stringWithFormat:@"%.0f FPS",frames/(now-measureStart)];
+        fpsText.text=[NSString stringWithFormat:@"%.0f FPS ×%.1f",frames/(now-measureStart),engine->simulated/(now-measureStart)];engine->simulated=0;
         measureStart=now;frames=0;
     }
-    int minute=int(engine->clock.hour*60);
+    int minute=engine->population.hour();
     if(timeText.tag!=minute+1){
         timeText.tag=minute+1;
         timeText.text=[NSString stringWithFormat:@"%02d:%02d",minute/60,minute%60];
@@ -511,6 +538,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     }
 }
 #include "Projects.inc"
+#include "Regions.inc"
+#include "Relief.inc"
 #include "Expansion.inc"
 #include "Services.inc"
 #include "Utilities.inc"

@@ -98,6 +98,7 @@
     canvas.userInteractionEnabled=!off&&flowSettings.hidden;
 }
 -(void)closeExtra{
+    if(engine->grading){engine->grading=false;engine->earth.clear();engine->previewEarth();}
     [self endTyping];
     engine->networks.tool=-1;engine->networks.resetTool();
     engine->gallery=engine->placement.active=engine->trafficMap=false;
@@ -209,20 +210,32 @@
     if(a.valid&&a.choice.project>=0&&ca::metro::list[a.choice.project].group==ca::metro::Sea){
         ca::V shore=a.preview.streetGate;if(!ca::metro::berth(engine->surface,shore)){a.valid=false;placeHint.text=@"Нужен судоходный берег";}
     }
+    if(engine->grading&&a.valid){
+        bool publicFunds=municipal||ca::metro::publicSite(a.choice.project)||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0;
+        auto total=engine->earth.cost+(publicFunds?engine->economy.quote(a.preview).price:0);
+        placeHint.text=[NSString stringWithFormat:@"Выровнять за %lld ₽\nИз казны всего %lld ₽",engine->earth.cost,total];
+    }
     placeConfirm.enabled=a.valid;engine->refreshPreview();
 }
 -(void)siteAction:(UIButton*)b{
     auto &a=engine->placement;
+    if(b.tag!=4&&engine->grading){engine->earth.clear();engine->grading=false;engine->previewEarth();}
     if(b.tag==0){[self openLibrary];return;}
     if(b.tag==3){[self closeExtra];return;}
     if(b.tag==4){
+        if(engine->grading){
+            if(!a.valid||!engine->earth.apply(engine->surface,engine->zones,engine->district,engine->editor.graph,engine->economy,&a,municipal)){
+                placeHint.text=@"Участок занят или недостаточно средств";return;
+            }
+            engine->afterEarth();[self rememberModel];[self updatePlacement];[self updateCash];return;
+        }
         if(engine->economy.place(a,engine->zones,engine->district,engine->surface,municipal)){[self rememberModel];a.reason="Проект принят · выберите ещё участок";[self updatePlacement];}
         else placeHint.text=(municipal||ca::metro::publicSite(a.choice.project)||a.choice.parking||a.choice.civic>=0||a.choice.plant>=0)?@"Недостаточно средств или участок занят":@"Нет спроса, свободной земли или средств";
         return;
     }
     if(b.tag==1)a.choice.rotation=(a.choice.rotation+1)%4;
     if(b.tag==2)a.choice.tone=(a.choice.tone+1)%5;
-    if(a.pointed)a.aim(a.last,engine->surface,engine->zones,engine->district,engine->editor.graph);
+    if(a.pointed)engine->aimBuilding(a.last);
     [self updatePlacement];
 }
 -(void)extraPoint:(UITapGestureRecognizer*)gesture{
@@ -232,7 +245,7 @@
     if(!q)return;
     if(engine->networks.tool>=0){[self tapUtility:*q];return;}
     if(engine->placement.active){
-        engine->placement.aim(*q,engine->surface,engine->zones,engine->district,engine->editor.graph);
+        engine->aimBuilding(*q);
         [self updatePlacement];
     }else if(engine->trafficMap){
         auto &g=engine->editor.graph;int index=-1;float best=std::clamp(engine->camera.distance*.032f,8.f,32.f);

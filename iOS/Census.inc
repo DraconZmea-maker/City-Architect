@@ -23,7 +23,7 @@
     [lifePanel addSubview:lifeScroll];
 }
 -(void)stepSpeed{
-    auto &p=engine->population;p.speed=p.speed%3+1;
+    auto &p=engine->population;p.speed=p.speed<3?p.speed+1:p.speed==3?5:p.speed==5?10:1;
     UIButtonConfiguration *cfg=speedButton.configuration;
     cfg.title=[NSString stringWithFormat:@"×%d",p.speed];speedButton.configuration=cfg;
     if(!engine->clock.running)[self pause];

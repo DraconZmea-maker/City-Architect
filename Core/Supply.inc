@@ -38,15 +38,20 @@
                 for(int adjacent:w.g.nodes[j].edges)if(fiber[adjacent])join(i,adjacent);
         }
         map<int,int> capacity,remaining;
+        map<int,int> local;
+        // A distribution hub can extend an existing backbone but cannot originate traffic.
+        for(auto k:byGroup[Compute])if(region(k)>=0)local[region(k)]+=supply(k);
         map<Key,int> free;
         unordered_map<int,vector<Key>> grid;
         auto bin=[](V q){return int(floorf(q.z/400))*64+int(floorf(q.x/400));};
         for(auto k:byGroup[Radio]){
             int t=project(w,k),j=region(k),available=supply(k);sites[k].load=0;
             if(!available||(j<0&&!generationOf(t)))continue;
-            if(t==Exchange||t==Provider||t==Hub||t==Telecom)capacity[j]+=available;
+            if(t==Exchange||t==Provider||t==Telecom)capacity[j]+=available;
+            if(t==Hub||t==Server)local[j]+=available;
             if(generationOf(t)){free[k]=available;grid[bin(gate(w,k))].push_back(k);}
         }
+        for(auto &entry:capacity)entry.second+=min(entry.second,local[entry.first]);
         map<Key,int> uplink;
         for(auto k:byGroup[Radio])if(project(w,k)==Relay&&supply(k)&&capacity[region(k)])
             for(auto &it:free)if(!capacity[region(it.first)]&&flat(gate(w,k)-gate(w,it.first))<radius(Relay)){
@@ -58,6 +63,9 @@
             int users=max(1,a.occupied+int(a.workers.size())),unserved=users;
             V pos=gate(w,k);int cell=bin(pos);m.mobile=0;m.wired=0;m.speed=0;m.coverage.fill(0);
             int old=m.signal;float quality=0;
+            auto &power=w.d.lots.at(k).meter;
+            bool powered=power.enabled&&!power.fault&&power.ratio(0)>=.5f;
+            if(!powered)unserved=0;
             // Allocate a single subscriber once. Mobile users fall back to slower radios.
             struct Candidate{int rank,gen,strength,network;Key key;};
             vector<Candidate> options;
@@ -83,12 +91,26 @@
             }
             int wire=min(remaining[j],unserved);remaining[j]-=wire;unserved-=wire;
             m.wired=wire*100/users;m.speed=(m.speed+wire*300)/users;m.signal=min(100,int(quality/users)+m.wired);
-            w.d.lots.at(k).internet=m.signal;
+            auto &building=w.d.lots.at(k);
+            auto &meter=building.meter;
+            int type=project(w,k);
+            bool tower=generationOf(type)!=0;
+            m.connectionIssue=meter.fault?1:!meter.enabled||meter.ratio(0)<.5f?2:
+                tower&&!free.count(k)?3:tower&&!capacity[j]&&!uplink.count(k)?4:
+                tower&&free[k]==0?5:m.signal?0:!options.empty()||capacity[j]?5:j<0?4:free.empty()?6:7;
+            if(m.connectionIssue==1||m.connectionIssue==2)m.signal=m.speed=m.mobile=m.wired=0;
+            building.internet=m.signal;
+            if(!powered)unserved=users;
             online+=a.occupied*(users-unserved)/users;missingInternet+=unserved;netUse+=(users-unserved)*m.speed;
             if(!old&&m.signal&&a.occupied&&w.now()>60&&!a.families.empty()&&
                (feed.empty()||feed.front().when!=w.now())){
                 auto &family=w.p.families[a.families[0]];
                 if(family.count)message(family.members[0],k,w.now(),3,"Дома снова работает интернет. Спасибо за подключение!");
+            }
+            if(m.signal&&w.now()%1440==0&&a.jobs&&w.e.firms.count(k)){
+                auto &firm=w.e.firms.at(k);
+                Money charge=min(max(0LL,firm.cash),1LL*tariff*int(a.workers.size())*m.signal/100);
+                w.e.transfer(firm.cash,w.e.cash,charge,money::Sale,k);firm.current.care+=charge;
             }
             if(m.signal&&w.now()%1440==0)for(Id id:a.families)if(id<w.e.budgets.size()){
                 auto &h=w.e.budgets[id];auto charge=min(max(0LL,h.cash),1LL*tariff*m.signal/100);

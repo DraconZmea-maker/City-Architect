@@ -54,7 +54,9 @@ struct Climate {
     int signalBills=-1;
     long long signalCost=0;
     map<Key,int> beds;
+    int lockedSeason=-1,lockedTemp=99,climateOffset=0;
     float phase(int minute)const{
+        if(lockedSeason>=0)return lockedSeason*.25f+.04f;
         if(!changing)return .285f;
         int day=minute/1440;
         if(seasonDays)return fmodf((day+minute%1440/1440.f)/(seasonDays*4.f),1.f);
@@ -69,10 +71,11 @@ struct Climate {
         q.daylight=12-4*cosf(2*pi*(ph+.027f));
         q.season=int(floorf(ph*4+.34f))%4;
         unsigned r=scramble(seed+minute/360);
-        q.temp=7+16*summer+4*daily+int((r>>12)%9)-4;
+        q.temp=7+climateOffset+16*summer+4*daily+int((r>>12)%9)-4;
         int k=r%100;
         q.sky=k<25?Clear:k<47?Partly:k<62?Cloudy:k<70?Drizzle:k<79?Rain:k<83?HeavyRain:k<85?Downpour:
             k<88?Thunder:k<92?Fog:k<94?Hail:Windy;
+        if(lockedTemp!=99)q.temp=lockedTemp;
         if(q.temp<=0){
             if(q.sky>=Drizzle&&q.sky<=Thunder)q.sky=k<78?Snow:k<85?HeavySnow:Blizzard;
             else if(k<18)q.sky=Frost;
@@ -94,6 +97,7 @@ struct Climate {
         q.visibility=q.sky==Fog?.37f:q.sky==Blizzard?.22f:18-15*q.rain-3*q.cloud;
         q.humidity=clamp(35+q.cloud*40+q.rain*28-(q.sky==Hot?22:0)+(q.sky==Fog?30:0),10.f,100.f);
         q.pressure=1028-q.cloud*18-q.windSpeed*.6f;
+        if(lockedTemp!=99)q.temp=lockedTemp;
         return q;
     }
     Forecast forecast(int minute)const{

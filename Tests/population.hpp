@@ -9,7 +9,7 @@ inline void populationTests(const ca::Surface &s){
     using namespace ca::life;
     {
         Population cohort;Simulation streets;District buildings;
-        for(int rate=1;rate<=3;rate++){
+        for(int rate:{1,2,3,5,10}){
             cohort.speed=rate;int initial=cohort.minute;
             cohort.advance(streets,buildings,cohort.elapsed(1,false),{});
             assert(cohort.minute==initial);

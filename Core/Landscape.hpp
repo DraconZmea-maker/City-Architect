@@ -106,7 +106,18 @@ struct Landscape {
                     b.areaYield=0;
                     for(auto q:area.cells){
                         auto dep=w.market.resources.sample(s,q,src,w.p.day());
-                        if(dep.remaining){b.sourcePoint=q;b.areaYield=min(1.f,area.cells.size()*dep.density/4000.f);break;}
+                        if(dep.remaining){
+                            b.sourcePoint=q;
+                            b.areaYield=min(1.f,area.cells.size()*dep.density/4000.f);
+                            if(src==trade::Field){
+                                int cells=int(area.cells.size());
+                                if(w.market.fieldSize[it->first]!=cells)w.market.passes[it->first]=0;
+                                w.market.fieldSize[it->first]=cells;
+                                float fertility=.01f*area.richness;
+                                b.areaYield=min(2.5f,float(area.cells.size())*.0064f*fertility*2.8f);
+                            }
+                            break;
+                        }
                     }
                 }
             }

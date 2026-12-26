@@ -63,6 +63,7 @@ struct Mesh {
         indices.insert(indices.end(),{i,i+1,i+2});
     }
 };
+#include "Regions.inc"
 struct Surface {
     static constexpr int cells=512, step=8, half=cells*step/2;
     Mesh land, water, pine;
@@ -87,22 +88,17 @@ struct Surface {
         float a=at(i,j),b=at(i+1,j),c=at(i,j+1),d=at(i+1,j+1);
         return u+v<=1?a+(b-a)*u+(c-a)*v:d+(b-d)*(1-v)+(c-d)*(1-u);
     }
-    Surface(){
+#include "Topography.inc"
+    Surface(Region config={}):region(config){
+        original.reserve((cells+1)*(cells+1));
         land.vertices.reserve((cells+1)*(cells+1));land.indices.reserve(cells*cells*6);
         for(int j=0;j<=cells;j++)for(int i=0;i<=cells;i++){
-            float x=i*step-half,z=j*step-half,y=height(x,z);
-            float tint=noise(x/87+10,z/87)+.44f*noise(x/21,z/21);
-            V col=V{.237f,.437f,.227f}+V{.158f,.123f,.028f}*tint;
-            land.vertices.push_back({{x,y,z},{0,1,0},col});
+            float x=i*step-half,z=j*step-half,y=generated(x,z);original.push_back(y);
+            land.vertices.push_back({{x,y,z},{0,1,0},{}});
         }
         for(int j=0;j<=cells;j++)for(int i=0;i<=cells;i++){
             uint32_t a=j*(cells+1)+i,b=a+1,c=a+cells+1,d=c+1;
-            auto &v=land.vertices[a];
-            v.n=unit({at(max(i-1,0),j)-at(min(i+1,cells),j),2*step,at(i,max(j-1,0))-at(i,min(j+1,cells))});
-            float rock=max(smooth(.12f,.36f,1-v.n.y),smooth(223,384,v.p.y));
-            v.color=v.color*(1-rock)+V{.52f,.51f,.469f}*rock;
-            float grass=smooth(.3f,4.4f,v.p.y);
-            v.color=v.color*grass+V{.78f,.705f,.50f}*(1-grass);
+            refresh(a);
             if(i==cells||j==cells)continue;
             land.indices.insert(land.indices.end(),{a,c,b,b,c,d});
             if(min({at(i,j),at(i+1,j),at(i,j+1),at(i+1,j+1)})<0){
@@ -119,7 +115,7 @@ struct Surface {
             float x=(hash2(k,1)*2-1)*(half-4),z=(hash2(k,2)*2-1)*(half-4);
             float y=ground(x,z);
             float cover=noise(x/224+23,z/224)+.36f*noise(x/63,z/63);
-            if(y<3.2f||y>290||cover<.61f+hash2(k,3)*.42f)continue;
+            if(!region.woods||y<3.2f||y>290||cover<.61f+(100-region.woods)*.0035f+hash2(k,3)*.42f)continue;
             float angle=hash2(k,4)*2*pi;
             trees.push_back({{x,y-.65f,z,10+hash2(k,5)*14},
                 {cosf(angle),sinf(angle),.72f+.48f*hash2(k,6),.72f+.56f*hash2(k,7)}});

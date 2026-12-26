@@ -31,7 +31,7 @@
 -(void)openRift{riftStart=0;[self utilityPage:36];}
 -(void)signalTool{
     [self closePopups];editingRoads=NO;[self closeFinance];[self openFlow];
-    flowHint.text=@"Выберите узел или место на прямом участке";
+    flowHint.text=@"Синий · автоматический, зелёный · ручной";
 }
 -(void)openCity{[self utilityPage:32];}
 -(void)showCityCatalog{[self closeExtra];[self openLibrary];}
@@ -116,21 +116,34 @@
     auto w=engine->civicWorld();
     auto &c=w.e.council;
     auto &weather=engine->climate;
+    if(k>=2000000&&financeTab==50){
+        int i=k-2000000;if(i>=int(cityKeys.count))return;
+        signalKey=cityKeys[i].unsignedLongLongValue;
+        auto &ids=w.sim.net.junctionMap;
+        if(ids.count(signalKey)){
+            auto pos=w.g.nodes[ids.at(signalKey)].p;
+            engine->target.x=pos.x;engine->target.z=pos.z;engine->target.distance=130;
+        }
+        [self showFinance];financeBody.contentOffset=CGPointZero;return;
+    }
     if(k>=2000000&&financeTab==54){
         int i=k%1000000;if(i>=int(cityKeys.count))return;
         if(k>=3000000){auto road=cityKeys[i].unsignedLongLongValue;weather.manualRoad=weather.manualRoad==road?0:road;[self showFinance];return;}
         auto &v=weather.streets[cityKeys[i].unsignedLongLongValue];v.priority=!v.priority;
         [self showFinance];return;
     }
-    if(k>=65&&k<=90){
-        if(k==65&&w.e.unlimited())weather.changing=!weather.changing;
-        if(k==66&&w.e.unlimited())weather.forceSky=(weather.forceSky+2)%17-1;
+    if(k>=65&&k<=92){
+        if(k==91)weather.lockedSeason=(weather.lockedSeason+2)%5-1;
+        if(k==92)weather.lockedTemp=weather.lockedTemp==99?-40:weather.lockedTemp>=45?99:weather.lockedTemp+5;
+        if(k==65)weather.changing=!weather.changing;
+        if(k==66)weather.forceSky=(weather.forceSky+2)%17-1;
         if(k==67)weather.seasonDays=weather.seasonDays==0?7:weather.seasonDays==7?14:weather.seasonDays==14?30:0;
         if(k==68)weather.evacuation=!weather.evacuation;
         if(k==69)weather.frequency=(weather.frequency+1)%6;
         if(k>=70&&k<75){weather.layer=k-70;[self closeFinance];return;}
         if(k>=75&&k<80)weather.notifications^=1<<(k-75);
-        if(k>=80&&w.e.unlimited()&&!weather.live(w.now())){
+        if(k==91||k==92||k==65||k==66){weather.last=-1;weather.now=weather.forecast(w.now());}
+        if(k>=80&&k<=90&&w.e.unlimited()&&!weather.live(w.now())){
             UIAlertController *a=[UIAlertController alertControllerWithTitle:CAString(ex::disasters[k-80]) message:@"Запустить событие? Повреждения сохранятся в городе." preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
             [a addAction:[UIAlertAction actionWithTitle:@"Запустить" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
@@ -220,6 +233,7 @@
         w.e.tune(w.sim);
     }
     else switch(k){
+        case 59:[self reliefMenu];return;
         case 60:[self signalTool];return;
         case 61:case 62:case 63:case 64:{
             auto &g=w.g;auto &net=w.sim.net;
@@ -305,7 +319,7 @@
         case 15:if(!tr.busy(l.id)){tr.lines.erase(l.id);l={};}else{forecastText.text=@"Дождитесь завершения рейсов";return;}break;
         case 16:l={};break;
         case 17:x.land.brush=(x.land.brush+1)%3;break;
-        case 18:if(x.land.areas.erase(cityKey)&&w.d.lots.count(cityKey))w.d.lots.at(cityKey).areaYield=0;break;
+        case 18:w.market.fieldSize.erase(cityKey);w.market.passes.erase(cityKey);if(x.land.areas.erase(cityKey)&&w.d.lots.count(cityKey))w.d.lots.at(cityKey).areaYield=0;break;
         case 19:cityPeriod=(cityPeriod+1)%5;break;
         case 20:cityGroup=cityDensity=cityFilter=cityShelf=citySort=0;cityQuery=nil;break;
         case 22:tr.corridor=(tr.corridor+1)%10;break;
@@ -325,6 +339,12 @@
 }
 -(void)markCity:(ca::V)point{
     auto &pts=engine->survey;auto &land=engine->growth.land;auto w=engine->civicWorld();
+    if(cityTool==15){
+        int shape=engine->earth.shape;
+        if(!shape||(shape==1&&pts.size()==2))pts.clear();
+        if(pts.size()<96)pts.push_back(point);
+        [self reliefPreview];return;
+    }
     if(cityTool<=2||cityTool==6||cityTool==7)pts.clear();
     if(cityTool>=13)pts.clear();
     if((cityTool==4||cityTool==9)&&pts.size()==2)pts.clear();
@@ -353,6 +373,7 @@
     else if(cityTool==5&&pts.size()==3)surveyCaption.text=[NSString stringWithFormat:@"ВПП с рулёжными путями · %d ₽",int(300*ca::road::flat(pts[1]-pts[0]))];
 }
 -(void)endSurvey:(UIButton*)b{
+    if(cityTool==15){[self finishRelief:b.tag];return;}
     auto &pts=engine->survey;auto &x=engine->growth;auto &land=x.land;auto w=engine->civicWorld();
     if(!b.tag){if(!pts.empty())pts.pop_back();land.preview.clear();surveyCaption.text=[NSString stringWithFormat:@"Осталось точек · %zu",pts.size()];return;}
     if(b.tag==1){
