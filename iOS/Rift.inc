@@ -1,6 +1,10 @@
             int mode=financeTab==42?2:riftMode;
             NSArray *modes=@[@"Лента",@"Популярное",@"Жалобы",@"Похвала",@"Обсуждения",@"Новости",@"Избранное"];
+            NSArray *topics=@[@"Все темы",@"ЖКХ",@"Транспорт",@"Экология",@"Работа",@"Безопасность",@"Жильё",@"Здоровье",@"Образование",@"Досуг",@"Погода"];
+            NSArray *terms=@[@"",@"вод|электр|свет|отоп|канализ|связ|интернет",@"авто|трамв|пробк|дорог|метро|поезд|линия",@"воздух|шум|мусор|загряз",@"работ|зарплат|ваканс",@"полици|пожар|дтп|преступ|опасн",@"дом|квартир|жиль|аренд",@"врач|боле|больниц|скорая|здоров",@"школ|учё|университет|образован",@"парк|досуг|кино|отдых",@"осадк|снег|жар|гроз|шторм|ветер|погод|мороз|дожд"];
+            NSArray *words=[terms[riftCategory] componentsSeparatedByString:@"|"];
             if(financeTab==36){
+                full(topics[riftCategory],94);
                 btn(modes[mode],52,12,175,@"chevron.down");
                 btn(riftQuery.length?riftQuery:@"Поиск",51,194,225,@"magnifyingglass");
                 btn((@[@"Все",@"Жители",@"Службы"])[cityTopic],5,426,182,@"person.2");y+=49;
@@ -24,6 +28,11 @@
                 if(financeTab==36){
                     if((cityTopic==1&&!post.author)||(cityTopic==2&&post.author))continue;
                     NSString *body=[NSString stringWithFormat:@"%@ %@ %@",account(post),districtName(post),str(post.text.c_str())];
+                    if(riftCategory){
+                        BOOL match=NO;
+                        for(NSString *term in words)if([body localizedCaseInsensitiveContainsString:term]){match=YES;break;}
+                        if(!match)continue;
+                    }
                     if(riftQuery.length&&![body localizedCaseInsensitiveContainsString:riftQuery])continue;
                 }
                 order.push_back(i);

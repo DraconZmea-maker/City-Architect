@@ -29,7 +29,7 @@
                 if(sectionShelf==2&&j>=int(sectionRecent.count))break;
                 int i=sectionShelf==2?sectionRecent[j].intValue:j;if(i<0||i>=int(pages.count)||i==26||i==31||i==32)continue;
                 BOOL star=[sectionStars containsObject:@(i)];if(sectionShelf==1&&!star)continue;
-                NSString *search=[pages[i] stringByAppendingString:i>=21&&i<=25?@" вода электричество канализация свет":i==28?@" дтп полиция скорая спасатели пожарные эвакуатор механик аварии мусор вызов патруль техника":i==27?@" безопасность здравоохранение эвакуация пожарные статистика полиция":i==40?@" экология":i==1?@" парковки":@""];
+                NSString *search=[pages[i] stringByAppendingString:i>=21&&i<=25?@" вода электричество канализация свет":i==28?@" дтп полиция скорая спасатели пожарные эвакуатор механик аварии мусор вызов патруль техника":i==27?@" похоронные службы кладбища скорая безопасность здравоохранение эвакуация пожарные статистика полиция":i==37?@" 3g 4g 5g сотовая связь оптика вышки провайдер":i==40?@" экология шум загрязнение почва уклон высота":i==1?@" парковки":@""];
                 if(sectionQuery.length&&![search localizedCaseInsensitiveContainsString:sectionQuery])continue;
                 btn(pages[i],1000+i,12,543);btn(nil,400+i,561,47,star?@"star.fill":@"star");y+=46;
             }
@@ -190,22 +190,43 @@
                 btn(@"Граница",5003,12,288);btn(@"Удалить территорию",18,306,300);y+=47;
             }
         }else if(financeTab==40){
-            note(@"Выберите слой. Чтобы вернуться, откройте «Город» → «Карты» → «Обычный вид».");
-            slider(@"Насыщенность ресурсов",506,x.transparency,15,100);
+            note(@"Выберите высоту, уклон или пригодность, затем слой зданий. Ресурсы и загрязнение заменяют фон. «Обычный вид» выключает слои.");
+            slider(@"Непрозрачность фона",506,x.transparency,15,100);
+            full(layerQuery.length?layerQuery:@"Поиск слоя",93);
+            full(@"Длительные остановки транспорта",95);
+            int shown=0;
             for(int i=0;i<int(sizeof(ex::layers)/sizeof(*ex::layers));i++){
-                btn(str(ex::layers[i]),20000+i,12+(i%3)*200,195);if(i%3==2)y+=47;
+                if(i&&layerQuery.length&&![str(ex::layers[i]) localizedCaseInsensitiveContainsString:layerQuery])continue;
+                btn(str(ex::layers[i]),20000+i,12+(shown%3)*200,195);if(++shown%3==0)y+=47;
             }
             y+=47;
         }else if(financeTab==41){
             btn((@[@"День",@"Неделя",@"Месяц",@"Год",@"Весь архив"])[cityPeriod],19,12,219);btn(str(ex::charts[cityChart]),8000+(cityChart+1)%26,239,369);y+=47;
             int span[]={1,7,30,365,100000};std::vector<double> points;
-            for(auto data:{&x.archive,&x.history})for(auto &h:*data)if(p.minute-h.minute<=span[cityPeriod]*1440)points.push_back(h.value[cityChart]);
+            std::vector<int> times;int duration=span[cityPeriod]*1440,priorMinute=-1;
+            double prior=0;
+            for(auto data:{&x.archive,&x.history})for(auto &h:*data){
+                int age=p.minute-h.minute;
+                if(age<0)continue;
+                if(age>=duration){
+                    if(age<2*duration&&h.minute>priorMinute){priorMinute=h.minute;prior=h.value[cityChart];}
+                    continue;
+                }
+                while(!times.empty()&&times.back()>=h.minute){times.pop_back();points.pop_back();}
+                times.push_back(h.minute);points.push_back(h.value[cityChart]);
+            }
+            NSArray *units=@[@"чел.",@"чел.",@"чел.",@"чел.",@"₽",@"₽",@"₽",@"%",@"₽",@"₽",@"ед.",@"ед.",@"ед.",@"ед.",@"ед.",@"вызовов",@"вызовов",@"чел.",@"ед.",@"шт.",@"ед.",@"операций",@"баллов",@"%",@"чел.",@"баллов"];
+            row(str(ex::charts[cityChart]),units[cityChart]);
+            if(!points.empty()){
+                row(@"Ось X · игровые часы",[NSString stringWithFormat:@"%.1f — %.1f",times.front()/60.,times.back()/60.]);
+                if(priorMinute>=0)row(@"К концу прошлого периода",[NSString stringWithFormat:@"%+.0f %@",points.back()-prior,units[cityChart]]);
+            }
             if(points.size()>1){
                 auto limits=std::minmax_element(points.begin(),points.end());double lo=*limits.first,hi=*limits.second;
                 UIView *plot=[UIView new];plot.backgroundColor=[UIColor colorWithWhite:1 alpha:.065];place(financeBody,plot,12,y,596,90);y+=94;
                 UIBezierPath *path=[UIBezierPath bezierPath];
                 for(int i=0;i<int(points.size());i++){
-                    CGPoint q=CGPointMake(4+588.*i/(points.size()-1),83-76*(points[i]-lo)/std::max(1.,hi-lo));
+                    CGPoint q=CGPointMake(4+588.*(times[i]-times.front())/(times.back()-times.front()),83-76*(points[i]-lo)/std::max(1.,hi-lo));
                     if(!i)[path moveToPoint:q];else [path addLineToPoint:q];
                 }
                 CAShapeLayer *stroke=[CAShapeLayer layer];stroke.path=path.CGPath;stroke.strokeColor=mint().CGColor;stroke.lineWidth=2;stroke.fillColor=UIColor.clearColor.CGColor;[plot.layer addSublayer:stroke];

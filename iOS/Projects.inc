@@ -37,6 +37,8 @@
     try{city=std::make_shared<ca::projects::State>();city->capture(*engine);city->played=projectSeconds;}
     catch(...){[self projectNotice:@"Не удалось создать снимок города"];return;}
     writingCity=YES;
+    BOOL doubleBackup=[NSUserDefaults.standardUserDefaults boolForKey:@"doubleBackup"];
+    NSURL *older=[self slot:key suffix:@"bak2"];
     NSURL *dest=[self slot:key suffix:@"city"],*backup=[self slot:key suffix:@"bak"];
     NSURL *meta=[self slot:key suffix:@"plist"],*image=[self slot:key suffix:@"jpg"];
     if(!engine->gallery&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive){
@@ -44,7 +46,7 @@
         engine->snapshot=^(NSData *jpg){[jpg writeToURL:image atomically:YES];};
     }
     auto date=ca::life::calendar(city->population.day());
-    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.17",[self regionNames][city->region.kind],
+    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.18",[self regionNames][city->region.kind],
         int(city->population.activeCount),city->economy.level,city->economy.cash,
         [difficulty titleForSegmentAtIndex:city->economy.mode],date.day,date.month,date.year,int(projectSeconds/3600),int(projectSeconds/60)%60];
     NSDictionary *info=@{@"title":title,@"summary":summary};
@@ -61,6 +63,10 @@
                     NSData *check=[NSData dataWithContentsOfURL:temporary options:NSDataReadingMappedIfSafe error:nullptr];
                     if(check&&[check isEqualToData:payload]&&ca::projects::intact(check.bytes,check.length)){
                         NSData *old=[NSData dataWithContentsOfURL:dest options:NSDataReadingMappedIfSafe error:nullptr];
+                        if(doubleBackup&&old&&ca::projects::intact(old.bytes,old.length)){
+                            NSData *prior=[NSData dataWithContentsOfURL:backup options:NSDataReadingMappedIfSafe error:nullptr];
+                            if(prior&&ca::projects::intact(prior.bytes,prior.length))[prior writeToURL:older atomically:YES];
+                        }
                         if(!old||!ca::projects::intact(old.bytes,old.length)||[old writeToURL:backup atomically:YES]){
                             ok=[check writeToURL:dest options:NSDataWritingAtomic error:nullptr];
                             if(ok)[info writeToURL:meta atomically:YES];
@@ -80,6 +86,10 @@
     });
 }
 -(void)closeProjects{[projectShelf removeFromSuperview];projectShelf=nil;}
+-(void)toggleBackups{
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    [defaults setBool:![defaults boolForKey:@"doubleBackup"] forKey:@"doubleBackup"];[self myCities];
+}
 -(void)selectInterval{
     int times[]={0,1,5,10,15,30};
     for(int i=0;i<6;i++)if(times[i]==saveMinutes){saveMinutes=times[(i+1)%6];break;}
@@ -107,7 +117,7 @@
     [self presentViewController:a animated:YES completion:nil];
 }
 -(void)continueProject{
-    if(projectID){[self start];return;}
+    if(projectID&&engine->economy.begun){[self start];return;}
     NSString *key=[NSUserDefaults.standardUserDefaults stringForKey:@"lastSavedProject"];
     if(!key){[self myCities];return;}
     NSDictionary *meta=[NSDictionary dictionaryWithContentsOfURL:[self slot:key suffix:@"plist"]];
@@ -116,7 +126,7 @@
 -(void)loadProject:(NSURL*)url key:(NSString*)key name:(NSString*)name importing:(BOOL)importing{
     [self beforeSwitch:^{
         self->writingCity=YES;[self myCities];
-        NSURL *backup=[self slot:key suffix:@"bak"];
+        NSURL *backup=[self slot:key suffix:@"bak"],*older=[self slot:key suffix:@"bak2"];
         dispatch_async(self->fileQueue,^{
             auto read=[](NSURL *path){
                 NSData *raw=[NSData dataWithContentsOfURL:path options:NSDataReadingMappedIfSafe error:nullptr];
@@ -125,6 +135,7 @@
             std::shared_ptr<ca::projects::State> state=read(url);
             BOOL restored=!state&&!importing;
             if(restored)state=read(backup);
+            if(restored&&!state)state=read(older);
             dispatch_async(dispatch_get_main_queue(),^{
                 self->writingCity=NO;
                 if(!state||!state->economy.begun){[self myCities];[self projectNotice:@"Город повреждён или формат несовместим. Текущий проект сохранён в памяти."];return;}
@@ -156,6 +167,8 @@
     add(@"Открыть",^{[self loadProject:url key:key name:name importing:NO];});
     if([NSFileManager.defaultManager fileExistsAtPath:[self slot:key suffix:@"bak"].path])
         add(@"Открыть резервную копию",^{[self loadProject:[self slot:key suffix:@"bak"] key:NSUUID.UUID.UUIDString name:[name stringByAppendingString:@" · резерв"] importing:YES];});
+    if([NSFileManager.defaultManager fileExistsAtPath:[self slot:key suffix:@"bak2"].path])
+        add(@"Открыть более раннюю копию",^{[self loadProject:[self slot:key suffix:@"bak2"] key:NSUUID.UUID.UUIDString name:[name stringByAppendingString:@" · архив"] importing:YES];});
     add(@"Переименовать",^{[self projectName:name completion:^(NSString *v){
         m[@"title"]=v;[m writeToURL:meta atomically:YES];if([self->projectID isEqual:key])self->projectName=v;[self myCities];
     }];});
@@ -173,7 +186,7 @@
         UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Удалить город и резервную копию?" message:name preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"Оставить" style:UIAlertActionStyleCancel handler:nil]];
         [confirm addAction:[UIAlertAction actionWithTitle:@"Удалить" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){
-            for(NSString *ext in @[@"city",@"bak",@"jpg",@"plist"])[NSFileManager.defaultManager removeItemAtURL:[self slot:key suffix:ext] error:nullptr];
+            for(NSString *ext in @[@"city",@"bak",@"bak2",@"jpg",@"plist"])[NSFileManager.defaultManager removeItemAtURL:[self slot:key suffix:ext] error:nullptr];
             if([key isEqual:self->projectID])self->projectID=NSUUID.UUID.UUIDString;
             [self myCities];
         }]];[self presentViewController:confirm animated:YES completion:nil];
@@ -199,6 +212,7 @@
         button(@"Сохранить город",@selector(saveCity),0,1);button(@"Сохранить как…",@selector(saveSeparate),1,1);
         place(scroll,label(projectName,15,UIFontWeightMedium,mint()),2*cell+22,y,cell,35);y+=48;
     }
+    button([NSUserDefaults.standardUserDefaults boolForKey:@"doubleBackup"]?@"Обновлять две копии":@"Обновлять одну копию",@selector(toggleBackups),0,int(y/48));y+=48;
     NSFileManager *fm=NSFileManager.defaultManager;
     for(NSURL *file in [fm contentsOfDirectoryAtURL:[self cityFolder] includingPropertiesForKeys:nil options:0 error:nullptr]){
         if(![file.pathExtension isEqual:@"city"])continue;

@@ -102,6 +102,11 @@
             full(@"Политики и законы",1045);full(@"Финансирование",1003);
         }else if(financeTab==48){
             row(@"Население",[NSString stringWithFormat:@"%d чел. · %d семей",p.activeCount,p.stats.families],YES);
+            row(@"Прирост за день",[NSString stringWithFormat:@"%+d чел.",p.activeCount-p.baseline]);
+            num(@"Безработица, %",p.stats.unemployment());
+            num(@"Свободные квартиры с подъездом",p.stats.reachable);
+            row(@"Заселение",str(p.migrationState));
+            if(p.canceled)row(@"Последняя отмена",str(p.lastCancel));
             int bins[8]{},education[7]{},work[6]{},age=0;
             for(auto &v:p.people)if(v.id){
                 ++bins[v.age<12?0:v.age<18?1:v.age<65?2:3];age+=v.age;bins[4]+=v.work!=0;

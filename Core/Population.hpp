@@ -216,6 +216,8 @@ struct Population {
     double elapsed(double dt,bool running)const{return running?dt*speed:0;}
     int day()const{return minute/1440;}
     int hour()const{return minute%1440;}
+    double solarHour(double ahead=0)const{return fmod((hour()+carry+2*ahead)/60.,24.);}
+    void setTime(int minutes){minute=day()*1440+clamp(minutes,0,1439);carry=0;}
     bool alive(Id id)const{return id&&id<people.size()&&people[id].id;}
     static int tile(V p){return zone::bucket(p,256);}
     static void remove(vector<Id> &v,Id id){v.erase(std::remove(v.begin(),v.end(),id),v.end());}

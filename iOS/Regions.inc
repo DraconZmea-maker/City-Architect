@@ -1,6 +1,19 @@
 -(NSArray<NSString*>*)regionNames{
     return @[@"Речная долина",@"Северное побережье",@"Горная местность",@"Большая равнина",@"Архипелаг",@"Озёрный край",@"Тропическое побережье",@"Пустыня",@"Снежные горы",@"Устье реки",@"Генератор карт"];
 }
+-(void)startGenerator{
+    [self beforeSwitch:^{self->startFunds=0;UIButton *b=[UIButton new];b.tag=10;[self selectRegion:b];}];
+}
+-(void)chooseBudget{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Стартовый бюджет" message:@"В песочнице средства не ограничены." preferredStyle:UIAlertControllerStyleAlert];
+    for(NSNumber *amount in @[@0,@500000,@1000000,@5000000,@20000000]){
+        NSString *name=amount.intValue?[NSString stringWithFormat:@"%@ ₽",amount]:@"По сложности";
+        [a addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){
+            self->startFunds=amount.longLongValue;UIButton *b=[UIButton new];b.tag=-1;[self selectRegion:b];
+        }]];
+    }
+    [self presentViewController:a animated:YES completion:nil];
+}
 -(void)closeRegions{[regionPanel removeFromSuperview];regionPanel=nil;}
 -(void)selectRegion:(UIButton*)b{
     [self closeRegions];
@@ -14,14 +27,14 @@
     auto &r=chosenRegion;
     regionPanel=plate();[self.view addSubview:regionPanel];
     regionPanel.frame=CGRectMake(CGRectGetMidX(self.view.bounds)-330,CGRectGetMidY(self.view.bounds)-157,660,314);
-    UIScrollView *list=[UIScrollView new];place(regionPanel,list,6,8,252,298);
+    UIScrollView *list=[UIScrollView new];place(regionPanel,list,8,6,644,48);
     NSArray *names=[self regionNames];
     for(int i=0;i<11;i++){
         UIButton *choice=[self button:names[i] symbol:nil action:@selector(selectRegion:) primary:i==r.kind];
-        choice.tag=i;place(list,choice,3,i*46,240,42);
+        choice.tag=i;place(list,choice,i*201,2,195,44);
     }
-    list.contentSize=CGSizeMake(244,506);list.contentOffset=CGPointMake(0,std::min(208,r.kind*46));
-    UIScrollView *view=[UIScrollView new];place(regionPanel,view,264,8,388,244);
+    list.contentSize=CGSizeMake(2211,48);list.contentOffset=CGPointMake(std::min(1567,r.kind*201),0);
+    UIScrollView *view=[UIScrollView new];place(regionPanel,view,10,58,388,248);
     place(view,label(names[r.kind],18,UIFontWeightBold,mint()),4,0,374,28);
     ca::Surface sample(r);
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(128,128),YES,1);
@@ -34,8 +47,14 @@
     }
     UIImage *img=UIGraphicsGetImageFromCurrentImageContext();UIGraphicsEndImageContext();
     place(view,[[UIImageView alloc] initWithImage:img],4,35,152,152);
-    UILabel *details=label([NSString stringWithFormat:@"%d × %d м\n%@ климат\nПочвы %d%% · руда %d%%\nЛес %d%% · горы %d%%\nВыезды · %d\nСложность · %@",2*r.extent,2*r.extent,r.temperature>10?@"Жаркий":r.temperature< -5?@"Холодный":@"Умеренный",r.fertility,r.ore,r.woods,r.mountains,r.connections,r.mountains>70||r.kind==4?@"высокая":r.relief<50?@"низкая":@"средняя"],14,UIFontWeightMedium,cloud());
+    UILabel *details=label([NSString stringWithFormat:@"%d × %d м\nПоправка · %+d °C\nПочвы %d%% · руда %d%%\nЛес %d%% · горы %d%%\nВыезды · %d\nСложность · %@",2*r.extent,2*r.extent,r.temperature,r.fertility,r.ore,r.woods,r.mountains,r.connections,r.mountains>70||r.kind==4?@"высокая":r.relief<50?@"низкая":@"средняя"],14,UIFontWeightMedium,cloud());
     details.numberOfLines=0;place(view,details,166,31,218,160);
+    if(r.kind!=10){
+        place(view,label(@"Поправка температуры",13,UIFontWeightMedium,cloud()),4,194,178,38);
+        UISlider *slider=[UISlider new];slider.tag=7;slider.minimumValue=-40;slider.maximumValue=40;slider.value=r.temperature;
+        slider.continuous=NO;[slider addTarget:self action:@selector(regionParameter:) forControlEvents:UIControlEventValueChanged];
+        place(view,slider,186,194,185,38);
+    }
     if(r.kind==10){
         NSArray *fields=@[@"Высота (%)",@"Горы (%)",@"Реки",@"Озёра",@"Лес (%)",@"Плодородие (%)",@"Ископаемые (%)",@"Климат (Δ °C)",@"Сторона (×1024 м)",@"Выезды"];
         int values[]={r.relief,r.mountains,r.rivers,r.lakes,r.woods,r.fertility,r.ore,r.temperature,r.extent/512,r.connections};
@@ -49,8 +68,14 @@
         }
         view.contentSize=CGSizeMake(378,602);if(k<0)view.contentOffset=CGPointMake(0,regionScroll);
     }
-    place(regionPanel,[self button:@"Назад" symbol:nil action:@selector(closeRegions) primary:NO],266,261,133,44);
-    place(regionPanel,[self button:@"Создать город" symbol:@"plus" action:@selector(createRegion) primary:YES],405,261,242,44);
+    [difficulty removeFromSuperview];difficulty.enabled=YES;
+    place(regionPanel,difficulty,398,68,255,37);
+    place(regionPanel,[self button:startFunds?[NSString stringWithFormat:@"Казна · %lld ₽",startFunds]:@"Бюджет по сложности" symbol:nil action:@selector(chooseBudget) primary:NO],403,112,247,42);
+    UILabel *climate=label(nil,14,UIFontWeightSemibold,mint());
+    ca::metro::Climate model;model.configure(sample);
+    climate.text=CAString(model.zones[model.profile]);place(regionPanel,climate,408,158,238,26);
+    place(regionPanel,[self button:@"Назад" symbol:nil action:@selector(closeRegions) primary:NO],403,251,247,44);
+    place(regionPanel,[self button:@"Создать город" symbol:@"plus" action:@selector(createRegion) primary:YES],403,195,247,49);
 }
 -(void)regionParameter:(UISlider*)v{
     auto &r=chosenRegion;
@@ -60,7 +85,7 @@
     UIButton *b=[UIButton new];b.tag=-1;[self selectRegion:b];
 }
 -(void)newProject{
-    [self beforeSwitch:^{[self selectRegion:[UIButton new]];}];
+    [self beforeSwitch:^{self->startFunds=0;[self selectRegion:[UIButton new]];}];
 }
 -(void)createRegion{
     [self projectName:[self regionNames][chosenRegion.kind] completion:^(NSString *name){

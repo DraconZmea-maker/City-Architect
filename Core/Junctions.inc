@@ -130,6 +130,36 @@
         }
         setup(g.edges[primary].type,ghost);
         sort(arms.begin(),arms.end(),[](const Arm&a,const Arm&b){return a.az<b.az;});
+        auto controlPost=[&](const Arm &a,Rule rule){
+            V up{0,1,0};float lane=a.w-a.foot;
+            V pole=roadPoint(a.p,a.n*(-lane-(a.foot?.48f:.7f))+a.d*.48f,.15f);
+            box(pole+up*1.65f,a.n,.125f,3.3f,.125f,Steel);
+            if(rule==Rule::Signal){
+                box(pole+up*3.38f,a.n,.56f,1.48f,.38f,Steel);
+                int phase=g.phase(j,a.id);
+                for(int m=0;m<3;m++)
+                    box(pole+up*(3.85f-m*.47f)+a.d*.208f,a.n,.335f,.335f,.08f,Material(int(Red0)+phase*3+m));
+            }else if(rule==Rule::Yield){
+                for(int m=0;m<8;m++){
+                    float size=.16f+.126f*m;
+                    box(pole+up*(2.72f+.12f*m),a.n,size,.13f,.09f,RedSign);
+                    if(m>1&&m<7)box(pole+up*(2.72f+.12f*m)+a.d*.06f,a.n,size-.26f,.13f,.04f,Paint);
+                }
+            }else{
+                for(int m=-5;m<=5;m++){
+                    float size=1.18f-.20f*abs(m);
+                    box(pole+up*(3.16f+.10f*m),a.n,size,.11f,.09f,Paint);
+                    if(abs(m)<4)box(pole+up*(3.16f+.10f*m)+a.d*.06f,a.n,size-.38f,.11f,.04f,GoldSign);
+                }
+            }
+        };
+        // Straight crossings and width transitions bypass the intersection fan.
+        if(arms.size()==2)for(const Arm &a:arms){
+            if(g.rule(j,a.id)!=Rule::Signal)continue;
+            for(const auto &ln:g.edges[a.id].lanes)if(!ln.foot&&ln.to==j){
+                controlPost(a,Rule::Signal);break;
+            }
+        }
         int spur=g.spur(j);
         if(spur>=0){
             Arm path=arms[0];vector<Arm> through;
@@ -282,26 +312,7 @@
                     marking(start+q*width,start+(q+1)*width,.21f,.45f);
                 }
             }
-            V pole=roadPoint(a.p,a.n*(-lane-(a.foot?.48f:.7f))+a.d*.48f,.15f);
-            box(pole+up*1.65f,a.n,.125f,3.3f,.125f,Steel);
-            if(rule==Rule::Signal){
-                box(pole+up*3.38f,a.n,.56f,1.48f,.38f,Steel);
-                int phase=g.phase(j,a.id);
-                for(int m=0;m<3;m++)
-                    box(pole+up*(3.85f-m*.47f)+a.d*.208f,a.n,.335f,.335f,.08f,Material(int(Red0)+phase*3+m));
-            }else if(rule==Rule::Yield){
-                for(int m=0;m<8;m++){
-                    float size=.16f+.126f*m;
-                    box(pole+up*(2.72f+.12f*m),a.n,size,.13f,.09f,RedSign);
-                    if(m>1&&m<7)box(pole+up*(2.72f+.12f*m)+a.d*.06f,a.n,size-.26f,.13f,.04f,Paint);
-                }
-            }else{
-                for(int m=-5;m<=5;m++){
-                    float size=1.18f-.20f*abs(m);
-                    box(pole+up*(3.16f+.10f*m),a.n,size,.11f,.09f,Paint);
-                    if(abs(m)<4)box(pole+up*(3.16f+.10f*m)+a.d*.06f,a.n,size-.38f,.11f,.04f,GoldSign);
-                }
-            }
+            controlPost(a,rule);
         }
         finish(first);
     }

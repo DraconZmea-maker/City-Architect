@@ -73,12 +73,13 @@
 -(void)saveFlow{flowSettings.hidden=YES;[self syncPanels];}
 -(void)trafficSettings{flowSettings.hidden=NO;[self syncPanels];[self.view bringSubviewToFront:flowSettings];}
 -(void)openFlow{
-    engine->trafficMap=true;[self syncPanels];[self.view bringSubviewToFront:flowPanel];
+    engine->stopMap=false;engine->trafficMap=true;[self syncPanels];[self.view bringSubviewToFront:flowPanel];
     flowHint.text=@"Коснитесь перекрёстка для переключения светофоров";
     [self updateFlow];
 }
 -(void)updateFlow{
     auto &sim=engine->trafficSim;auto &st=sim.stats;
+    if(engine->stopMap)flowHint.text=[NSString stringWithFormat:@"Задержка от 8 с · %u авто · красный — частые остановки",sim.blockedCount];
     int waiting=0,reserved=0;
     for(auto &n:sim.net.nodes)waiting+=n.waiting;
     for(auto &spot:sim.net.spaces)reserved+=spot.owner!=0;

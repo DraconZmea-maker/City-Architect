@@ -6,6 +6,8 @@
     [NSUserDefaults.standardUserDefaults setObject:values forKey:@"visuals14"];
 }
 -(void)setupVisuals{
+    NSArray *prefs=[NSUserDefaults.standardUserDefaults arrayForKey:@"mix18"];
+    for(int i=0;i<12;i++)preferences[i]=prefs.count==12?std::clamp([prefs[i] floatValue],0.f,1.f):i>=9?.5f:i==6?.5625f:1.f;
     performanceMode=2;frameLimit=60;adaptiveScale=YES;renderRatio=1;
     NSArray *values=[NSUserDefaults.standardUserDefaults arrayForKey:@"visuals14"];
     if(values.count==28){
@@ -14,7 +16,7 @@
         for(int i=0;i<24;i++)engine->quality[i]=std::clamp([values[i] floatValue],0.f,1.f);
         adaptiveScale=[values[24] boolValue];frameLimit=std::clamp([values[25] intValue],20,60);
     }
-    place(settings,[self button:@"Графика" symbol:@"slider.horizontal.3" action:@selector(showVisuals) primary:NO],237,8,172,40);
+    place(settings,[self button:@"Экран и звук" symbol:@"slider.horizontal.3" action:@selector(showVisuals) primary:NO],237,8,172,40);
     visuals=[UIScrollView new];visuals.backgroundColor=ink();visuals.layer.cornerRadius=16;
     visuals.hidden=YES;visuals.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:visuals];
@@ -27,7 +29,7 @@
         b.tag=tag;place(visuals,b,x,y,w,42);
     };
     btn(@"Назад",100,285,8,128);
-    auto heading=label(@"Графика и камера",19,UIFontWeightBold,cloud());heading.tag=198;
+    auto heading=label(@"Экран и звук",19,UIFontWeightBold,cloud());heading.tag=198;
     place(visuals,heading,14,9,258,41);
     NSArray *names=@[@"Минимальный",@"Низкий",@"Средний",@"Высокий",@"Ультра",@"Максимальный"];
     for(int i=0;i<6;i++)btn(names[i],110+i,12+204*(i%2),56+46*(i/2),200);
@@ -45,20 +47,45 @@
         @"Сжатие светов",@"Детали рельефа",@"Скалы",@"Береговые переходы",@"Высота волн",@"Искажение отражений",
         @"Пена",@"Блики на воде",@"Износ асфальта",@"Блеск материалов",@"Подсветка окон",@"Рассеянный свет"];
     CGFloat y=y0+92;
-    for(int i=0;i<24;i++,y+=45){
+    parameters=[parameters arrayByAddingObjectsFromArray:@[@"Общий звук",@"Транспорт",@"Природа · ветер",@"Осадки и гроза",@"Службы",@"Оповещения",@"Масштаб разделов",@"Фон разделов",@"Фон жителей",@"Прокрутка города",@"Приближение",@"Наклон и поворот"]];
+    btn(settingQuery.length?settingQuery:@"Поиск параметров",127,12,y,251);btn(@"Сброс звука",128,269,y,147);y+=46;
+    btn(@"Сброс интерфейса",129,12,y,195);btn(@"Сброс жестов",130,212,y,204);y+=46;
+    for(int i=0;i<36;i++){
+        if(settingQuery.length&&![parameters[i] localizedCaseInsensitiveContainsString:settingQuery])continue;
         UILabel *title=label(parameters[i],14,UIFontWeightMedium,cloud());title.tag=200+i;
         place(visuals,title,14,y,174,42);
-        UISlider *slider=[UISlider new];slider.tag=300+i;slider.value=engine->quality[i];slider.minimumTrackTintColor=mint();
+        UISlider *slider=[UISlider new];slider.tag=300+i;slider.value=i<24?engine->quality[i]:preferences[i-24];slider.minimumTrackTintColor=mint();
         [slider addTarget:self action:@selector(adjustVisual:) forControlEvents:UIControlEventValueChanged];
-        place(visuals,slider,192,y,214,42);
+        place(visuals,slider,192,y,214,42);y+=45;
     }
     btn(@"Готово",100,12,y,404);visuals.contentSize=CGSizeMake(430,y+54);
 }
+-(void)saveMix{
+    NSMutableArray *values=[NSMutableArray array];
+    for(float f:preferences)[values addObject:@(f)];
+    [NSUserDefaults.standardUserDefaults setObject:values forKey:@"mix18"];
+    [self.view setNeedsLayout];
+}
 -(void)adjustVisual:(UISlider*)slider{
+    if(slider.tag>=324){preferences[slider.tag-324]=slider.value;[self saveMix];return;}
     engine->quality[slider.tag-300]=slider.value;[self storeVisuals];
 }
 -(void)visualAction:(UIButton*)sender{
     int key=int(sender.tag);
+    if(key==127){
+        UIAlertController *q=[UIAlertController alertControllerWithTitle:@"Найти параметр" message:@"Пустая строка показывает все параметры" preferredStyle:UIAlertControllerStyleAlert];
+        [q addTextFieldWithConfigurationHandler:^(UITextField *f){f.text=self->settingQuery;}];
+        UITextField *f=q.textFields.firstObject;
+        [q addAction:[UIAlertAction actionWithTitle:@"Найти" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){self->settingQuery=f.text;[self showVisuals];}]];
+        [q addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:q animated:YES completion:nil];return;
+    }
+    if(key==129||key==130){
+        if(key==129){preferences[6]=.5625f;preferences[7]=preferences[8]=1;}
+        else for(int i=9;i<12;i++)preferences[i]=.5f;
+        [self saveMix];[self showVisuals];return;
+    }
+    if(key==128){for(int i=0;i<6;i++)preferences[i]=1;[self saveMix];[self showVisuals];return;}
     if(key==100){visuals.hidden=YES;return;}
     if(key>=110&&key<=115){
         int n=key-110;engine->textureTier=n==5?3:n>=3?2:n>=2?1:0;

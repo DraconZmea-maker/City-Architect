@@ -72,9 +72,16 @@ int main(int argc,char **argv){
     e.cash=cash;assert(t.apply(s,z,d,g,e,&a));assert(e.cash==cash-price-t.cost&&!d.lots.empty());
     assert(abs(s.ground(c.x,c.z)-t.target)<.001f);
     auto snapshot=make_unique<projects::State>();snapshot->patch=s.changes();
+    snapshot->district=d;snapshot->district.dirty.clear();
+    for(auto &item:snapshot->district.lots)item.second.phase=city::Phase::Ready;
     for(int speed:{1,2,3,5,10}){
         snapshot->population.speed=speed;
         auto bytes=projects::encode(*snapshot);auto saved=projects::decode(bytes.data(),bytes.size());
+        assert(saved&&saved->district.lots.size()==d.lots.size());
+        for(auto &item:d.lots){
+            int tile=item.second.tile();
+            assert(saved->district.dirty.count(tile)&&saved->district.tiles.at(tile).count(item.first));
+        }
         assert(saved&&saved->population.speed==speed&&saved->patch==snapshot->patch);
     }
     projects::Archive out;out.out.resize(16);snapshot->visit(out,true);

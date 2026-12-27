@@ -190,7 +190,7 @@ struct Simulation {
     void rebuild(const Surface &s,const Graph &g,const zone::Grid &grid,const city::District &district){
         ++topology;
         auto old=std::move(agents);agents.clear();
-        curves.clear();conflicts.clear();Network prior=std::move(net);net.build(s,g);net.sensitivity=prior.sensitivity;net.endpoints(g,grid,district);indexEntrances(district);
+        recurring.clear();blockedCount=0;curves.clear();conflicts.clear();Network prior=std::move(net);net.build(s,g);net.sensitivity=prior.sensitivity;net.endpoints(g,grid,district);indexEntrances(district);
         nearLane.clear();nearLane.resize(net.lanes.size());
         for(auto &a:old){
             if(a.step==Done)continue;
@@ -365,9 +365,16 @@ struct Simulation {
         for(int k:nearLane[lane]){
             auto &b=agents[k];if(b.id==a.id||b.step==Parked||b.step==Done)continue;
             float v=b.distance;
-            if(b.step==Turning)v=b.track()==lane?net.lanes[lane].length()+b.distance:0;
+            if(b.step==Turning){
+                // Incoming connectors lie behind the entrance of the receiving lane.
+                if(b.track()!=lane)continue;
+                v=net.lanes[lane].length()+b.distance;
+            }else if(b.step==Travel&&b.track()!=lane){
+                if(b.previous!=lane)continue;
+                v=net.lanes[lane].project(b.p);
+            }
             if(b.step==Entering||b.step==Leaving)v=min(b.goal.d,net.lanes[lane].project(b.p));
-            if(v>=at)gap=min(gap,v-at-.5f*(a.length()+b.length()));
+            if(v>at||(v==at&&b.id<a.id))gap=min(gap,v-at-.5f*(a.length()+b.length()));
         }
         return gap;
     }
@@ -442,7 +449,10 @@ struct Simulation {
             float gap=clearance(a,a.track(),a.distance);
             if(!a.foot&&a.next()>=0&&a.previous<0&&a.contraflow<0&&time>=a.recheck&&routeBudget>0&&
                (a.wait>(a.urgent?2:8)||net.load[a.next()]>(a.urgent?.42f:.72f)||net.lanes[a.next()].closed||net.lanes[a.next()].condition<1))detour(a);
-            if(a.previous>=0)gap=min(gap,clearance(a,a.previous,a.distance));
+            if(a.previous>=0){
+                float prev=clearance(a,a.previous,net.lanes[a.previous].project(a.p));
+                if(a.blend<.75f)gap=min(gap,prev);
+            }
             bool far=flat(a.p-eye)>420;
             bool yielding=false;
             if(!a.foot&&!a.urgent)for(int other:nearLane[a.track()]){
@@ -492,7 +502,7 @@ struct Simulation {
                 permit=open&&clear&&!exit.closed&&(a.foot?room(a.next(),0,a.length()+buffer,a.id):exitSpace(a,buffer));
                 if(!a.foot&&!a.urgent&&l.rule==Rule::Yield&&node.delay>0&&a.wait<8)permit=false;
                 if(!permit)allowed=min(allowed,remain-a.length()*.5f-.36f);
-                a.delayCause=exit.closed?4:gap<4?1:!open?2:!clear?3:!permit?1:0;
+                a.delayCause=a.delayCause==11&&a.speed<.1f&&time<a.recheck?11:exit.closed?4:gap<4?1:!open?2:!clear?3:!permit?1:0;
                 if(!a.foot&&remain<25&&a.speed<.7f)a.queueTime+=dt;
                 if(remain<18&&!a.foot){
                     float turn=road::det(l.axis(l.length()),exit.axis(0));
@@ -517,7 +527,7 @@ struct Simulation {
                 if(a.distance>=a.mergeAt){a.contraflow=-1;a.cooldown=2;}
             }
             if(a.previous>=0){
-                auto &prev=net.lanes[a.previous];a.blend+=advance/15.f;
+                auto &prev=net.lanes[a.previous];a.blend+=max(advance/15.f,dt*.38f);
                 V start=prev.pos(prev.project(a.p));
                 a.p=start+(a.p-start)*smooth(0,1,a.blend);
                 heading=unit(heading+side(heading)*(.29f*a.indicator*sinf(pi*min(a.blend,1.f))));
@@ -649,8 +659,37 @@ struct Simulation {
             net.heat[j]=max(net.heat[j],min(1.f,net.load[i]));
         }
     }
+    vector<float> recurring;
+    unsigned blockedCount=0;
+    int reason(const Agent &a)const{
+        if(a.disabled)return 5;
+        if(a.step==Parked)return 9;
+        if(a.step==Entering||a.step==Leaving)return 10;
+        if(a.step==Done||a.route.empty())return 8;
+        if(a.previous>=0)return 6;
+        if(a.speed>.15f)return 0;
+        if(a.delayCause==11)return 11;
+        if(a.next()>=0&&net.lanes[a.next()].closed)return 4;
+        if(a.delayCause==2)return 2;
+        if(a.wait>20&&a.searches&&size_t(a.goal.track)<net.lanes.size()&&net.lanes[a.goal.track].closed)return 8;
+        if(a.wait>30&&a.delayCause==3)return 7;
+        if(a.wait>20&&a.searches&&a.delayCause==4)return 11;
+        return a.delayCause>0&&a.delayCause<=11?a.delayCause:1;
+    }
+    const char *status(const Agent &a)const{
+        static const char *names[]={"В движении","Очередь","Ждёт сигнала или спецтехнику","Пропускает пересекающий поток","Полоса перекрыта","ДТП или поломка","Перестроение","Возможная взаимная блокировка","Цель недоступна","На стоянке","Манёвр у здания","Маршрут заблокирован"};
+        return names[reason(a)];
+    }
     void step(const Surface &s,float dt,V eye,bool processQueue=true){
         time+=dt;routeBudget=4;index();
+        if(int(time/2)!=int((time-dt)/2)){
+            recurring.resize(net.byEdge.size());blockedCount=0;
+            for(float &n:recurring)n*=.91f;
+            for(auto &v:agents)if(!v.foot&&v.step==Travel&&v.wait>=8&&reason(v)!=2){
+                auto &value=recurring[net.lanes[v.track()].edge];
+                value=min(1.f,value+.18f);++blockedCount;
+            }
+        }
         for(auto &node:net.nodes)if(node.signal)node.adapt(time,night,adaptive,priorityLights);
         if(processQueue&&!reroute.empty())rerouteOne();
         size_t n=agents.size();

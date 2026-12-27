@@ -248,6 +248,18 @@
         engine->aimBuilding(*q);
         [self updatePlacement];
     }else if(engine->trafficMap){
+        auto &sim=engine->trafficSim;
+        float pickRange=std::clamp(engine->camera.distance*.018f,3.f,15.f);
+        const ca::traffic::Agent *car=nullptr;
+        for(auto &a:sim.agents)if(!a.foot&&a.step!=ca::traffic::Done&&!a.route.empty()){
+            float delta=ca::road::flat(a.p-*q);if(delta<pickRange){car=&a;pickRange=delta;}
+        }
+        if(car){
+            NSString *info=[NSString stringWithFormat:@"%@\nСкорость %.1f км/ч · ожидание %.1f с\nПолоса %d → %d · этап %zu из %zu\nПройдено %.0f м · поисков объезда %u",CAString(sim.status(*car)),car->speed*3.6,car->wait,car->track()+1,car->next()+1,car->hop+1,car->route.size(),car->travelled,car->searches];
+            UIAlertController *card=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Автомобиль №%u",car->id] message:info preferredStyle:UIAlertControllerStyleAlert];
+            [card addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:card animated:YES completion:nil];return;
+        }
         auto &g=engine->editor.graph;int index=-1;float best=std::clamp(engine->camera.distance*.032f,8.f,32.f);
         for(int i=0;i<int(g.nodes.size());i++){
             float d=ca::road::flat(*q-g.nodes[i].p);

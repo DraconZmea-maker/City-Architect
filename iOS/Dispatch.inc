@@ -48,7 +48,7 @@
                     if(job==cs::Fight)note([NSString stringWithFormat:@"Запас воды %.2f м³",u.water]);
                     if(a){
                         float dist=s.remaining(*a,w.sim.net);
-                        note([NSString stringWithFormat:@"%.0f, %.0f → %.0f, %.0f   ·   %.0f м   ·   ≈ %.0f мин   ·   %@",a->p.x,a->p.z,a->pullOff.x,a->pullOff.z,dist,2*dist/std::max(2.f,a->speed),a->wait>1?(@[@"Остановка",@"Очередь",@"Сигнал",@"Занят узел",@"Перекрытие"])[a->delayCause]:@""]);
+                        note([NSString stringWithFormat:@"%.0f, %.0f → %.0f, %.0f   ·   %.0f м   ·   ≈ %.0f мин   ·   %@",a->p.x,a->p.z,a->pullOff.x,a->pullOff.z,dist,2*dist/std::max(2.f,a->speed),str(w.sim.status(*a))]);
                         act([NSString stringWithFormat:@"Маршрут и камера · пересчётов %u",a->searches],3000000+u.id);
                     }
                     if(dispatchTarget&&(available(u)||s.canRelease(u)))act(@"Назначить на выбранный вызов",4000000+u.id);

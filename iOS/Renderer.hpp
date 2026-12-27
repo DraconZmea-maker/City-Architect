@@ -190,7 +190,7 @@ class Renderer {
         u.vp=depthOnly?u.lightVP:camera.projection();
         bool xray=editing&&!mirrored&&!depthOnly&&(editor.underground||editor.level<0);
         u.eye=vec(camera.eye,xray?-1.f:1.f);u.right=vec(camera.right*camera.tx,0);
-        u.up=vec(camera.up*camera.ty,(industry.layer==1||utility::groundLayer(networks.layer))?growth.transparency*.01f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
+        u.up=vec(camera.up*camera.ty,(showTerrain()||industry.layer==1||utility::groundLayer(networks.layer))?growth.transparency*.01f:0.f);u.forward=vec(camera.forward,showGrid&&!mirrored?1.f:0.f);
         u.params.y=mirrored?-1:1;
         [e setVertexBytes:&u length:sizeof(u) atIndex:1];
         if(!depthOnly){
@@ -243,7 +243,7 @@ class Renderer {
                 if(b.junction&&net.junctionMap.count(b.ident))status[1]=min(1.f,net.nodes[net.junctionMap.at(b.ident)].waiting/6.f);
                 if(!b.junction&&net.lookup.count(b.ident)){
                     auto i=net.lookup.at(b.ident);
-                    status[1]=trafficMap?net.heat[i]:i<int(industry.freightHeat.size())?industry.freightHeat[i]:0;
+                    status[1]=trafficMap?(stopMap?(i<int(trafficSim.recurring.size())?trafficSim.recurring[i]:0):net.heat[i]):i<int(industry.freightHeat.size())?industry.freightHeat[i]:0;
                 }
                 [e setFragmentBytes:status length:sizeof(status) atIndex:3];
             }
@@ -284,6 +284,7 @@ public:
     void resetDisplay(){
         earth.clear();roadGrade.clear();grading=false;land.upload(dev,surface.land);water.upload(dev,surface.water);backlog=0;
         gallery=zoning=trafficMap=false;placement={};draftLine={};survey.clear();
+        backlog=simulated=0;stopMap=false;terrainOverlay=growth.layer>=50?growth.layer:0;
         blocks.loaded.clear();parcels={};streets.clear();resourceDay=overlayMinute=-1;
         rebuildStreets(true);updatePortals();reloadForest();
     }
@@ -305,11 +306,13 @@ public:
     const auto &visibleUnits()const{return actors.visibleUnits;}
     civic::World civicWorld(){return {population,district,trafficSim,economy,industry,editor.graph};}
     array<uint8_t,1024> distribution{};
+    int terrainOverlay=0;
+    bool showTerrain()const{return terrainOverlay>=50&&industry.layer!=1&&!utility::groundLayer(networks.layer);}
     int resourceDay=-1,resourceKind=-1;
     const auto &visibleFreight()const{return actors.visibleTrucks;}
     money::Economy economy;
     city::Placement placement;
-    bool gallery=false,trafficMap=false;
+    bool gallery=false,trafficMap=false,stopMap=false;
     float galleryYaw=2.62f,galleryScale=1;
     void refreshPreview(){
         city::Kit kit;
@@ -513,7 +516,7 @@ public:
         district.advance(zones,float(elapsed));
         trafficSim.updatePorts(editor.graph,zones,district);
         clock.elapsed+=dt;
-        clock.hour=fmod((population.hour()+population.carry+elapsed*2)/60.,24.);
+        clock.hour=population.solarHour(elapsed);
         if(response.follow&&response.units.count(response.follow)){
             if(auto *a=civicWorld().agent(response.units.at(response.follow).agent)){target.x=a->p.x;target.z=a->p.z;}
             else response.follow=0;
@@ -548,8 +551,20 @@ public:
             if(economy.begun)growth.tick(civicWorld(),surface,networks,response,f.eye);
             remaining-=batch;
         }while(remaining>1e-8);
+        clock.hour=population.solarHour();
         trafficSim.showUnits=response.visible;trafficSim.unitAnimations=response.animations;
         industry.visual(economy,district,trafficSim,population.minute);
+        if(showTerrain()&&resourceDay!=population.minute/30){
+            resourceDay=population.minute/30;
+            for(int i=0;i<1024;i++){
+                auto p=trade::Resources::center(i);float h=surface.ground(p.x,p.z);
+                float dx=surface.ground(p.x+4,p.z)-surface.ground(p.x-4,p.z);
+                float dz=surface.ground(p.x,p.z+4)-surface.ground(p.x,p.z-4);
+                float slope=hypotf(dx,dz)/8;
+                float value=terrainOverlay==50?h/400:terrainOverlay==51?slope:(h>.35f?1-slope/.30f:0);
+                distribution[i]=uint8_t(1+254*clamp(value,0.f,1.f));
+            }
+        }
         if(industry.layer==1&&(resourceDay!=population.minute/30||resourceKind!=industry.resource)){
             resourceDay=population.minute/30;resourceKind=industry.resource;
             for(int i=0;i<1024;i++){

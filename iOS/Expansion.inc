@@ -84,6 +84,7 @@
         if(kind==0)self->cityQuery=s;
         if(kind==3&&s.length&&self->engine->economy.council.areas.count(index))self->engine->economy.council.areas.at(index).name=s.UTF8String;
         if(kind==4){self->personQuery=s;self->rosterOffset=0;}
+        if(kind==7)self->layerQuery=s;
         if(kind==5)self->sectionQuery=s;
         if(kind==6){self->riftQuery=s;self->riftStart=0;}
         if(kind==1)self->engine->draftLine.name=s.UTF8String;
@@ -96,6 +97,7 @@
     auto &x=engine->growth;auto &u=engine->networks;auto &t=engine->industry;auto &d=engine->response;
     engine->economy.layer=u.layer=d.layer=t.layer=0;engine->overlayMinute=u.painted=d.painted=t.visualMinute=engine->resourceDay=-1;
     engine->economy.paint(engine->population,engine->district);x.layer=n;
+    if(n>=50||!n)engine->terrainOverlay=n;
     if(n==35){[self closeFinance];x.layer=0;[self toggleZones];return;}
     if((n>=1&&n<=5)||(n>=36&&n<=38)){
         int resource[]={0,0,2,4,3,1};t.layer=1;t.resource=n>35?n-31:resource[n];
@@ -106,8 +108,10 @@
     if(n>=22&&n<=26){int ids[]={9,1,2,3,5};d.layer=ids[n-22];}
     if(n==28)d.layer=11;if(n==32)engine->economy.layer=3;
     if(n==39)u.layer=13;
+    if(t.layer==1||ca::utility::groundLayer(u.layer))engine->terrainOverlay=0;
     u.inspected=0;u.inspection.clear();layerText.hidden=n==0;
-    layerText.text=[NSString stringWithFormat:@"%@\n%@",CAString(ca::metro::layers[n]),(t.layer==1||ca::utility::groundLayer(u.layer))?@"Жёлтый · высокая концентрация":n==7||n==8?@"Длина стрелки · сила ветра":@"Красный · низко     Зелёный · высоко"];
+    layerText.text=[NSString stringWithFormat:@"%@\n%@",CAString(ca::metro::layers[n]),n==50?@"Высота · 0–400 м":n==51?@"Уклон · 0–100%":n==52?@"Жёлтый · ровная суша":(t.layer==1||ca::utility::groundLayer(u.layer))?@"Жёлтый · высокая концентрация":n==7||n==8?@"Длина стрелки · сила ветра":@"Красный · низко     Зелёный · высоко"];
+    if(n<50&&engine->showTerrain())layerText.text=[NSString stringWithFormat:@"%@ + %@",CAString(ca::metro::layers[n]),CAString(ca::metro::layers[engine->terrainOverlay])];
     [self closeFinance];
 }
 -(void)cityAction:(UIButton*)sender{
@@ -134,7 +138,21 @@
     }
     if(k>=65&&k<=92){
         if(k==91)weather.lockedSeason=(weather.lockedSeason+2)%5-1;
-        if(k==92)weather.lockedTemp=weather.lockedTemp==99?-40:weather.lockedTemp>=45?99:weather.lockedTemp+5;
+        if(k==92){
+            UIAlertController *form=[UIAlertController alertControllerWithTitle:@"Температура воздуха" message:@"Ручная установка от −50 до +55 °C" preferredStyle:UIAlertControllerStyleAlert];
+            [form addTextFieldWithConfigurationHandler:^(UITextField *field){
+                field.text=[NSString stringWithFormat:@"%.0f",self->engine->climate.now.temp];field.keyboardType=UIKeyboardTypeNumbersAndPunctuation;
+            }];
+            UITextField *field=form.textFields.firstObject;
+            for(int i=0;i<2;i++)[form addAction:[UIAlertAction actionWithTitle:i?@"Вернуться к климатической норме":@"Установить вручную" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+                auto &m=self->engine->climate;
+                NSScanner *scanner=[NSScanner scannerWithString:field.text?:@""];int temp=0;
+                if(!i&&(![scanner scanInt:&temp]||!scanner.isAtEnd||temp< -50||temp>55)){[self projectNotice:@"Нужно целое число от −50 до +55"];return;}
+                m.lockedTemp=i?99:temp;m.last=-1;m.now=m.forecast(self->engine->population.minute);[self showFinance];
+            }]];
+            [form addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:form animated:YES completion:nil];return;
+        }
         if(k==65)weather.changing=!weather.changing;
         if(k==66)weather.forceSky=(weather.forceSky+2)%17-1;
         if(k==67)weather.seasonDays=weather.seasonDays==0?7:weather.seasonDays==7?14:weather.seasonDays==14?30:0;
@@ -233,6 +251,9 @@
         w.e.tune(w.sim);
     }
     else switch(k){
+        case 93:[self cityInput:7 index:0];return;
+        case 94:riftCategory=(riftCategory+1)%11;riftStart=0;break;
+        case 95:[self closeFinance];[self openFlow];engine->stopMap=true;return;
         case 59:[self reliefMenu];return;
         case 60:[self signalTool];return;
         case 61:case 62:case 63:case 64:{

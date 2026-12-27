@@ -4,8 +4,7 @@
     difficulty.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;difficulty.selectedSegmentIndex=1;
     [difficulty setTitleTextAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
     difficulty.accessibilityLabel=@"Сложность экономики";
-    place(menu,difficulty,12,128,278,32);
-    place(menu,label(@"5 млн ₽       1 млн ₽       500 тыс. ₽      ∞",12,UIFontWeightBold,mint()),23,161,258,20);
+    difficulty.enabled=YES;
     financeButton=[UIButton buttonWithType:UIButtonTypeCustom];
     [financeButton addTarget:self action:@selector(openTreasury) forControlEvents:UIControlEventTouchUpInside];
     financeButton.backgroundColor=ink();financeButton.layer.cornerRadius=15;
@@ -251,9 +250,13 @@
             ratio.progress=float(m.revenue)/float(m.revenue+m.expense);
             place(financeBody,ratio,12,y+4,592,6);y+=15;note(@"Доходы • зелёный     Расходы • оранжевый");
         }
-        if(!e.points.empty()){
-            int n=std::min(30,int(e.points.size()));long long trend=0;
-            for(int i=0;i<n;i++)trend+=e.points[e.points.size()-i-1].net+e.points[e.points.size()-i-1].construction;
+        int completed=0;long long trend=0;
+        for(auto it=e.points.rbegin();it!=e.points.rend()&&completed<30;++it){
+            if(it->day>=e.day())continue;
+            trend+=it->net+it->construction;++completed;
+        }
+        if(completed){
+            int n=completed;
             rub(@"Прогноз казны через 7 дней",e.cash+7*trend/n);
             rub(@"Прогноз казны через 30 дней",e.cash+30*trend/n);
             note([NSString stringWithFormat:@"Прогноз по среднему результату за %d дн. Без новой стройки и займов.",n]);

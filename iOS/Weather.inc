@@ -9,6 +9,7 @@
                 if(x.transit.groundSea)note(@"Выход судов из порта приостановлен.");
                 btn(@"Гражданская оборона",1053,12,292);btn(@"Зимние службы",1054,310,298);y+=46;
                 full(met.lockedSeason<0?@"Сезон · автоматически":[NSString stringWithFormat:@"Сезон · %@",str(ex::seasons[met.lockedSeason])],91);
+                row(@"Климат",str(met.zones[met.profile]));
                 full(met.lockedTemp==99?@"Температура · автоматически":[NSString stringWithFormat:@"Температура · %d °C",met.lockedTemp],92);
                 {
                     full(met.changing?@"Сезоны включены":@"Сезоны отключены",65);

@@ -65,6 +65,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     NSMutableArray<NSNumber*> *recentIDs,*starIDs,*cityKeys;
     NSMutableArray<UIButton*> *pins;
     double pinTime;
+    NSString *layerQuery,*settingQuery;
+    int riftCategory;
+    float preferences[12];
+    long long startFunds;
     UIView *regionPanel;ca::Region chosenRegion;CGFloat regionScroll;
     UIView *surveyBar;
     UILabel *surveyCaption;
@@ -233,13 +237,20 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     menu=plate();[self.view addSubview:menu];
     UIImageView *art=[[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon60@3x.png"]];
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
-    place(menu,art,22,21,46,46);
-    place(menu,label(@"CITY  ARCHITECT",21,UIFontWeightHeavy,cloud()),81,19,203,30);
-    place(menu,label(@"ВЕРСИЯ   0.17",11,UIFontWeightBold,mint()),82,48,192,18);
-    place(menu,[self button:@"Новый город · Выбор карты" symbol:@"map.fill" action:@selector(newProject) primary:NO],22,79,258,44);
-    place(menu,[self button:@"Продолжить" symbol:@"play.fill" action:@selector(continueProject) primary:YES],22,188,258,40);
-    place(menu,[self button:@"Мои города" symbol:@"building.2.fill" action:@selector(myCities) primary:NO],22,232,258,40);
-    place(menu,[self button:@"Настройки" symbol:@"slider.horizontal.3" action:@selector(openSettings) primary:NO],22,276,258,40);
+    place(menu,art,18,16,54,54);
+    place(menu,label(@"CITY  ARCHITECT",23,UIFontWeightHeavy,cloud()),85,14,268,32);
+    place(menu,label(@"0.18    /    ГОРОДСКОЙ СИМУЛЯТОР",12,UIFontWeightBold,mint()),86,45,315,21);
+    NSArray *titles=@[@"Продолжить",@"Мои города",@"Новый город",@"Выбор карты",@"Генератор карт",@"Настройки"];
+    NSArray *icons=@[@"play.fill",@"building.2",@"plus",@"map",@"mountain.2",@"gearshape"];
+    SEL actions[]={@selector(continueProject),@selector(myCities),@selector(newProject),@selector(newProject),@selector(startGenerator),@selector(openSettings)};
+    for(int j=0;j<6;j++)place(menu,[self button:titles[j] symbol:icons[j] action:actions[j] primary:j==0],16+201*(j%2),83+54*(j/2),194,48);
+    place(menu,[self button:@"Об игре" symbol:@"info.circle" action:@selector(aboutCity) primary:NO],16,251,395,45);
+    menu.alpha=0;[UIView animateWithDuration:.32 animations:^{self->menu.alpha=1;}];
+}
+-(void)aboutCity{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"City Architect · 0.18" message:@"Автономный градостроительный симулятор. Начните с дороги и жилых зон. Проверьте доступность воды, электричества и рабочих мест в разделе информационных карт." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 -(void)buildHUD {
     hud=[UIView new];hud.userInteractionEnabled=NO;[self.view addSubview:hud];
@@ -315,10 +326,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     if(!CGSizeEqualToSize(canvas.drawableSize,size))canvas.drawableSize=size;
     CGRect s=UIEdgeInsetsInsetRect(b,self.view.safeAreaInsets);
     CGFloat x=s.origin.x+12,y=s.origin.y+10,r=CGRectGetMaxX(s)-12,bot=CGRectGetMaxY(s)-6;
-    menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-166,302,332);
+    menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-156,427,312);
     financeShade.frame=b;
-    CGFloat fit=MIN(1.,MIN((s.size.width-8)/640.,(s.size.height-6)/324.));
+    CGFloat fit=MIN(.82+.32*preferences[6],MIN((s.size.width-8)/640.,(s.size.height-6)/324.));
     financePanel.bounds=CGRectMake(0,0,640,324);financePanel.center=CGPointMake(CGRectGetMidX(s),CGRectGetMidY(s));
+    financePanel.alpha=.62+.38*preferences[7];lifePanel.alpha=.62+.38*preferences[8];
     financePanel.transform=CGAffineTransformMakeScale(fit,fit);
     financeButton.frame=CGRectMake(x,y+60,202,53);
     cityMenu.frame=CGRectMake(x+207,y+60,114,49);
@@ -367,7 +379,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)start{
     auto &e=engine->economy;
     if(!e.begun){
-        e.begin(ca::money::Difficulty(difficulty.selectedSegmentIndex));engine->growth.attach(engine->civicWorld());
+        e.begin(ca::money::Difficulty(difficulty.selectedSegmentIndex));
+        if(startFunds&&!e.unlimited())e.cash=e.initial=startFunds;
+        startFunds=0;engine->growth.attach(engine->civicWorld());
         e.attach(engine->population,engine->district);difficulty.enabled=NO;
         auto &world=*engine;
         world.industry.attach(world.surface,world.population,world.district);
@@ -412,8 +426,11 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)setCityHour:(double)hour{
     auto &p=engine->population;
     int minute=std::clamp(int(hour*60),0,1439);
-    p.minute=p.day()*1440+minute;p.carry=0;
-    engine->clock.hour=minute/60.;
+    p.setTime(minute);
+    engine->backlog=0;
+    engine->clock.hour=p.solarHour();
+    engine->climate.now=engine->climate.forecast(p.minute);
+    engine->growth.temperature=int(roundf(engine->climate.now.temp));
     engine->climate.last=-1;
 }
 -(void)nextTime{[self setCityHour:fmod(floor(engine->clock.hour/6+1)*6,24.)];}
@@ -437,20 +454,20 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 -(void)move:(UIPanGestureRecognizer*)g{
     followTruck=followUnit=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(engine->gallery){engine->galleryYaw-=p.x*.013f;return;}
-    if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity,p.y*sensitivity,canvas.bounds.size.height);
+    if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity*(.3+1.4*preferences[9]),p.y*sensitivity*(.3+1.4*preferences[9]),canvas.bounds.size.height);
 }
 -(void)tilt:(UIPanGestureRecognizer*)g{
     if(engine->gallery)return;
     followTruck=followUnit=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
-    if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity;engine->target.limit();}
+    if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity*(.3+1.4*preferences[11]);engine->target.limit();}
 }
 -(void)zoom:(UIPinchGestureRecognizer*)g{
     if(engine->gallery){engine->galleryScale=std::clamp(engine->galleryScale/float(g.scale),.42f,2.5f);g.scale=1;return;}
-    engine->target.distance/=powf(fmaxf(.1f,g.scale),sensitivity);engine->target.limit();g.scale=1;
+    engine->target.distance/=powf(fmaxf(.1f,g.scale),sensitivity*(.3+1.4*preferences[10]));engine->target.limit();g.scale=1;
 }
 -(void)turn:(UIRotationGestureRecognizer*)g{
     if(engine->gallery){engine->galleryYaw+=g.rotation;g.rotation=0;return;}
-    engine->target.yaw+=g.rotation*sensitivity;g.rotation=0;}
+    engine->target.yaw+=g.rotation*sensitivity*(.3+1.4*preferences[11]);g.rotation=0;}
 -(void)doubleTap:(UITapGestureRecognizer*)g{
     if(photoMode){
         for(UIView *v in hiddenViews)v.hidden=NO;
@@ -515,6 +532,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         auto &network=engine->networks;
         if(network.inspected&&network.layer==2+network.inspectedChannel*2)
             layerText.text=CAString(network.diagnosis.c_str());
+        if(engine->clock.running&&!inMenu&&financePanel.hidden){
+            double actual=engine->simulated/(now-measureStart);
+            int wanted=engine->population.speed;
+            UIButtonConfiguration *speed=speedButton.configuration;
+            speed.title=actual<wanted*.9?[NSString stringWithFormat:@"×%d/%.1f",wanted,actual]:[NSString stringWithFormat:@"×%d",wanted];
+            speedButton.configuration=speed;
+        }
         fpsText.text=[NSString stringWithFormat:@"%.0f FPS ×%.1f",frames/(now-measureStart),engine->simulated/(now-measureStart)];engine->simulated=0;
         measureStart=now;frames=0;
     }

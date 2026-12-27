@@ -27,6 +27,7 @@ struct CityRenderer {
         return z>=-r&&fabsf(dot(d,f.right))<=z*f.tx+r*(1+f.tx)&&fabsf(dot(d,f.up))<=z*f.ty+r*(1+f.ty);
     }
     void sync(District &district,const CameraFrame &camera,id<MTLDevice> dev){
+        bool firstFrame=loaded.empty();
         for(int key:district.dirty){
             auto &b=loaded[key];float lo=1e6f,hi=-1e6f;
             for(auto idKey:district.tiles[key]){
@@ -36,18 +37,19 @@ struct CityRenderer {
             if(hi<lo){loaded.erase(key);continue;}
             b.center={float(key%32*128-1984),.5f*(hi+lo),float(key/32*128-1984)};
             b.radius=hypotf(121,.5f*(hi-lo));
-            b.lod=-1;b.buffer=nil;
+            b.lod=-1; // Keep the last valid mesh until its replacement is uploaded.
         }
         district.dirty.clear();
         vector<pair<float,int>> rebuild;
         for(auto &item:loaded){
             Batch &b=item.second;float distance=road::len(camera.eye-b.center)/detail;
-            if(!visible(b,camera)&&distance>620)continue;
+            bool inView=visible(b,camera);
+            if(!inView&&distance>620)continue;
             int lod=distance<(b.lod==0?270:230)?0:distance<(b.lod==1?660:580)?1:2;
-            if(b.lod!=lod)rebuild.emplace_back(distance+(b.buffer?800:0),item.first);
+            if(b.lod!=lod)rebuild.emplace_back(distance+(inView?0:10000)+(b.buffer?4000:0),item.first);
         }
         sort(rebuild.begin(),rebuild.end());
-        int budget=6;
+        int budget=firstFrame?24:8;
         for(auto pair:rebuild){
             if(!budget--)break;
             auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center)/detail;
@@ -66,7 +68,7 @@ struct CityRenderer {
                 for(int i=0;i<ShapeCount;i++)for(size_t j=first[i];j<kit.parts[i].size();j++)
                     kit.parts[i][j].tint=vec(shade,19);
             }
-            NSUInteger bytes=kit.count()*sizeof(Part);if(!bytes)continue;
+            NSUInteger bytes=kit.count()*sizeof(Part);if(!bytes){b.buffer=nil;b.lod=target;continue;}
             id<MTLBuffer> buf=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
             if(!buf)continue;
             auto *destination=static_cast<Part *>(buf.contents);

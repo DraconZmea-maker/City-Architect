@@ -171,8 +171,12 @@
 }
 -(void)ambientAudio{
     auto &s=engine->response;float level[12]={};
-    auto point=engine->camera.frame(engine->surface,2).eye;
-    auto source=[&](int i,ca::V pos){level[i]=std::max(level[i],1.f-ca::road::len(pos-point)/310.f);};
+    auto listener=engine->camera.frame(engine->surface,2);
+    float pan[12]={};
+    auto source=[&](int i,ca::V pos){
+        auto delta=pos-listener.eye;float distance=ca::road::len(delta),gain=1.f-distance/310.f;
+        if(gain>level[i]){level[i]=gain;pan[i]=std::clamp(ca::dot(delta,listener.right)/std::max(distance,1.f),-1.f,1.f);}
+    };
     if(engine->clock.running&&engine->population.speed&&!inMenu){
         auto &weather=engine->climate;auto &sky=weather.now;
         level[6]=sky.snow()?0:sky.rain*.43f;level[7]=sky.windSpeed*.016f;
@@ -183,7 +187,7 @@
             if(a.special>=32){source(10,a.p);continue;}
             if(a.urgent)source(a.special<5?0:a.special<9?1:2,a.p);
             else if(!a.standby)source(4,a.p);
-        }
+        }else if(!a.foot&&a.speed>1&&a.step==ca::traffic::Travel)source(4,a.p);
         for(auto &it:s.calls){
             if(it.second.fire>0)source(5,it.second.pos);
             if(it.second.type==ca::civic::Repair&&it.second.arrived)source(3,it.second.pos);
@@ -191,8 +195,10 @@
     }
     for(int i=0;i<12;++i){
         float gain=level[i]*(i<3?s.volume:s.sounds)*.01f;
+        const int channel[]={4,4,4,4,1,4,3,2,3,5,1,3};
+        gain*=preferences[0]*preferences[channel[i]];
         if(gain<=0){if(tones[i].playing)[tones[i] pause];continue;}
         if(!tones[i])tones[i]=[self tone:i];
-        tones[i].volume=gain;if(!tones[i].playing)[tones[i] play];
+        tones[i].pan=pan[i];tones[i].volume=gain;if(!tones[i].playing)[tones[i] play];
     }
 }

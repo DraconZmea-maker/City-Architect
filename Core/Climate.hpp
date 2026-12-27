@@ -55,6 +55,18 @@ struct Climate {
     long long signalCost=0;
     map<Key,int> beds;
     int lockedSeason=-1,lockedTemp=99,climateOffset=0;
+    int profile=0;
+    float altitude=0;
+    static constexpr const char *zones[]={"Умеренный","Континентальный","Морской","Северный","Горный","Тропический","Засушливый","Пустынный"};
+    void configure(const Surface &s){
+        const int profiles[]={0,3,4,1,2,2,5,7,4,2};
+        auto &r=s.region;
+        profile=r.kind<10?profiles[r.kind]:r.temperature>16?7:r.temperature>9?5:r.temperature< -8?3:r.mountains>75?4:r.woods<40?6:0;
+        climateOffset=r.temperature;
+        double sum=0;int count=0;
+        for(int i=8;i<512;i+=16)for(int j=8;j<512;j+=16)if(s.at(i,j)>0){sum+=s.at(i,j);++count;}
+        altitude=float(sum/max(1,count));
+    }
     float phase(int minute)const{
         if(lockedSeason>=0)return lockedSeason*.25f+.04f;
         if(!changing)return .285f;
@@ -71,7 +83,11 @@ struct Climate {
         q.daylight=12-4*cosf(2*pi*(ph+.027f));
         q.season=int(floorf(ph*4+.34f))%4;
         unsigned r=scramble(seed+minute/360);
-        q.temp=7+climateOffset+16*summer+4*daily+int((r>>12)%9)-4;
+        constexpr float amplitude[]={15,19,9,16,13,3,14,12};
+        constexpr float diurnal[]={4,5,3,3,4,3,7,9};
+        float anomaly=6*(noise(minute/2880.f,float(seed%103))-.5f);
+        q.temp=8+climateOffset+amplitude[profile]*summer+diurnal[profile]*daily+anomaly-.0065f*altitude;
+        if(profile==0&&q.season==2)q.temp=max(9.f,q.temp);
         int k=r%100;
         q.sky=k<25?Clear:k<47?Partly:k<62?Cloudy:k<70?Drizzle:k<79?Rain:k<83?HeavyRain:k<85?Downpour:
             k<88?Thunder:k<92?Fog:k<94?Hail:Windy;
@@ -87,10 +103,10 @@ struct Climate {
         }
         constexpr float precip[]={0,0,0,.12f,.33f,.62f,.95f,.84f,0,.32f,.78f,1,.69f,0,0,0};
         q.rain=precip[q.sky];
-        if(q.sky>=Snow&&q.sky<=Blizzard)q.temp=min(-1.f,q.temp);
-        if(q.sky==Hot)q.temp=max(32.f,q.temp+7);
-        if(q.sky==Frost)q.temp=min(-3.f,q.temp-4);
-        if(event.type==Freeze&&minute<event.end)q.temp=min(-25.f,q.temp);
+        if((forced>=0||live(minute))&&q.sky>=Snow&&q.sky<=Blizzard)q.temp=min(-1.f,q.temp);
+        if(q.sky==Hot)q.temp=forced==Hot||event.type==Heatwave?max(32.f,q.temp+7):q.temp+2*smooth(22,26,q.temp);
+        if(q.sky==Frost&&(forced>=0||live(minute)))q.temp=min(-3.f,q.temp-4);
+        if(event.type==Freeze&&minute>=event.start&&minute<event.end)q.temp=min(-25.f,q.temp);
         q.cloud=q.sky==Clear||q.sky==Hot?.06f:q.sky==Partly||q.sky==Frost?.38f:q.rain>0?.94f:.82f;
         q.windSpeed=2+(r>>9)%8+q.rain*5;
         if(q.sky==Windy||q.sky==Blizzard||q.sky==Thunder)q.windSpeed+=13;

@@ -78,12 +78,12 @@ struct State {
         clock=e.clock;target=e.target;climate=e.climate;
     }
     template<class E> void apply(E &e){
-        e.surface=Surface(region);e.surface.deform(patch);climate.climateOffset=region.temperature;
+        e.surface=Surface(region);e.surface.deform(patch);climate.configure(e.surface);climate.now=climate.forecast(population.minute);
         for(auto &edge:graph.edges)road::Graph::serial(std::max(edge.uid,edge.origin));
         e.editor={};e.editor.graph=std::move(graph);e.zones=std::move(zones);e.district=std::move(district);
         e.trafficSim=std::move(trafficSim);e.population=std::move(population);e.industry=std::move(industry);
         e.networks=std::move(networks);e.response=std::move(response);e.growth=std::move(growth);
-        e.economy=std::move(economy);e.target=e.camera=target;e.clock=clock;e.climate=std::move(climate);e.networks.surface=&e.surface;e.editor.services=e.networks.autoMask;e.clock.hour=(e.population.hour()+e.population.carry)/60.;
+        e.economy=std::move(economy);e.target=e.camera=target;e.clock=clock;e.climate=std::move(climate);e.networks.surface=&e.surface;e.editor.services=e.networks.autoMask;e.clock.hour=e.population.solarHour();
         e.growth.transit.surface=&e.surface;
         if(e.economy.begun){
             e.economy.attach(e.population,e.district);e.industry.attach(e.surface,e.population,e.district);
@@ -130,13 +130,17 @@ struct State {
         }
         for(auto &e:graph.edges)if(size_t(e.type)>=std::size(road::types)||e.path.size()<2||
             size_t(e.from)>=graph.nodes.size()||size_t(e.to)>=graph.nodes.size())return false;
-        for(auto &n:graph.nodes)for(auto i:n.edges)if(size_t(i)>=graph.edges.size())return false;
+        for(size_t j=0;j<graph.nodes.size();++j)for(int i:graph.nodes[j].edges){
+            if(size_t(i)>=graph.edges.size())return false;
+            auto &edge=graph.edges[i];if(size_t(edge.from)!=j&&size_t(edge.to)!=j)return false;
+        }
         for(auto &kv:net.lookup)if(size_t(kv.second)>=graph.edges.size())return false;
         for(auto &edge:net.byEdge)for(int i:edge)if(size_t(i)>=net.lanes.size())return false;
         for(auto &l:net.lanes){
             if(l.p.size()!=l.ds.size()||l.p.empty())return false;
             if(size_t(l.from)>=net.nodes.size()||size_t(l.to)>=net.nodes.size()||size_t(l.edge)>=graph.edges.size()||unsigned(l.phase)>1)return false;
-            for(auto i:l.next)if(size_t(i)>=net.lanes.size())return false;
+            for(auto i:l.next)if(size_t(i)>=net.lanes.size()||net.lanes[i].from!=l.to||net.lanes[i].foot!=l.foot)return false;
+            for(auto i:l.adjacent)if(size_t(i)>=net.lanes.size()||net.lanes[i].edge!=l.edge)return false;
         }
         for(auto &v:trafficSim.agents){
             if(unsigned(v.step)>traffic::Done||v.previous>=int(net.lanes.size())||v.contraflow>=int(net.lanes.size()))return false;
@@ -157,11 +161,11 @@ inline uint32_t checksum(const uint8_t *data,size_t n){
 }
 inline Bytes encode(State &s){
     require(s.valid());Archive a;a.out.resize(16);s.visit(a);
-    memcpy(a.out.data(),"CA17",4);uint64_t size=a.out.size();uint32_t crc=checksum(a.out.data()+16,size-16);
+    memcpy(a.out.data(),"CA18",4);uint64_t size=a.out.size();uint32_t crc=checksum(a.out.data()+16,size-16);
     memcpy(a.out.data()+4,&size,8);memcpy(a.out.data()+12,&crc,4);return std::move(a.out);
 }
 inline bool intact(const void *p,size_t n){
-    if(n<16||!p||(memcmp(p,"CA16",4)&&memcmp(p,"CA17",4)))return false;
+    if(n<16||!p||(memcmp(p,"CA16",4)&&memcmp(p,"CA17",4)&&memcmp(p,"CA18",4)))return false;
     auto b=(const uint8_t*)p;uint64_t size;uint32_t crc;
     memcpy(&size,b+4,8);memcpy(&crc,b+12,4);return size==n&&crc==checksum(b+16,n-16);
 }
@@ -169,7 +173,19 @@ inline std::unique_ptr<State> decode(const void *p,size_t n){
     try{
         if(!intact(p,n))return {};
         Archive a;a.input=(const uint8_t*)p+16;a.left=n-16;
-        auto s=std::make_unique<State>();s->visit(a,!memcmp(p,"CA16",4));require(!a.left&&s->valid());return s;
+        auto s=std::make_unique<State>();s->visit(a,!memcmp(p,"CA16",4));require(!a.left&&s->valid());
+        if(!memcmp(p,"CA17",4)&&s->climate.lockedTemp==-40&&s->region.temperature>=-5&&s->climate.forceSky<0)
+            s->climate.lockedTemp=99;
+        // GPU batches belong to the previous scene. The serialized dirty set
+        // only described changes since that scene's last frame.
+        auto &d=s->district;
+        d.tiles.clear();d.dirty.clear();
+        for(const auto &entry:d.lots){
+            int tile=entry.second.tile();
+            d.tiles[tile].insert(entry.first);
+            d.dirty.insert(tile);
+        }
+        return s;
     }catch(const std::exception&){return {};}
 }
 }

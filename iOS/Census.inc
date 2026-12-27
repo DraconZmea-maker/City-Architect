@@ -60,7 +60,7 @@
     lifePage=MAX(0,lifePage+int(sender.tag));lifeScroll.contentOffset=CGPointZero;[self refreshCensus];
 }
 -(void)matchSun{
-    engine->clock.hour=engine->population.hour()/60.;[self refreshCensus];
+    engine->clock.hour=engine->population.solarHour();[self refreshCensus];
 }
 -(NSString*)addressName:(uint64_t)key{
     auto &sites=engine->district.lots;
