@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <mach/mach.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import "Renderer.hpp"
@@ -36,6 +37,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     std::unique_ptr<ca::Renderer> engine;
     MTKView *canvas;
     NSString *projectID,*projectName;
+    ca::PlayTime appTime,allCities,cityTime;
+    double lastPlaySample,nextTimeSave,dayCheck;
+    int realDay,timeWindow,projectPage;
+    bool showPlayTime;
+    NSMutableArray<NSString*> *techLog;
+    double deviceFPS,actualRate;
+    uint64_t footprint;
     double projectSeconds,lastAutosave;
     BOOL writingCity;
     int saveMinutes;
@@ -173,8 +181,12 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     c.contentInsets=NSDirectionalEdgeInsetsMake(3,4,3,4);b.configuration=c;b.titleLabel.numberOfLines=2;b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;
     [b addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];return b;
 }
+#include "PlayTime.inc"
 -(void)viewDidLoad {
     [super viewDidLoad];
+    techLog=[NSMutableArray array];
+    appTime=[self readTime:@"app.time19"];allCities=[self readTime:@"cities.time19"];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pauseTracking:) name:UIApplicationWillResignActiveNotification object:nil];
     fileQueue=dispatch_queue_create("ca.projects",DISPATCH_QUEUE_SERIAL);
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"saveMinutes":@5}];
     saveMinutes=(int)[NSUserDefaults.standardUserDefaults integerForKey:@"saveMinutes"];
@@ -239,7 +251,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,18,16,54,54);
     place(menu,label(@"CITY  ARCHITECT",23,UIFontWeightHeavy,cloud()),85,14,268,32);
-    place(menu,label(@"0.18    /    ГОРОДСКОЙ СИМУЛЯТОР",12,UIFontWeightBold,mint()),86,45,315,21);
+    place(menu,label(@"0.19    /    ГОРОДСКОЙ СИМУЛЯТОР",12,UIFontWeightBold,mint()),86,45,315,21);
     NSArray *titles=@[@"Продолжить",@"Мои города",@"Новый город",@"Выбор карты",@"Генератор карт",@"Настройки"];
     NSArray *icons=@[@"play.fill",@"building.2",@"plus",@"map",@"mountain.2",@"gearshape"];
     SEL actions[]={@selector(continueProject),@selector(myCities),@selector(newProject),@selector(newProject),@selector(startGenerator),@selector(openSettings)};
@@ -248,7 +260,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     menu.alpha=0;[UIView animateWithDuration:.32 animations:^{self->menu.alpha=1;}];
 }
 -(void)aboutCity{
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"City Architect · 0.18" message:@"Автономный градостроительный симулятор. Начните с дороги и жилых зон. Проверьте доступность воды, электричества и рабочих мест в разделе информационных карт." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"City Architect · 0.19" message:@"Автономный градостроительный симулятор. Начните с дороги и жилых зон. Проверьте доступность воды, электричества и рабочих мест в разделе информационных карт." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -499,11 +511,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
         engine->target.x=q.x;engine->target.z=q.z;engine->target.limit();
     }
     if(!inMenu&&!projectShelf){
-        projectSeconds+=dt;
+
         if(saveMinutes>0&&!writingCity&&!engine->gallery&&now-lastAutosave>=60*saveMinutes)[self saveCity];
     }
     bool running=engine->clock.running;
     if(self.presentedViewController||projectShelf||regionPanel||cityTool==15||engine->grading||inMenu||!financePanel.hidden||!settings.hidden||hourSlider.tracking||engine->gallery||!flowSettings.hidden)engine->clock.running=false;
+    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)engine->clock.running=false;
+    [self trackTime:now];
     if(now>nextTone){nextTone=now+.2;[self ambientAudio];}
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!engine->snapshot&&!view.framebufferOnly)view.framebufferOnly=YES;
@@ -514,6 +528,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     else frames++;
     if(now-measureStart>=.5){
         float fps=float(frames/(now-measureStart));
+        if(financePanel.hidden&&!inMenu){deviceFPS=fps;actualRate=engine->simulated/(now-measureStart);}
+        task_vm_info_data_t vm{};mach_msg_type_number_t countVM=TASK_VM_INFO_COUNT;
+        if(task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&vm,&countVM)==KERN_SUCCESS)footprint=vm.phys_footprint;
+        if(engine->missingBatch()>=0)[self recordEvent:[NSString stringWithFormat:@"Не создана модель или буфер квартала %d",engine->takeMissingBatch()]];
         engine->trafficSim.settings.measure(fps);
         if(adaptiveScale&&fps>1){
             float targetRates[]={20,20,26,48,19};

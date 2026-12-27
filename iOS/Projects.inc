@@ -32,9 +32,9 @@
 }
 -(void)storeCity:(NSString*)key title:(NSString*)title{
     if(writingCity||!engine->economy.begun||!key)return;
-    lastAutosave=CACurrentMediaTime();
+    lastAutosave=CACurrentMediaTime();double started=lastAutosave;
     std::shared_ptr<ca::projects::State> city;
-    try{city=std::make_shared<ca::projects::State>();city->capture(*engine);city->played=projectSeconds;}
+    try{city=std::make_shared<ca::projects::State>();city->capture(*engine);city->played=projectSeconds;city->play=cityTime;}
     catch(...){[self projectNotice:@"Не удалось создать снимок города"];return;}
     writingCity=YES;
     BOOL doubleBackup=[NSUserDefaults.standardUserDefaults boolForKey:@"doubleBackup"];
@@ -46,7 +46,7 @@
         engine->snapshot=^(NSData *jpg){[jpg writeToURL:image atomically:YES];};
     }
     auto date=ca::life::calendar(city->population.day());
-    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.18",[self regionNames][city->region.kind],
+    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.19",[self regionNames][city->region.kind],
         int(city->population.activeCount),city->economy.level,city->economy.cash,
         [difficulty titleForSegmentAtIndex:city->economy.mode],date.day,date.month,date.year,int(projectSeconds/3600),int(projectSeconds/60)%60];
     NSDictionary *info=@{@"title":title,@"summary":summary};
@@ -77,7 +77,8 @@
             }catch(...){ok=NO;}
             dispatch_async(dispatch_get_main_queue(),^{
                 self->writingCity=NO;
-                if(ok){[NSUserDefaults.standardUserDefaults setObject:key forKey:@"lastSavedProject"];self->projectID=key;self->projectName=title;}
+                [self recordEvent:[NSString stringWithFormat:@"Запись %@ · %.0f мс",ok?@"завершена":@"не удалась",(CACurrentMediaTime()-started)*1000]];
+                if(ok){self->projectPage=0;[NSUserDefaults.standardUserDefaults setObject:key forKey:@"lastSavedProject"];self->projectID=key;self->projectName=title;}
                 else [self projectNotice:@"Запись не завершена. Проверьте свободное место."];
                 if(self->projectShelf)[self myCities];
                 if(task!=UIBackgroundTaskInvalid)[UIApplication.sharedApplication endBackgroundTask:task];
@@ -99,7 +100,12 @@
     [self closeProjects];[self closeFinance];
     followUnit=followTruck=0;following=editingRoads=zoningUI=NO;cityTool=0;
     state->apply(*engine);engine->resetDisplay();engine->zones.fullUpload=true;
-    projectID=key;projectName=name;projectSeconds=state->played;
+    [self flushTime];lastPlaySample=0;
+    cityTime=state->play;
+    auto recent=[self readTime:[@"play." stringByAppendingString:key]];
+    if(recent.total>cityTime.total)cityTime=recent;
+    cityTime.open();lastAutosave=CACurrentMediaTime();showPlayTime=false;
+    projectID=key;projectName=name;projectSeconds=cityTime.total;
     difficulty.enabled=!engine->economy.begun;
     if(engine->economy.begun)difficulty.selectedSegmentIndex=engine->economy.mode;
     UIButtonConfiguration *cfg=speedButton.configuration;
@@ -125,7 +131,7 @@
 }
 -(void)loadProject:(NSURL*)url key:(NSString*)key name:(NSString*)name importing:(BOOL)importing{
     [self beforeSwitch:^{
-        self->writingCity=YES;[self myCities];
+        double started=CACurrentMediaTime();self->writingCity=YES;[self myCities];
         NSURL *backup=[self slot:key suffix:@"bak"],*older=[self slot:key suffix:@"bak2"];
         dispatch_async(self->fileQueue,^{
             auto read=[](NSURL *path){
@@ -136,10 +142,12 @@
             BOOL restored=!state&&!importing;
             if(restored)state=read(backup);
             if(restored&&!state)state=read(older);
+            if(state)try{state->prepareTerrain();}catch(...){state.reset();}
             dispatch_async(dispatch_get_main_queue(),^{
                 self->writingCity=NO;
-                if(!state||!state->economy.begun){[self myCities];[self projectNotice:@"Город повреждён или формат несовместим. Текущий проект сохранён в памяти."];return;}
+                if(!state||!state->economy.begun){[self recordEvent:@"Невозможно прочитать город"];[self myCities];[self projectNotice:@"Город повреждён или формат несовместим. Текущий проект сохранён в памяти."];return;}
                 [self installCity:state.get() key:key name:name];
+                [self recordEvent:[NSString stringWithFormat:@"Открытие %@ · %.0f мс до подготовки сцены",restored?@"из копии":@"города",(CACurrentMediaTime()-started)*1000]];
                 if(importing)[self saveCity];
                 if(restored)[self projectNotice:@"Открыта последняя исправная резервная копия."];
             });
@@ -176,7 +184,7 @@
         NSString *other=NSUUID.UUID.UUIDString;
         if(![NSFileManager.defaultManager copyItemAtURL:url toURL:[self slot:other suffix:@"city"] error:nullptr]){[self projectNotice:@"Ошибка копирования"];return;}
         m[@"title"]=[name stringByAppendingString:@" · копия"];[m writeToURL:[self slot:other suffix:@"plist"] atomically:YES];
-        [NSFileManager.defaultManager copyItemAtURL:[self slot:key suffix:@"jpg"] toURL:[self slot:other suffix:@"jpg"] error:nullptr];[self myCities];
+        [NSFileManager.defaultManager copyItemAtURL:[self slot:key suffix:@"jpg"] toURL:[self slot:other suffix:@"jpg"] error:nullptr];self->projectPage=0;[self myCities];
     });
     add(@"Экспортировать",^{
         UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
@@ -187,12 +195,17 @@
         [confirm addAction:[UIAlertAction actionWithTitle:@"Оставить" style:UIAlertActionStyleCancel handler:nil]];
         [confirm addAction:[UIAlertAction actionWithTitle:@"Удалить" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){
             for(NSString *ext in @[@"city",@"bak",@"bak2",@"jpg",@"plist"])[NSFileManager.defaultManager removeItemAtURL:[self slot:key suffix:ext] error:nullptr];
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"play." stringByAppendingString:key]];
+            if([key isEqual:[NSUserDefaults.standardUserDefaults stringForKey:@"lastSavedProject"]])[NSUserDefaults.standardUserDefaults removeObjectForKey:@"lastSavedProject"];
             if([key isEqual:self->projectID])self->projectID=NSUUID.UUID.UUIDString;
             [self myCities];
         }]];[self presentViewController:confirm animated:YES completion:nil];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Назад" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
+}
+-(void)projectPageChange:(UIButton*)sender{
+    projectPage+=int(sender.tag);[self myCities];
 }
 -(void)myCities{
     [self closeProjects];projectShelf=plate();projectShelf.frame=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
@@ -214,8 +227,29 @@
     }
     button([NSUserDefaults.standardUserDefaults boolForKey:@"doubleBackup"]?@"Обновлять две копии":@"Обновлять одну копию",@selector(toggleBackups),0,int(y/48));y+=48;
     NSFileManager *fm=NSFileManager.defaultManager;
-    for(NSURL *file in [fm contentsOfDirectoryAtURL:[self cityFolder] includingPropertiesForKeys:nil options:0 error:nullptr]){
-        if(![file.pathExtension isEqual:@"city"])continue;
+    NSMutableArray<NSURL*> *slots=[NSMutableArray array];
+    NSArray *keys=@[NSURLContentModificationDateKey];
+    for(NSURL *file in [fm contentsOfDirectoryAtURL:[self cityFolder] includingPropertiesForKeys:keys options:0 error:nullptr])
+        if([file.pathExtension isEqual:@"city"])[slots addObject:file];
+    [slots sortUsingComparator:^NSComparisonResult(NSURL *left,NSURL *right){
+        NSDate *a=nil,*b=nil;
+        [left getResourceValue:&a forKey:NSURLContentModificationDateKey error:nullptr];
+        [right getResourceValue:&b forKey:NSURLContentModificationDateKey error:nullptr];
+        NSComparisonResult order=a&&b?[b compare:a]:NSOrderedSame;
+        return order==NSOrderedSame?[left.path compare:right.path]:order;
+    }];
+    int pages=std::max(1,(int(slots.count)+7)/8);
+    projectPage=std::clamp(projectPage,0,pages-1);
+    if(pages>1){
+        for(int j=0;j<2;j++){
+            UIButton *arrow=[self button:j?@"Далее":@"Назад" symbol:nil action:@selector(projectPageChange:) primary:NO];
+            arrow.tag=j?1:-1;arrow.enabled=j?projectPage+1<pages:projectPage>0;
+            place(projectShelf,arrow,w-380+j*194,6,104,42);
+        }
+        place(projectShelf,label([NSString stringWithFormat:@"%d / %d",projectPage+1,pages],14,UIFontWeightMedium,mint()),w-266,6,78,42);
+    }
+    for(int idx=projectPage*8;idx<std::min(int(slots.count),projectPage*8+8);idx++){
+        NSURL *file=slots[idx];
         NSString *key=file.lastPathComponent.stringByDeletingPathExtension;
         NSDictionary *info=[NSDictionary dictionaryWithContentsOfURL:[self slot:key suffix:@"plist"]];
         NSDictionary *attr=[fm attributesOfItemAtPath:file.path error:nullptr];

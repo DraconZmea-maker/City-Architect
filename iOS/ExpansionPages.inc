@@ -200,7 +200,12 @@
                 btn(str(ex::layers[i]),20000+i,12+(shown%3)*200,195);if(++shown%3==0)y+=47;
             }
             y+=47;
+        }else if(financeTab==41&&showPlayTime){
+            full(@"Назад к статистике",96);
+#include "TimePage.inc"
         }else if(financeTab==41){
+            full(@"Игровое время",96);
+            full(@"Производительность и журнал",98);
             btn((@[@"День",@"Неделя",@"Месяц",@"Год",@"Весь архив"])[cityPeriod],19,12,219);btn(str(ex::charts[cityChart]),8000+(cityChart+1)%26,239,369);y+=47;
             int span[]={1,7,30,365,100000};std::vector<double> points;
             std::vector<int> times;int duration=span[cityPeriod]*1440,priorMinute=-1;

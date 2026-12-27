@@ -16,6 +16,8 @@
         for(int i=0;i<24;i++)engine->quality[i]=std::clamp([values[i] floatValue],0.f,1.f);
         adaptiveScale=[values[24] boolValue];frameLimit=std::clamp([values[25] intValue],20,60);
     }
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"buildingRange19":@1.0}];
+    engine->buildingRange([NSUserDefaults.standardUserDefaults floatForKey:@"buildingRange19"]);
     place(settings,[self button:@"Экран и звук" symbol:@"slider.horizontal.3" action:@selector(showVisuals) primary:NO],237,8,172,40);
     visuals=[UIScrollView new];visuals.backgroundColor=ink();visuals.layer.cornerRadius=16;
     visuals.hidden=YES;visuals.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
@@ -47,14 +49,14 @@
         @"Сжатие светов",@"Детали рельефа",@"Скалы",@"Береговые переходы",@"Высота волн",@"Искажение отражений",
         @"Пена",@"Блики на воде",@"Износ асфальта",@"Блеск материалов",@"Подсветка окон",@"Рассеянный свет"];
     CGFloat y=y0+92;
-    parameters=[parameters arrayByAddingObjectsFromArray:@[@"Общий звук",@"Транспорт",@"Природа · ветер",@"Осадки и гроза",@"Службы",@"Оповещения",@"Масштаб разделов",@"Фон разделов",@"Фон жителей",@"Прокрутка города",@"Приближение",@"Наклон и поворот"]];
+    parameters=[parameters arrayByAddingObjectsFromArray:@[@"Общий звук",@"Транспорт",@"Природа · ветер",@"Осадки и гроза",@"Службы",@"Оповещения",@"Масштаб разделов",@"Фон разделов",@"Фон жителей",@"Прокрутка города",@"Приближение",@"Наклон и поворот",@"Дальность зданий"]];
     btn(settingQuery.length?settingQuery:@"Поиск параметров",127,12,y,251);btn(@"Сброс звука",128,269,y,147);y+=46;
     btn(@"Сброс интерфейса",129,12,y,195);btn(@"Сброс жестов",130,212,y,204);y+=46;
-    for(int i=0;i<36;i++){
+    for(int i=0;i<37;i++){
         if(settingQuery.length&&![parameters[i] localizedCaseInsensitiveContainsString:settingQuery])continue;
         UILabel *title=label(parameters[i],14,UIFontWeightMedium,cloud());title.tag=200+i;
         place(visuals,title,14,y,174,42);
-        UISlider *slider=[UISlider new];slider.tag=300+i;slider.value=i<24?engine->quality[i]:preferences[i-24];slider.minimumTrackTintColor=mint();
+        UISlider *slider=[UISlider new];slider.tag=300+i;slider.value=i==36?[NSUserDefaults.standardUserDefaults floatForKey:@"buildingRange19"]:i<24?engine->quality[i]:preferences[i-24];slider.minimumTrackTintColor=mint();
         [slider addTarget:self action:@selector(adjustVisual:) forControlEvents:UIControlEventValueChanged];
         place(visuals,slider,192,y,214,42);y+=45;
     }
@@ -67,6 +69,7 @@
     [self.view setNeedsLayout];
 }
 -(void)adjustVisual:(UISlider*)slider{
+    if(slider.tag==336){engine->buildingRange(slider.value);[NSUserDefaults.standardUserDefaults setFloat:slider.value forKey:@"buildingRange19"];return;}
     if(slider.tag>=324){preferences[slider.tag-324]=slider.value;[self saveMix];return;}
     engine->quality[slider.tag-300]=slider.value;[self storeVisuals];
 }

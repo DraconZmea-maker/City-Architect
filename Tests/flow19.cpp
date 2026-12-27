@@ -1,0 +1,79 @@
+#include "../Core/Projects.hpp"
+#include <cassert>
+#include <cstdio>
+using namespace ca;
+int main(int argc,char **argv){
+ Surface s; auto q=[&](float x){return road::onGround(s,{x,0,300});};
+ for(auto kinds:{pair{2,2},pair{1,2},pair{2,1},pair{0,1},pair{1,0}}){
+  road::Graph g;g.add(kinds.first,road::route(s,{q(-650),q(-450)},road::Line));
+  g.add(kinds.second,road::route(s,{q(-450),q(-250)},road::Line));
+  traffic::Simulation sim;zone::Grid z;city::District d;sim.rebuild(s,g,z,d);
+  auto &n=sim.net;int hub=g.edges[0].to;
+  for(int i:n.byEdge[0]){
+   auto &l=n.lanes[i];if(l.foot||l.to!=hub||l.next.empty())continue;
+   int best=l.next.front();
+   for(int j:l.next)if(abs(n.lanes[j].offset-l.offset)<abs(n.lanes[best].offset-l.offset))best=j;
+   assert(sim.launch({i,l.length()-5},{best,115},traffic::Sedan));
+  }
+  if(kinds.first==2&&kinds.second==2)for(auto &v:sim.agents)v.speed=10;
+  int peak=0;float fastest=0;
+  for(int t=0;t<300;t++){
+   sim.step(s,.04f,{},false);int count=0;
+   for(auto &a:sim.agents)if(a.step==traffic::Turning){++count;fastest=max(fastest,a.speed);}
+   peak=max(peak,count);
+  }
+  printf("%d -> %d simultaneous %d, speed %.2f, passed %u\n",kinds.first,kinds.second,peak,fastest,n.nodes[hub].passed);
+  assert(n.nodes[hub].passed==unsigned(kinds.first+1));
+  if(kinds.first==2&&kinds.second==2)assert(peak==3);
+  if(kinds.first==1&&kinds.second==2)assert(fastest>7);
+ }
+ {
+  road::Graph g;g.add(0,road::route(s,{q(-650),q(-250)},road::Line));
+  int hub=g.crossing(q(-450));assert(hub>=0);
+  auto key=g.junctionKey(hub);g.programs[key].green=22;
+  auto state=make_unique<projects::State>();state->graph=g;
+  state->trafficSim.rebuild(s,g,state->zones,state->district);
+  auto bytes=projects::encode(*state);auto copy=projects::decode(bytes.data(),bytes.size());
+  assert(copy&&copy->graph.signals.at(key)&&copy->graph.programs.at(key).green==22);
+  road::Geometry mesh(s);mesh.junction(copy->graph,hub);
+  assert(any_of(mesh.vertices.begin(),mesh.vertices.end(),[](auto &v){return v.tag.z==road::Red0;}));
+ }
+ {
+  road::Editor editor;
+  auto line=[&](V start,V end){editor.kind=2;editor.tap(s,start,3);editor.tap(s,end,3);assert(editor.commit(s));};
+  line(q(-550),q(-310));
+  line(road::onGround(s,{-430,0,180}),road::onGround(s,{-430,0,420}));
+  auto &g=editor.graph;traffic::Simulation sim;zone::Grid z;city::District d;
+  sim.rebuild(s,g,z,d);auto &n=sim.net;int hub=-1;
+  for(int i=0;i<int(g.nodes.size());i++)if(g.eligible(i))hub=i;
+  assert(hub>=0);
+  for(int i=0;i<int(n.lanes.size());i++){
+   auto &l=n.lanes[i];if(l.foot||l.to!=hub||l.phase)continue;
+   for(int j:l.next)if(dot(l.axis(l.length()),n.lanes[j].axis(0))>.98f&&abs(n.lanes[j].offset-l.offset)<.1f){
+    assert(sim.launch({i,l.length()-6},{j,70},traffic::Sedan));
+    break;
+   }
+  }
+  assert(sim.agents.size()==6);int peak=0;
+  for(int i=0;i<160;i++){
+   sim.step(s,.04f,{},false);int count=0;
+   for(auto &v:sim.agents)if(v.step==traffic::Turning)count++;
+   peak=max(peak,count);
+  }
+  printf("Six parallel and opposing approaches: %d simultaneously\n",peak);assert(peak==6);
+ }
+ PlayTime t;t.open();int today=50000;
+ for(int speed:{1,2,3,5,10})t.add(60,today-1,speed,true,false);
+ t.add(10,today,0,false,true);t.open();t.add(20,today,1,false,false);
+ assert(t.valid()&&t.period(today,1)==30&&t.period(today,7)==330&&t.total==330);
+ assert(t.previous==310&&t.longest==310&&t.current==20&&t.launches==2&&t.active==320&&t.paused==10&&t.speeds[4]==60);
+ auto state=make_unique<projects::State>();state->played=t.total;state->play=t;
+ auto bytes=projects::encode(*state);auto saved=projects::decode(bytes.data(),bytes.size());
+ assert(saved&&saved->play.days==t.days&&saved->play.total==330&&saved->play.launches==2);
+ bytes.back()^=1;assert(!projects::decode(bytes.data(),bytes.size()));
+ if(argc>1){
+  auto f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);bytes.resize(ftell(f));rewind(f);
+  assert(fread(bytes.data(),1,bytes.size(),f)==bytes.size());fclose(f);
+  saved=projects::decode(bytes.data(),bytes.size());assert(saved&&saved->play.total==123);saved->prepareTerrain();assert(saved->prepared->land.vertices.size());
+ }
+}

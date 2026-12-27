@@ -251,6 +251,17 @@
         w.e.tune(w.sim);
     }
     else switch(k){
+        case 98:{
+            int moving=0,cars=0;unsigned long long passed=0;
+            for(auto &v:w.sim.agents)if(!v.foot&&v.step!=ca::traffic::Done&&v.step!=ca::traffic::Parked){cars++;moving+=v.speed>.15f;}
+            for(auto &n:w.sim.net.nodes)passed+=n.passed;
+            NSString *info=[NSString stringWithFormat:@"%.1f FPS · %.1f мс/кадр · ×%.2f\nПамять %@\nМашин в движении %d из %d\nПроездов через узлы %llu\n%@",deviceFPS,1000./std::max(1.,deviceFPS),actualRate,footprint?[NSByteCountFormatter stringFromByteCount:footprint countStyle:NSByteCountFormatterCountStyleMemory]:@"—",moving,cars,passed,[[techLog.reverseObjectEnumerator allObjects] componentsJoinedByString:@"\n"]];
+            UIAlertController *log=[UIAlertController alertControllerWithTitle:@"Последний замер и события" message:info preferredStyle:UIAlertControllerStyleAlert];
+            [log addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:log animated:YES completion:nil];return;
+        }
+        case 96:showPlayTime=!showPlayTime;financeBody.contentOffset=CGPointZero;break;
+        case 97:timeWindow=(timeWindow+1)%4;break;
         case 93:[self cityInput:7 index:0];return;
         case 94:riftCategory=(riftCategory+1)%11;riftStart=0;break;
         case 95:[self closeFinance];[self openFlow];engine->stopMap=true;return;
@@ -295,7 +306,7 @@
             [self presentViewController:alert animated:YES completion:nil];return;
         }
         case 40:c.advanced=!c.advanced;break;
-        case 41:cityChart=0;[self utilityPage:41];return;
+        case 41:showPlayTime=false;cityChart=0;[self utilityPage:41];return;
         case 42:[self closeFinance];[self lifeView:1];return;
         case 43:[self cityInput:4 index:0];return;
         case 44:educationFilter=(educationFilter+1)%8;rosterOffset=0;break;
@@ -356,7 +367,7 @@
         case 26:tr.span=tr.span==1?7:tr.span==7?30:tr.span==30?365:1;break;
         case 21:if(l.stops.size()>2)std::swap(l.stops[l.stops.size()-1],l.stops[l.stops.size()-2]);break;
     }
-    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k>=60000||(k>=101&&k<=160)||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
+    CGPoint offset=financeBody.contentOffset;[self showFinance];if(k==97||k>=60000||(k>=101&&k<=160)||k==5||k==6||k==25||k==26||k==22)financeBody.contentOffset=offset;
 }
 -(void)markCity:(ca::V)point{
     auto &pts=engine->survey;auto &land=engine->growth.land;auto w=engine->civicWorld();

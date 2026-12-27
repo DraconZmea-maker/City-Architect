@@ -281,7 +281,11 @@ class Renderer {
 public:
     const auto &visibleResidents()const{return actors.visiblePeople;}
     void (^snapshot)(NSData *)=nil;
+    int missingBatch()const{return blocks.missing;}
+    int takeMissingBatch(){int value=blocks.missing;blocks.missing=-1;return value;}
+    void buildingRange(float value){blocks.range=300+5700*value;}
     void resetDisplay(){
+        blocks.missing=-1;
         earth.clear();roadGrade.clear();grading=false;land.upload(dev,surface.land);water.upload(dev,surface.water);backlog=0;
         gallery=zoning=trafficMap=false;placement={};draftLine={};survey.clear();
         backlog=simulated=0;stopMap=false;terrainOverlay=growth.layer>=50?growth.layer:0;

@@ -9,7 +9,8 @@ struct Batch {
     int lod=-1;
 };
 struct CityRenderer {
-    float detail=1;
+    int missing=-1;
+    float detail=1,range=6000;
     id<MTLBuffer> units=nil;
     array<NSUInteger,ShapeCount> starts{},sizes{};
     unordered_map<int,Batch> loaded;
@@ -43,6 +44,7 @@ struct CityRenderer {
         vector<pair<float,int>> rebuild;
         for(auto &item:loaded){
             Batch &b=item.second;float distance=road::len(camera.eye-b.center)/detail;
+            if(distance*detail>range+b.radius)continue;
             bool inView=visible(b,camera);
             if(!inView&&distance>620)continue;
             int lod=distance<(b.lod==0?270:230)?0:distance<(b.lod==1?660:580)?1:2;
@@ -54,6 +56,7 @@ struct CityRenderer {
             if(!budget--)break;
             auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center)/detail;
             int target=d<(b.lod==0?270:230)?0:d<(b.lod==1?660:580)?1:2;
+            if(firstFrame&&rebuild.size()>24&&d>250)target=2;
             Kit kit;
             for(auto key:district.tiles.at(pair.second)){
                 auto &site=district.lots.at(key);
@@ -68,9 +71,9 @@ struct CityRenderer {
                 for(int i=0;i<ShapeCount;i++)for(size_t j=first[i];j<kit.parts[i].size();j++)
                     kit.parts[i][j].tint=vec(shade,19);
             }
-            NSUInteger bytes=kit.count()*sizeof(Part);if(!bytes){b.buffer=nil;b.lod=target;continue;}
+            NSUInteger bytes=kit.count()*sizeof(Part);if(!bytes){missing=pair.second;b.buffer=nil;b.lod=target;continue;}
             id<MTLBuffer> buf=[dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
-            if(!buf)continue;
+            if(!buf){missing=pair.second;continue;}
             auto *destination=static_cast<Part *>(buf.contents);
             for(int i=0;i<ShapeCount;i++){
                 auto &v=kit.parts[i];b.counts[i]=v.size();
@@ -83,7 +86,7 @@ struct CityRenderer {
         [encoder setVertexBuffer:units offset:0 atIndex:0];
         for(auto &entry:loaded){
             const Batch &b=entry.second;
-            if(!b.buffer||(depthOnly?road::flat(b.center-focus)>extent*1.45f+b.radius:!visible(b,f)))continue;
+            if(!b.buffer||road::len(f.eye-b.center)>range+b.radius||(depthOnly?road::flat(b.center-focus)>extent*1.45f+b.radius:!visible(b,f)))continue;
             NSUInteger offset=0;
             for(int i=0;i<ShapeCount;i++){
                 if(!b.counts[i])continue;

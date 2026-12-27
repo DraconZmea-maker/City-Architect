@@ -1,3 +1,4 @@
+#include <map>
 #pragma once
 #include "Traffic.hpp"
 namespace ca::traffic {
@@ -97,26 +98,56 @@ struct Simulation {
     float time=0,accum=0,recheckSeconds=12;
     int redirects=0,routeBudget=0;
     // Lane-pair conflicts are stable until the street mesh changes.
-    unordered_map<uint64_t,bool> conflicts;
+    unordered_map<uint64_t,float> conflicts;
+    unordered_map<int,vector<int>> walkersAt,approaching;
+    // The crossing index distinguishes several zebra crossings on one walking route.
+    std::map<std::array<int,5>,std::pair<float,float>> walkZones;
+    std::pair<float,float> walkZone(int i,int j,const Agent &ped,const Surface &s){
+        std::array<int,5> key{i,j,ped.track(),ped.next(),int(ped.crossing)};
+        auto hit=walkZones.find(key);
+        if(hit!=walkZones.end())return hit->second;
+        auto &path=curve(i,j,s);
+        auto [lo,hi]=ped.connector.crossings[ped.crossing];
+        return walkZones[key]={lastOverlap(path,0,path.length(),ped.connector,lo,hi,2.25f),
+                              lastOverlap(ped.connector,lo,hi,path,0,path.length(),2.25f)};
+    }
+    // Only the remaining part of the occupied path can hold up a newcomer.
+    static float lastOverlap(const Trace &a,float lo,float hi,const Trace &b,float begin,float end,float width){
+        for(float v=end;;v=max(begin,v-.75f)){
+            V pos=b.pos(v);
+            for(float u=lo;;u=min(hi,u+.75f)){
+                if(flat(a.pos(u)-pos)<width)return v;
+                if(u>=hi)break;
+            }
+            if(v<=begin)break;
+        }
+        return -1;
+    }
     unordered_map<uint64_t,Trace> curves;
     const Trace &curve(int i,int j,const Surface &s){
         auto key=(uint64_t(i)<<32)|uint32_t(j);
         auto it=curves.find(key);if(it!=curves.end())return it->second;
         return curves.emplace(key,net.turn(i,j,s)).first->second;
     }
+    float conflictEnd(int i,int j,const Agent &b,const Surface &s){
+        uint64_t k=(uint64_t(i)<<48)|(uint64_t(j)<<32)|(uint64_t(b.track())<<16)|b.next();
+        bool cache=max({i,j,b.track(),b.next()})<65536;
+        float last;
+        auto it=conflicts.find(k);
+        if(cache&&it!=conflicts.end())last=it->second;
+        else{
+            const auto &a=curve(i,j,s);
+            const auto &other=curve(b.track(),b.next(),s);
+            last=lastOverlap(a,0,a.length(),other,0,other.length(),2.8f);
+            if(cache)conflicts[k]=last;
+        }
+        return last;
+    }
     bool compatible(int i,int j,const Agent &b,const Surface &s,float length){
         if(i==b.track()&&j==b.next())return b.distance>(length+b.length())*.5f+2.5f;
         if(i==b.track()||j==b.next())return false;
-        uint64_t k=(uint64_t(i)<<48)|(uint64_t(j)<<32)|(uint64_t(b.track())<<16)|b.next();
-        bool cache=max({i,j,b.track(),b.next()})<65536;
-        if(cache&&conflicts.count(k))return !conflicts.at(k);
-        const auto &a=curve(i,j,s);
-        bool hit=false;
-        for(float u=0;u<=a.length()+1&&!hit;u+=1)
-            for(float v=0;v<=b.connector.length()+1;v+=1)
-                if(flat(a.pos(u)-b.connector.pos(v))<2.8f){hit=true;break;}
-        if(cache)conflicts[k]=hit;
-        return !hit;
+        float last=conflictEnd(i,j,b,s);
+        return last<0||b.distance>last+.5f*b.length()+1;
     }
     // Reserve storage for every predecessor on the same connector.
     bool exitSpace(const Agent &a,float buffer) const {
@@ -139,7 +170,13 @@ struct Simulation {
         return true;
     }
     bool freeTurn(const Agent &a,const Junction &node,const Surface &s){
-        if(node.walkers)return false;
+        int hub=net.lanes[a.track()].to;
+        if(node.walkers&&walkersAt.count(hub))for(int idx:walkersAt.at(hub)){
+            auto &ped=agents[idx];
+            if(!ped.onRoad||ped.crossing>=ped.connector.crossings.size())continue;
+            float last=walkZone(a.track(),a.next(),ped,s).first;
+            if(last>=0&&ped.distance<=last+1)return false;
+        }
         for(int idx:node.crossing){
             auto &b=agents[idx];
             if(b.step==Turning&&!compatible(a.track(),a.next(),b,s,a.length()))return false;
@@ -190,7 +227,7 @@ struct Simulation {
     void rebuild(const Surface &s,const Graph &g,const zone::Grid &grid,const city::District &district){
         ++topology;
         auto old=std::move(agents);agents.clear();
-        recurring.clear();blockedCount=0;curves.clear();conflicts.clear();Network prior=std::move(net);net.build(s,g);net.sensitivity=prior.sensitivity;net.endpoints(g,grid,district);indexEntrances(district);
+        recurring.clear();blockedCount=0;curves.clear();conflicts.clear();walkZones.clear();Network prior=std::move(net);net.build(s,g);net.sensitivity=prior.sensitivity;net.endpoints(g,grid,district);indexEntrances(district);
         nearLane.clear();nearLane.resize(net.lanes.size());
         for(auto &a:old){
             if(a.step==Done)continue;
@@ -339,13 +376,14 @@ struct Simulation {
     }
     void index(){
         for(auto &v:nearLane)v.clear();
+        walkersAt.clear();approaching.clear();
         for(auto &n:net.nodes){n.waiting=0;n.walkers=0;n.crossing.clear();n.priorityUnit=0;n.priorityPhase=-1;n.queue[0]=n.queue[1]=0;n.delay=0;}
         for(int k=0;k<int(agents.size());k++){
             auto &a=agents[k];if(a.step==Done||a.step==Parked||a.doorstep())continue;
             auto &lane=net.lanes[a.track()];auto &node=net.nodes[lane.to];
             nearLane[a.track()].push_back(k);
             if(a.step==Turning){
-                if(a.foot){if(a.onRoad)node.walkers++;}
+                if(a.foot){if(a.onRoad){node.walkers++;walkersAt[lane.to].push_back(k);}}
                 else node.crossing.push_back(k);
                 nearLane[a.next()].push_back(k);
             }
@@ -356,7 +394,7 @@ struct Simulation {
                 }
                 if(!a.foot&&a.speed<.7f)node.queue[lane.phase]++;
                 node.waiting+=a.speed<.7f;
-                if(lane.rule==Rule::Priority&&!a.foot)node.delay=max(node.delay,1.f);
+                if(!a.foot&&(lane.rule==Rule::Priority||a.urgent))approaching[lane.to].push_back(k);
             }
         }
     }
@@ -446,6 +484,25 @@ struct Simulation {
         }
         a.cooldown=max(0.f,a.cooldown-dt);
         if(a.step==Travel){
+            // Pick a through lane without losing the next legal turn or a parking destination.
+            if(!a.foot&&!a.unit&&a.hop+2<a.route.size()&&l.length()-a.distance<85&&
+               (tickNumber+a.id)%12==0&&a.previous<0&&a.contraflow<0){
+                int best=a.next(),after=a.route[a.hop+2];
+                auto score=[&](int id){
+                    auto &v=net.lanes[id];
+                    return (v.closed?10000.f:0.f)+net.load[id]*14+flat(l.p.back()-v.p.front())+
+                        (room(id,0,a.length()+2,a.id)?0.f:16.f);
+                };
+                float cost=score(best);
+                for(int id:l.next){
+                    auto &v=net.lanes[id];
+                    if(v.edge!=net.lanes[best].edge||v.closed||v.reserved||v.train||
+                       find(v.next.begin(),v.next.end(),after)==v.next.end())continue;
+                    float price=score(id);
+                    if(price+2<cost){cost=price;best=id;}
+                }
+                a.route[a.hop+1]=best;
+            }
             float gap=clearance(a,a.track(),a.distance);
             if(!a.foot&&a.next()>=0&&a.previous<0&&a.contraflow<0&&time>=a.recheck&&routeBudget>0&&
                (a.wait>(a.urgent?2:8)||net.load[a.next()]>(a.urgent?.42f:.72f)||net.lanes[a.next()].closed||net.lanes[a.next()].condition<1))detour(a);
@@ -459,8 +516,8 @@ struct Simulation {
                 auto &b=agents[other];if(!b.urgent||b.step!=Travel)continue;
                 if(a.distance>b.distance&&a.distance-b.distance<40){yielding=true;break;}
             }
-            if((gap<23||yielding)&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0||a.urgent||yielding)){
-                for(int target:l.adjacent)if((yielding||clearance(a,target,a.distance)>gap+7)&&change(k,target))return;
+            if((gap<max(23.f,a.speed*3.5f)||yielding)&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0||a.urgent||yielding)){
+                for(int target:l.adjacent)if((yielding||clearance(a,target,net.lanes[target].project(a.p))>gap+7)&&change(k,target))return;
             }
             float end=a.next()<0?a.goal.d:l.length(),remain=max(0.f,end-a.distance);
             if(a.urgent&&a.contraflow<0&&gap<24&&a.previous<0)passQueue(a,l,end);
@@ -498,9 +555,15 @@ struct Simulation {
                 bool clear=a.foot||remain>42||freeTurn(a,node,s);
                 bool open=a.foot||(!red||a.urgent||remain<a.length()*.5f+.28f);
                 if(a.urgent&&red&&remain<22)cap=min(cap,3.8f);
-                if(!a.foot&&node.priorityUnit&&node.priorityUnit!=a.id&&remain>a.length()&&(!a.urgent||a.priority<=node.rank))open=false;
+                if(!a.foot&&remain<32&&approaching.count(l.to))for(int idx:approaching.at(l.to)){
+                    auto &other=agents[idx];
+                    if(other.step!=Travel||other.track()==a.track()||other.next()<0||other.disabled)continue;
+                    bool emergency=other.urgent&&node.priorityUnit==other.id&&(!a.urgent||other.priority>a.priority);
+                    if(!emergency&&(a.urgent||l.rule!=Rule::Yield||a.wait>=8||other.speed<.2f))continue;
+                    if(a.next()==other.next()||conflictEnd(a.track(),a.next(),other,s)>=0){open=false;break;}
+                }
                 permit=open&&clear&&!exit.closed&&(a.foot?room(a.next(),0,a.length()+buffer,a.id):exitSpace(a,buffer));
-                if(!a.foot&&!a.urgent&&l.rule==Rule::Yield&&node.delay>0&&a.wait<8)permit=false;
+
                 if(!permit)allowed=min(allowed,remain-a.length()*.5f-.36f);
                 a.delayCause=a.delayCause==11&&a.speed<.1f&&time<a.recheck?11:exit.closed?4:gap<4?1:!open?2:!clear?3:!permit?1:0;
                 if(!a.foot&&remain<25&&a.speed<.7f)a.queueTime+=dt;
@@ -556,7 +619,7 @@ struct Simulation {
             a.crossing=0;a.onRoad=false;
             nearLane[a.next()].push_back(k);return;
         }
-        float pace=a.step==Turning?(a.foot?1.45f:min(6.8f,l.limit)):1.65f;
+        float pace=a.step==Turning?(a.foot?1.45f:min(l.limit*l.hazard,net.lanes[a.next()].limit*net.lanes[a.next()].hazard)):1.65f;
         if(!a.foot&&a.step==Turning){
             float look=clamp(a.length()*.5f,1.5f,5.f);
             V nose=a.connector.axis(a.distance),ahead=a.connector.axis(a.distance+look);
@@ -586,10 +649,21 @@ struct Simulation {
         if(a.foot&&a.step==Turning&&a.crossing<a.connector.crossings.size()){
             auto [begin,end]=a.connector.crossings[a.crossing];
             if(!a.onRoad&&a.distance+delta>=begin){
-                if(!node.crossing.empty()||node.priorityUnit||!green(a.track())){
+                bool occupied=false;
+                for(int idx:node.crossing){
+                    auto &car=agents[idx];if(car.step!=Turning)continue;
+                    float last=walkZone(car.track(),car.next(),a,s).second;
+                    if(last>=0&&car.distance<=last+car.length()*.5f+1){occupied=true;break;}
+                }
+                if(node.priorityUnit&&approaching.count(l.to))for(int idx:approaching.at(l.to)){
+                    auto &car=agents[idx];
+                    if(car.id==node.priorityUnit&&car.step==Travel&&car.next()>=0&&
+                       walkZone(car.track(),car.next(),a,s).second>=0){occupied=true;break;}
+                }
+                if(occupied||!green(a.track())){
                     a.distance=begin;a.p=a.connector.pos(begin);a.speed=0;a.wait+=dt;return;
                 }
-                a.onRoad=true;node.walkers++;
+                a.onRoad=true;node.walkers++;walkersAt[l.to].push_back(k);
             }
             if(a.onRoad&&a.distance+delta>=end){
                 a.onRoad=false;node.walkers--;a.crossing++;

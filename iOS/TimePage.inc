@@ -1,0 +1,32 @@
+            auto &t=cityTime;
+            auto duration=[&](NSString *title,double seconds){row(title,[self durationText:seconds]);};
+            duration(@"Приложение · с версии 0.19",appTime.total);
+            duration(@"Все города · с версии 0.19",allCities.total);
+            duration(@"Этот город · всего",t.total);
+            duration(@"Симуляция",t.active);duration(@"Пауза, включая меню города",t.paused);
+            duration(@"Строительство",t.building);duration(@"Интерфейс",t.panels);
+            if(t.total-t.tracked>1)duration(@"До 0.19 без детализации",t.total-t.tracked);
+            note(@"Стройка и работа с панелями могут совпадать с симуляцией или паузой.");
+            auto date=ca::life::calendar(p.day());
+            int months=std::max(0,(date.year-2026)*12+date.month-1-(date.day<5));
+            row(@"Календарь города",[NSString stringWithFormat:@"%d дн. · %d полных мес. · %d лет",p.day(),months,months/12]);
+            num(@"Открытия города",t.launches);
+            duration(@"Текущая сессия",t.current);duration(@"Предыдущая",t.previous);
+            duration(@"Самая долгая",t.longest);duration(@"Средняя",t.tracked/std::max(1,t.launches));
+            int rates[]={1,2,3,5,10};
+            for(int i=0;i<5;++i)duration([NSString stringWithFormat:@"Скорость ×%d",rates[i]],t.speeds[i]);
+            full((@[@"Сегодня",@"Последние 7 дней",@"Последние 30 дней",@"Всё время"])[timeWindow],97);
+            int spans[]={1,7,30,0},span=spans[timeWindow];
+            duration(@"Город за период",t.period(realDay,span));
+            duration(@"Все города за период",allCities.period(realDay,span));
+            duration(@"Приложение за период",appTime.period(realDay,span));
+            int days=span?span:30;
+            double peak=1;
+            for(int i=0;i<days;i++)peak=std::max(peak,t.period(realDay-i,1));
+            note([NSString stringWithFormat:@"Время в городе · последние %d дн. по горизонтали, минуты от 0 до %.1f по вертикали",days,peak/60]);
+            CGFloat width=588./days;
+            for(int i=0;i<days;i++){
+                CGFloat h=80*t.period(realDay-i,1)/peak;
+                UIView *bar=[UIView new];bar.backgroundColor=mint();place(financeBody,bar,12+width*(days-i-1),y+80-h,width-2,h);
+            }
+            y+=86;row(days==1?@"Сегодня":[NSString stringWithFormat:@"%d дн. назад",days-1],@"Сегодня");

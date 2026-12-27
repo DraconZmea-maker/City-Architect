@@ -1,5 +1,6 @@
 #pragma once
 #include "Climate.hpp"
+#include "PlayTime.hpp"
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -64,7 +65,7 @@ struct State {
     road::Graph graph;zone::Grid zones;city::District district;traffic::Simulation trafficSim;
     life::Population population;trade::Industry industry;utility::System networks;civic::Dispatch response;
     metro::Expansion growth;money::Economy economy;Clock clock;Orbit target;
-    metro::Climate climate;double played=0;
+    metro::Climate climate;double played=0;PlayTime play;
     Region region;
     Surface::Changes patch;
     void visit(Archive &a,bool legacy=false){
@@ -77,8 +78,16 @@ struct State {
         industry=e.industry;networks=e.networks;response=e.response;growth=e.growth;economy=e.economy;
         clock=e.clock;target=e.target;climate=e.climate;
     }
+    std::optional<Surface> prepared;
+    void prepareTerrain(){
+        prepared.emplace(region);
+        prepared->deform(patch);
+        climate.configure(*prepared);
+        climate.now=climate.forecast(population.minute);
+    }
     template<class E> void apply(E &e){
-        e.surface=Surface(region);e.surface.deform(patch);climate.configure(e.surface);climate.now=climate.forecast(population.minute);
+        if(!prepared)prepareTerrain();
+        e.surface=std::move(*prepared);prepared.reset();
         for(auto &edge:graph.edges)road::Graph::serial(std::max(edge.uid,edge.origin));
         e.editor={};e.editor.graph=std::move(graph);e.zones=std::move(zones);e.district=std::move(district);
         e.trafficSim=std::move(trafficSim);e.population=std::move(population);e.industry=std::move(industry);
@@ -160,12 +169,12 @@ inline uint32_t checksum(const uint8_t *data,size_t n){
     return ~crc;
 }
 inline Bytes encode(State &s){
-    require(s.valid());Archive a;a.out.resize(16);s.visit(a);
-    memcpy(a.out.data(),"CA18",4);uint64_t size=a.out.size();uint32_t crc=checksum(a.out.data()+16,size-16);
+    require(s.valid());Archive a;a.out.resize(16);s.visit(a);s.play.visit(a);
+    memcpy(a.out.data(),"CA19",4);uint64_t size=a.out.size();uint32_t crc=checksum(a.out.data()+16,size-16);
     memcpy(a.out.data()+4,&size,8);memcpy(a.out.data()+12,&crc,4);return std::move(a.out);
 }
 inline bool intact(const void *p,size_t n){
-    if(n<16||!p||(memcmp(p,"CA16",4)&&memcmp(p,"CA17",4)&&memcmp(p,"CA18",4)))return false;
+    if(n<16||!p||(memcmp(p,"CA16",4)&&memcmp(p,"CA17",4)&&memcmp(p,"CA18",4)&&memcmp(p,"CA19",4)))return false;
     auto b=(const uint8_t*)p;uint64_t size;uint32_t crc;
     memcpy(&size,b+4,8);memcpy(&crc,b+12,4);return size==n&&crc==checksum(b+16,n-16);
 }
@@ -173,7 +182,9 @@ inline std::unique_ptr<State> decode(const void *p,size_t n){
     try{
         if(!intact(p,n))return {};
         Archive a;a.input=(const uint8_t*)p+16;a.left=n-16;
-        auto s=std::make_unique<State>();s->visit(a,!memcmp(p,"CA16",4));require(!a.left&&s->valid());
+        auto s=std::make_unique<State>();s->visit(a,!memcmp(p,"CA16",4));if(!memcmp(p,"CA19",4))s->play.visit(a);
+        else s->play.total=s->played;
+        require(!a.left&&s->valid()&&s->play.valid());
         if(!memcmp(p,"CA17",4)&&s->climate.lockedTemp==-40&&s->region.temperature>=-5&&s->climate.forceSky<0)
             s->climate.lockedTemp=99;
         // GPU batches belong to the previous scene. The serialized dirty set
