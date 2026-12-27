@@ -1,7 +1,7 @@
 -(void)controlDispatch:(UIButton*)sender{
     namespace cs=ca::civic;
     auto w=engine->civicWorld();auto &s=engine->response;int k=int(sender.tag);
-    if(k<6){dispatchTab=k;policeMode=dispatchView=0;dispatchTarget=0;}
+    if(k<6){dispatchQuery=nil;callState=callType=callLevel=dispatchAge=0;dispatchDistrict=NO;dispatchTab=k;policeMode=dispatchView=0;dispatchTarget=0;}
     if(k>=10&&k<13)dispatchView=k-10;
     if(k==13){
         s.unitLayer=dispatchTab?dispatchTab:6;s.follow=0;s.focus=0;
@@ -37,7 +37,7 @@
         if(action>=3&&action<=6&&s.units.count(key)){
             auto &u=s.units.at(key);
             if(action==3){
-                s.focus=u.call;s.follow=s.follow==key?0:key;engine->target.distance=92;
+                bool wasFollowing=s.follow==key;[self endFollow];s.focus=u.call;s.follow=wasFollowing?0:key;engine->target.distance=92;
                 [self closeFinance];return;
             }
             if(action==6){
@@ -201,4 +201,42 @@
         if(!tones[i])tones[i]=[self tone:i];
         tones[i].pan=pan[i];tones[i].volume=gain;if(!tones[i].playing)[tones[i] play];
     }
+}
+
+-(void)openCrash:(UIButton*)sender{
+    unsigned key=unsigned(sender.tag);
+    auto &s=engine->response;
+    if(!s.calls.count(key))return;
+    auto &c=s.calls.at(key);
+    s.focus=key;dispatchTab=2;policeMode=c.type==ca::civic::Crash?1:0;
+    dispatchView=dispatchOffset=callType=callState=callLevel=dispatchAge=0;dispatchDistrict=NO;
+    dispatchQuery=[NSString stringWithFormat:@"№%u ·",key];
+    [self utilityPage:28];
+}
+-(void)crashMarkers{
+    NSUInteger used=0;
+    if(!inMenu&&!photoMode&&!projectShelf&&settings.hidden&&financePanel.hidden&&!engine->gallery&&!editingRoads&&!engine->placement.active&&engine->networks.tool<0){
+        CGSize size=canvas.bounds.size;
+        auto f=engine->camera.frame(engine->surface,size.width/size.height);
+        CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
+        for(auto &entry:engine->response.calls){
+            auto &c=entry.second;
+            if(!c.live()||(c.type!=ca::civic::Crash&&c.type!=ca::civic::Breakdown&&c.type!=ca::civic::CarFire))continue;
+            auto rel=c.pos-f.eye;float z=ca::dot(rel,f.forward);if(z<=0)continue;
+            CGFloat x=(.5+.5*ca::dot(rel,f.right)/(z*f.tx))*size.width;
+            CGFloat y=(.5-.5*ca::dot(rel,f.up)/(z*f.ty))*size.height-26;
+            if(!CGRectContainsPoint(CGRectInset(safe,24,42),CGPointMake(x,y)))continue;
+            if(used==crashButtons.count){
+                UIButton *b=[self button:nil symbol:@"exclamationmark.triangle.fill" action:@selector(openCrash:) primary:YES];
+                [self.view insertSubview:b aboveSubview:canvas];[crashButtons addObject:b];
+            }
+            UIButton *b=crashButtons[used++];b.hidden=NO;b.tag=c.id;
+            if(b.center.x!=x||b.center.y!=y)b.frame=CGRectMake(x-21,y-21,42,42);
+            UIButtonConfiguration *cfg=b.configuration;
+            UIColor *color=c.type==ca::civic::Crash?UIColor.systemRedColor:UIColor.systemOrangeColor;
+            if(![cfg.baseBackgroundColor isEqual:color]){cfg.baseBackgroundColor=color;cfg.baseForegroundColor=UIColor.whiteColor;b.configuration=cfg;}
+            b.accessibilityLabel=CAString(c.name());
+        }
+    }
+    while(used<crashButtons.count)crashButtons[used++].hidden=YES;
 }

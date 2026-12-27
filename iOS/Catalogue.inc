@@ -257,6 +257,10 @@
         if(car){
             NSString *info=[NSString stringWithFormat:@"%@\nСкорость %.1f км/ч · ожидание %.1f с\nПолоса %d → %d · этап %zu из %zu\nПройдено %.0f м · поисков объезда %u",CAString(sim.status(*car)),car->speed*3.6,car->wait,car->track()+1,car->next()+1,car->hop+1,car->route.size(),car->travelled,car->searches];
             UIAlertController *card=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Автомобиль №%u",car->id] message:info preferredStyle:UIAlertControllerStyleAlert];
+            uint32_t key=car->id;
+            [card addAction:[UIAlertAction actionWithTitle:@"Наблюдать" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+                [self endFollow];self->followCar=key;self->engine->target.distance=64;
+            }]];
             [card addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:card animated:YES completion:nil];return;
         }
@@ -264,6 +268,14 @@
         for(int i=0;i<int(g.nodes.size());i++){
             float d=ca::road::flat(*q-g.nodes[i].p);
             if(g.eligible(i)&&d<best){index=i;best=d;}
+        }
+        if(index<0&&engine->stopMap){
+            auto hit=g.closest(*q,18,true);
+            if(hit.index>=0&&hit.index<int(sim.conditions.size())){
+                auto &c=sim.conditions[hit.index];
+                NSString *why=c.obstruction?@"ДТП или поломка":c.closed?@"Перекрытие":c.signal?@"Светофор":c.queued?@"Очередь":@"Нет остановок";
+                [self projectNotice:[NSString stringWithFormat:@"%@ · машин %d\nСредняя скорость %.1f км/ч\nОчередь по полосам %.0f м · ожидание %.1f с",why,c.vehicles,c.speed/std::max(1,c.vehicles),c.queueLength,c.delay/std::max(1,c.queued)]];return;
+            }
         }
         if(index<0){
             for(int j=0;j<int(g.nodes.size());j++)if(g.nodes[j].edges.size()==2&&ca::road::flat(g.nodes[j].p-*q)<best){index=j;break;}

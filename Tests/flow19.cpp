@@ -1,4 +1,5 @@
 #include "../Core/Projects.hpp"
+#include "../Core/Mobility.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace ca;
@@ -61,6 +62,35 @@ int main(int argc,char **argv){
    peak=max(peak,count);
   }
   printf("Six parallel and opposing approaches: %d simultaneously\n",peak);assert(peak==6);
+ }
+ for(int count:{1,3,10,20,40}){
+  road::Graph g;g.add(2,road::route(s,{q(-850),q(-260)},road::Line));
+  traffic::Simulation sim;zone::Grid z;city::District d;sim.rebuild(s,g,z,d);
+  vector<int> lanes;for(int i:sim.net.byEdge[0])if(!sim.net.lanes[i].foot&&sim.net.lanes[i].from==g.edges.front().from)lanes.push_back(i);
+  assert(lanes.size()==3);
+  for(int i=0;i<count;i++){
+   int lane=lanes[i%3];assert(sim.launch({lane,10.f+25*(i/3)},{lane,500},traffic::Sedan));
+  }
+  for(int i=0;i<40;i++)sim.step(s,.05f,{},false);
+  int moving=0;for(auto &v:sim.agents)moving+=v.speed>1;
+  printf("Flow: %d of %d moving\n",moving,count);assert(moving==count);
+  if(count==40){
+   sim.agents[0].disabled=true;sim.agents[0].speed=0;sim.measure();
+   assert(sim.conditions[0].obstruction&&sim.net.heat[0]==1);
+  }
+ }
+ for(float rise:{-20.f,0.f,22.f})for(int kind:{traffic::Sedan,traffic::Bus,traffic::Lorry,traffic::Fire}){
+  traffic::Network n;n.lanes.resize(1);n.lanes[0].add({0,60,0});n.lanes[0].add({100,60+rise,0});
+  traffic::Agent a;a.route={0};a.kind=kind;a.distance=50;
+  auto dir=traffic::Actors::chassis(a,n);assert(abs(dir.y/dir.x-rise/100)<.001f);
+  traffic::Actors actor;actor.face(n.lanes[0].pos(50),dir);
+  assert(abs(dot(actor.front,actor.up))<.001f&&actor.up.y>.9f);
+ }
+ {
+  road::Graph g;g.add(0,road::route(s,{q(-650),q(-450)},road::Line));money::Economy bank;bank.begin(money::Normal);
+  utility::System u;auto cost=u.retrofitCost(g,bank,7);assert(cost>0);
+  assert(!u.retrofit(g,bank,7,cost+1));assert(u.retrofit(g,bank,7,cost));
+  assert(g.edges.front().services==7&&u.retrofitCost(g,bank,7)==0);
  }
  PlayTime t;t.open();int today=50000;
  for(int speed:{1,2,3,5,10})t.add(60,today-1,speed,true,false);

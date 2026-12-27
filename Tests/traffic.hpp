@@ -122,6 +122,16 @@ inline void trafficTests(const ca::Surface &s){
         assert(lane>=0&&rescue.launch({lane,50},{lane,160},tr::Sedan));
         rescue.agents[0].disabled=true;rescue.agents[0].speed=0;
         assert(rescue.launch({lane,12},{lane,180},tr::Van));rescue.agents[1].urgent=true;
+        {
+            auto extended=rescue;
+            extended.agents[0].distance=88;
+            auto &roadLane=extended.net.lanes[lane];
+            extended.agents[0].p=roadLane.pos(88);
+            extended.index();
+            auto &ev=extended.agents[1];
+            ev.wait=29;extended.passQueue(ev,roadLane,180);assert(ev.contraflow<0);
+            ev.wait=30;extended.passQueue(ev,roadLane,180);assert(ev.contraflow>=0);
+        }
         bool passed=false;
         for(int j=0;j<320&&rescue.agents.size()==2;j++){
             rescue.step(s,.05f,{});

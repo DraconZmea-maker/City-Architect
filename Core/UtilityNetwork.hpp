@@ -145,6 +145,37 @@ struct Network {
         // Taps split the parent line only in the working graph. This keeps edit IDs stable.
         array<vector<int>,4> junctions;
         for(auto &r:runs)for(V v:{r.a,r.b})junctions[lines[r.type].channel].push_back(node(v,lines[r.type].channel));
+        // Split a manual pipe or cable at the nearest service entrance.
+        // Bucket entrances to avoid a scan of every lot for each run.
+        unordered_map<int,vector<int>> waiting;
+        auto bin=[](float v){return int(floorf(v/32));};
+        for(auto &entry:ports)for(int c=0;c<3;c++){
+            int id=entry.second.point[c];auto &n=nodes[id];
+            if(n.arcs.empty())waiting[bin(n.p.x)*4096+bin(n.p.z)].push_back(id);
+        }
+        map<int,pair<float,V>> tapsNeeded;
+        for(auto &r:runs){
+            int ch=lines[r.type].channel;if(ch>2)continue;
+            int steps=max(1,int(ceilf(road::len(r.b-r.a)/16)));
+            for(int i=0;i<=steps;++i){
+                V v=r.a+(r.b-r.a)*(float(i)/steps);
+                for(int x=bin(v.x)-1;x<=bin(v.x)+1;x++)for(int z=bin(v.z)-1;z<=bin(v.z)+1;z++){
+                    auto hit=waiting.find(x*4096+z);if(hit==waiting.end())continue;
+                    for(int id:hit->second){
+                        auto &n=nodes[id];if(n.channel!=ch)continue;
+                        V tap=r.a+(r.b-r.a)*road::fraction(n.p,r.a,r.b);
+                        float distance=road::len(tap-n.p);
+                        if(distance<=12&&fabsf(tap.y-n.p.y)<5&&(!tapsNeeded.count(id)||distance<tapsNeeded[id].first))
+                            tapsNeeded[id]={distance,tap};
+                    }
+                }
+            }
+        }
+        for(auto &item:tapsNeeded){
+            int id=item.first,ch=nodes[id].channel,tap=node(item.second.second,ch);
+            if(find(junctions[ch].begin(),junctions[ch].end(),tap)==junctions[ch].end())junctions[ch].push_back(tap);
+            link(id,tap,ch?800:5000);
+        }
         for(int i=0;i<int(runs.size());++i){
             auto &r=runs[i];auto &t=lines[r.type];int a=node(r.a,t.channel),b=node(r.b,t.channel);
             vector<pair<float,int>> taps;

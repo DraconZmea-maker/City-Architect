@@ -75,6 +75,7 @@
                         if(!s.units.count(idn))continue;
                         auto &u=s.units.at(idn);[list appendFormat:@" %@",str(cs::vehicles[u.model])];
                         if(u.call==c.id&&u.stage==cs::Outbound)if(auto *a=w.agent(u.agent)){
+                            if(a->wait>=30)[list appendFormat:@" · %@, %.0f с · можно выбрать подкрепление",str(w.sim.status(*a)),a->wait];
                             int t=ceilf(2*s.remaining(*a,w.sim.net)/std::max(2.f,a->speed));
                             eta=eta<0?t:std::min(t,eta);
                         }

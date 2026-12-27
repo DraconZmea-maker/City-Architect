@@ -618,7 +618,7 @@ public:
                 if(utility::turbine(b.design.plant)&&b.meter.enabled&&b.meter.reliability>0)b.rotor=fmodf(b.rotor+float(elapsed)*(.15f+road::flat(metro::wind(b.center,population.minute))*.21f),2*pi);
             }
             utility::draw(networks,district,actors,f,surface,trafficSim.time);
-            civic::draw(response,civicWorld(),actors,f);
+            civic::draw(response,civicWorld(),actors,f,metro::wind(f.eye,population.minute));
             if(growth.layer&&overlayMinute!=population.minute/6){
                 metro::paint(growth,civicWorld());overlayMinute=population.minute/6;
             }

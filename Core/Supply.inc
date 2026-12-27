@@ -1,4 +1,4 @@
-    bool autoFiber=true,autoHeat=true;
+    bool autoFiber=true,autoHeat=true,autoTowers=true;
     vector<pair<V,V>> heatRuns;
     int subscribers[3]{},missingInternet=0,temperature=8,heatTariff=4;
     float heatOutput=0,heatUsed=0,heatLoss=0,heatDemand=0;
@@ -57,6 +57,30 @@
             for(auto &it:free)if(!capacity[region(it.first)]&&flat(gate(w,k)-gate(w,it.first))<radius(Relay)){
                 uplink[it.first]=region(k);it.second=min(it.second,supply(k));
             }
+        // Radio backhaul shares the upstream subscriber budget. Isolated
+        // providers can serve wireless clients without creating a wired island.
+        if(autoTowers){
+            int isolated=-2;
+            map<Key,int> hubs;
+            for(Key k:byGroup[Radio]){
+                int type=project(w,k),link=region(k),available=supply(k);
+                if(!available)continue;
+                if(type==Exchange||type==Provider||type==Telecom){
+                    if(link<0){link=isolated--;capacity[link]=available;}
+                }else if(type!=FiberNode&&type!=Hub)continue;
+                if(capacity[link]>0&&link!=-1)hubs[k]=link;
+            }
+            for(auto &slot:free){
+                Key k=slot.first;
+                if(capacity[region(k)]||uplink.count(k))continue;
+                float best=1200;
+                for(auto [hub,link]:hubs){
+                    float distance=road::len(gate(w,k)-gate(w,hub));
+                    if(distance<best){best=distance;uplink[k]=link;}
+                }
+                if(uplink.count(k))slot.second=min(slot.second,max(1,int(slot.second*(.75f-.4f*best/1200))));
+            }
+        }
         remaining=capacity;online=netUse=missingInternet=0;fill_n(subscribers,3,0);
         for(auto &it:sites){
             Key k=it.first;auto &m=it.second;int j=region(k);auto &a=w.p.places.at(k);

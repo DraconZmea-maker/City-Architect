@@ -61,6 +61,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     uint32_t personKey;
     uint64_t roster;
     BOOL following;
+    UIButton *stopFollow;
+    uint32_t followCar;
+    NSMutableArray<UIButton*> *crashButtons;
     int lifePage,lifeMode;
     UISlider *hourSlider;
     UIButton *financeButton,*payerButton,*cityMenu;
@@ -193,6 +196,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(backgroundCity:) name:UIApplicationDidEnterBackgroundNotification object:nil];self.view.backgroundColor=ink();
     auto dev=MTLCreateSystemDefaultDevice();
     engine=std::make_unique<ca::Renderer>();
+    engine->growth.autoTowers=![NSUserDefaults.standardUserDefaults boolForKey:@"disableRadioLink"];
     if(!dev||!engine->start(dev)){
         UILabel *l=label(@"Не удалось запустить Metal. Проверьте сборку и устройство.",18,UIFontWeightMedium,cloud());
         l.frame=self.view.bounds;l.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
@@ -242,6 +246,9 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     [roadTap requireGestureRecognizerToFail:pan];
     [roadTap requireGestureRecognizerToFail:trace];
     [pan requireGestureRecognizerToFail:trace];
+    crashButtons=[NSMutableArray array];
+    stopFollow=[self button:@"Выйти из наблюдения" symbol:@"xmark" action:@selector(endFollow) primary:YES];
+    stopFollow.hidden=YES;[self.view addSubview:stopFollow];
     [self showMenu];
     canvas.delegate=self;
 }
@@ -339,6 +346,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     CGRect s=UIEdgeInsetsInsetRect(b,self.view.safeAreaInsets);
     CGFloat x=s.origin.x+12,y=s.origin.y+10,r=CGRectGetMaxX(s)-12,bot=CGRectGetMaxY(s)-6;
     menu.frame=CGRectMake(x+8,CGRectGetMidY(s)-156,427,312);
+    stopFollow.frame=CGRectMake(CGRectGetMidX(s)-115,y+60,230,44);
     financeShade.frame=b;
     CGFloat fit=MIN(.82+.32*preferences[6],MIN((s.size.width-8)/640.,(s.size.height-6)/324.));
     financePanel.bounds=CGRectMake(0,0,640,324);financePanel.center=CGPointMake(CGRectGetMidX(s),CGRectGetMidY(s));
@@ -427,7 +435,10 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 }
 -(void)openSettings{settings.hidden=NO;[self syncPanels];}
 -(void)closeSettings{visuals.hidden=YES;settings.hidden=YES;[self syncPanels];}
--(void)reset{orbitMovie=NO;followTruck=followUnit=0;following=NO;engine->target=ca::Orbit{};}
+-(void)endFollow{
+    engine->response.follow=0;followCar=followTruck=followUnit=0;following=NO;orbitMovie=NO;stopFollow.hidden=YES;
+}
+-(void)reset{[self endFollow];engine->target=ca::Orbit{};}
 -(void)help{[self closeLife];[self dismissProperty];guide.hidden=!guide.hidden;}
 -(void)pause{
     engine->clock.running=!engine->clock.running;
@@ -464,13 +475,13 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     return a.view==canvas&&b.view==canvas;
 }
 -(void)move:(UIPanGestureRecognizer*)g{
-    followTruck=followUnit=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    [self endFollow];CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(engine->gallery){engine->galleryYaw-=p.x*.013f;return;}
     if(g.numberOfTouches==1)engine->target.pan(p.x*sensitivity*(.3+1.4*preferences[9]),p.y*sensitivity*(.3+1.4*preferences[9]),canvas.bounds.size.height);
 }
 -(void)tilt:(UIPanGestureRecognizer*)g{
     if(engine->gallery)return;
-    followTruck=followUnit=0;following=NO;CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
+    [self endFollow];CGPoint p=[g translationInView:canvas];[g setTranslation:CGPointZero inView:canvas];
     if(g.numberOfTouches==2){engine->target.pitch+=p.y*.004*sensitivity*(.3+1.4*preferences[11]);engine->target.limit();}
 }
 -(void)zoom:(UIPinchGestureRecognizer*)g{
@@ -479,7 +490,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
 }
 -(void)turn:(UIRotationGestureRecognizer*)g{
     if(engine->gallery){engine->galleryYaw+=g.rotation;g.rotation=0;return;}
-    engine->target.yaw+=g.rotation*sensitivity*(.3+1.4*preferences[11]);g.rotation=0;}
+    [self endFollow];engine->target.yaw+=g.rotation*sensitivity*(.3+1.4*preferences[11]);g.rotation=0;}
 -(void)doubleTap:(UITapGestureRecognizer*)g{
     if(photoMode){
         for(UIView *v in hiddenViews)v.hidden=NO;
@@ -487,14 +498,18 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     }
     if(engine->gallery){engine->galleryScale=1;return;}
     CGPoint p=[g locationInView:canvas];CGSize b=canvas.bounds.size;
-    engine->target.pan(b.width/2-p.x,b.height/2-p.y,b.height);
+    [self endFollow];engine->target.pan(b.width/2-p.x,b.height/2-p.y,b.height);
     engine->target.distance*=.62f;engine->target.limit();
 }
 -(void)mtkView:(MTKView*)v drawableSizeWillChange:(CGSize)size{}
 -(void)drawInMTKView:(MTKView*)view {
     double now=CACurrentMediaTime(),dt=last?std::min(now-last,.1):0;last=now;
     if(orbitMovie&&!inMenu&&settings.hidden)engine->target.yaw+=.087f*dt;
-    if(followUnit){
+    if(followCar){
+        auto *v=engine->civicWorld().agent(followCar);
+        if(v&&v->step!=ca::traffic::Done){engine->target.x=v->p.x;engine->target.z=v->p.z;}
+        else followCar=0;
+    }else if(followUnit){
         bool found=false;
         for(auto &v:engine->trafficSim.agents)if(v.unit==followUnit){
             engine->target.x=v.p.x;engine->target.z=v.p.z;engine->target.limit();found=true;break;
@@ -522,6 +537,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     bool drew=engine->render(view,dt);engine->clock.running=running;
     if(!engine->snapshot&&!view.framebufferOnly)view.framebufferOnly=YES;
     [self updatePins];
+    stopFollow.hidden=photoMode||inMenu||!financePanel.hidden||!settings.hidden||projectShelf||!(followCar||followUnit||followTruck||following||engine->response.follow);
+    [self crashMarkers];
     if(!drew||hud.hidden)return;
     if(inspected)[self refreshProperty];
     if(!measureStart)measureStart=now;
@@ -554,7 +571,8 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
             double actual=engine->simulated/(now-measureStart);
             int wanted=engine->population.speed;
             UIButtonConfiguration *speed=speedButton.configuration;
-            speed.title=actual<wanted*.9?[NSString stringWithFormat:@"×%d/%.1f",wanted,actual]:[NSString stringWithFormat:@"×%d",wanted];
+            speedButton.accessibilityValue=[NSString stringWithFormat:@"Фактически ×%.1f",actual];
+            speed.title=[NSString stringWithFormat:@"×%d",wanted];
             speedButton.configuration=speed;
         }
         fpsText.text=[NSString stringWithFormat:@"%.0f FPS ×%.1f",frames/(now-measureStart),engine->simulated/(now-measureStart)];engine->simulated=0;

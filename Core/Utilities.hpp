@@ -179,6 +179,19 @@ struct System {
         runs.insert(runs.begin()+idx,ok?next:old);changed|=ok;return ok;
     }
     void resetTool(){start.reset();end.reset();selection=-1;}
+    long long retrofitCost(const road::Graph &g,const Economy &e,unsigned mask)const{
+        double sum=0;
+        for(auto &edge:g.edges)if(edge.type<=3){
+            unsigned missing=mask&~edge.services;
+            sum+=road::metres(edge.path)*((missing&1?3:0)+(missing&2?4:0)+(missing&4?5:0));
+        }
+        return e.unlimited()?0:llround(sum*e.factor()/100.);
+    }
+    bool retrofit(road::Graph &g,Economy &e,unsigned mask,long long quoted){
+        if(!mask||(mask&~7u)||quoted!=retrofitCost(g,e,mask)||!e.spend(quoted,money::Networks))return false;
+        for(auto &edge:g.edges)if(edge.type<=3)edge.services|=mask;
+        changed=true;return true;
+    }
     void sync(const road::Graph &g,District &d,uint64_t version){
         if(!changed&&generation==d.generation&&version==topology)return;
         lit.clear();++lightVersion;inspection.clear();diagnosis.clear();net.build(g,d,runs);awaitingFlow=true;generation=d.generation;topology=version;changed=false;painted=-1;

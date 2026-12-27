@@ -43,11 +43,14 @@ inline void expansionTests(const ca::Surface &s){
     }
     e.sync(p,d,sim);market.sync(e,sim);
     x.facilities(w);x.digital(w);assert(x.online>0);
-    x.autoFiber=false;x.digital(w);assert(!x.online);
+    x.autoTowers=false;x.autoFiber=false;x.digital(w);assert(!x.online);x.autoTowers=true;
     x.autoFiber=true;
     for(int t:{m::ThreeG,m::FourG,m::FiveG}){
         d.lots.at(9).design.project=t;x.facilities(w);x.digital(w);
         assert(x.subscribers[m::generationOf(t)-3]>0);
+        x.autoFiber=false;x.digital(w);assert(x.subscribers[m::generationOf(t)-3]>0);
+        x.autoTowers=false;x.digital(w);assert(!x.online);
+        x.autoTowers=true;x.autoFiber=true;
         d.lots.at(9).meter.got[0]=0;x.digital(w);assert(!x.subscribers[m::generationOf(t)-3]);
         d.lots.at(9).meter.got[0]=2;
     }

@@ -251,6 +251,7 @@
         w.e.tune(w.sim);
     }
     else switch(k){
+        case 99:x.autoTowers=!x.autoTowers;[NSUserDefaults.standardUserDefaults setBool:!x.autoTowers forKey:@"disableRadioLink"];break;
         case 98:{
             int moving=0,cars=0;unsigned long long passed=0;
             for(auto &v:w.sim.agents)if(!v.foot&&v.step!=ca::traffic::Done&&v.step!=ca::traffic::Parked){cars++;moving+=v.speed>.15f;}
@@ -507,6 +508,7 @@
         int kind=entry.second.problem;
         if(kind<0||(kind<8?0:1)!=priority||!w.d.lots.count(entry.first))continue;
         auto &site=w.d.lots.at(entry.first);
+        if(kind<=2&&!site.meter.fault&&site.meter.ratio(kind)>=.999f)continue;
         auto rel=site.center+ca::V{0,site.height()+6,0}-camera.eye;
         float z=ca::dot(rel,camera.forward);if(z<=0||z>880)continue;
         CGFloat sx=(.5+.5*ca::dot(rel,camera.right)/(z*camera.tx))*size.width;

@@ -98,8 +98,8 @@
 }
 -(void)installCity:(ca::projects::State*)state key:(NSString*)key name:(NSString*)name{
     [self closeProjects];[self closeFinance];
-    followUnit=followTruck=0;following=editingRoads=zoningUI=NO;cityTool=0;
-    state->apply(*engine);engine->resetDisplay();engine->zones.fullUpload=true;
+    [self endFollow];followUnit=followTruck=0;following=editingRoads=zoningUI=NO;cityTool=0;
+    state->apply(*engine);engine->response.follow=0;engine->growth.autoTowers=![NSUserDefaults.standardUserDefaults boolForKey:@"disableRadioLink"];engine->resetDisplay();engine->zones.fullUpload=true;
     [self flushTime];lastPlaySample=0;
     cityTime=state->play;
     auto recent=[self readTime:[@"play." stringByAppendingString:key]];

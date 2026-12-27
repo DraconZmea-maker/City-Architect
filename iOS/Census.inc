@@ -1,7 +1,10 @@
 -(void)buildCensus{
     lifeBar=plate();[self.view addSubview:lifeBar];
-    speedButton=[self button:@"×1" symbol:@"forward.fill" action:@selector(stepSpeed) primary:NO];
+    speedButton=[self button:@"×1" symbol:nil action:@selector(stepSpeed) primary:NO];
     speedButton.accessibilityLabel=@"Скорость симуляции";
+    UIButtonConfiguration *speedConfig=speedButton.configuration;
+    speedConfig.contentInsets=NSDirectionalEdgeInsetsMake(2,4,2,4);speedButton.configuration=speedConfig;
+    speedButton.titleLabel.numberOfLines=1;speedButton.titleLabel.adjustsFontSizeToFitWidth=YES;
     place(lifeBar,speedButton,5,5,69,44);
     dateText=label(nil,12,UIFontWeightMedium,cloud());place(lifeBar,dateText,83,5,126,20);
     headcount=label(nil,17,UIFontWeightBold,mint());place(lifeBar,headcount,83,24,76,24);

@@ -131,6 +131,8 @@ fragment float4 terrainFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]]
         c=mix(c,c*float3(1.13,.97,.89),rock*f.quality[14]);
         float bank=1-smoothstep(.15,2.4,in.world.y+.48*clumps);
         c=mix(c,c*float3(1.25,1.05,.82),bank*f.quality[15]);
+        float strata=sin(in.world.y*4.7+clumps*3.+p.x*.13);
+        c*=1.+small*(rock*.105*strata*f.quality[14]+(1.-rock)*(1.-bank)*clumps*float3(.12,.18,.05));
     }
     if(f.up.w>0 && in.land>.5){
         uint2 cellIndex=uint2(clamp((in.world.xz+2048.0f)/128.0f,float2(0.0f),float2(31.0f)));
@@ -168,6 +170,8 @@ fragment float4 waterFS(Raster in [[stage_in]],constant Frame& f [[buffer(1)]],
     float sunlit=visibility(in.world,float3(0,1,0),f,shadowTex);
     float shine=pow(saturate(dot(ray,f.light.xyz)),220.0)*sunlit;
     float3 c=bed*(.19+.81*f.sun.w)*(.66+.34*sunlit);
+    float ripple=sin(q.x*2.36+wave.y+t)*cos(q.y*2.13-wave.x-t*.73);
+    c+=float3(.12,.18,.14)*smoothstep(.52,.99,ripple)*(1.-smoothstep(.1,4.,in.tint.x))*sunlit*f.sun.w*f.quality[16];
     c=mix(c,reflected,.235+.68*pow(saturate(1-dot(v,n)),3.0));
     float foam=(1.0-smoothstep(.03,1.75,in.tint.x))*smoothstep(-.2,.9,wave.x*.6+wave.y*.5);
     c=mix(c,float3(.72,.93,.91)*(.28+.72*f.sun.w),.81*foam*f.quality[18]);
@@ -286,7 +290,7 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
     }
     if(traffic.y>=0&&(mat==0||mat==7)){
         float h=traffic.y;
-        float3 loadColor=h<.24?float3(.15,.87,.38):h<.49?float3(.98,.82,.16):h<.74?float3(1,.43,.07):float3(1,.12,.105);
+        float3 loadColor=h<.24?float3(.15,.87,.38):h<.49?float3(.98,.82,.16):h<.74?float3(1,.43,.07):h<.94?float3(1,.12,.105):float3(.49,.015,.027);
         color=mix(color,loadColor,.69);
     }
     if(mat==10)color+=.14*(1-f.sun.w);
@@ -302,6 +306,8 @@ fragment float4 streetFS(Street in [[stage_in]],constant Frame &f [[buffer(1)]],
         float puddle=smoothstep(.04,.31,grain(in.p.xz*.19));
         float shimmer=pow(1-saturate(normalize(f.eye.xyz-in.p).y),3.);
         color=mix(color,color*.61+horizon(f)*(.06+.55*shimmer*puddle),f.weather.y);
+        float3 wetRay=reflect(normalize(in.p-f.eye.xyz),float3(0,1,0));
+        color+=float3(.45,.39,.32)*pow(saturate(dot(wetRay,f.light.xyz)),62.)*puddle*f.weather.y*f.sun.w;
         color=mix(color,float3(.72,.79,.85)*(.4+.6*f.sun.w),traffic.w*(.76+.15*puddle));
     }
     return float4(haze(color,in.p,f),alpha);
@@ -382,6 +388,12 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
     int m=int(in.tint.w+.5);float style=in.detail.y,seed=in.detail.z;
     float night=1-f.sun.w;
     float3 base=in.tint.rgb,glow=float3(0);
+    if(m==20){
+        float3 ray=reflect(-view,n);
+        float rim=powr(saturate(1.-abs(dot(n,view))),3.);
+        base=mix(base,skyColor(ray,f),(.035+.26*rim)*smoothstep(-.3,.4,ray.y));
+        glow+=float3(.73,.68,.56)*pow(saturate(dot(ray,f.light.xyz)),96.)*f.sun.w;
+    }
     if(m==19)return float4(base*(.72+.28*abs(n.y)),1.);
     if(m==17||m==18)glow=base*(m==18?1.55:.26+1.65*night);
     float grain=cityNoise(floor(uv*25)+seed)-.5;
@@ -448,6 +460,9 @@ fragment float4 cityFS(CityRaster in [[stage_in]],constant Frame &f [[buffer(1)]
         float light=cityNoise(pane+float2(seed,style*43));
         float3 paneTint=mix(float3(.22,.39,.485),reflected,.29+.37*fresnel+.14*light);
         paneTint+=float3(.031,.051,.065)*light;
+        float blind=step(.72,light)*(1.-smoothstep(.35,.49,fract(uv.y*.6)));
+        paneTint=mix(paneTint,float3(.66,.605,.49),.28*blind*nearFade);
+        paneTint*=1.-.12*nearFade*blind*step(.68,fract(uv.y*9.));
         glow+=paneTint*(.18+.14*night)*glass;
         base=mix(base,paneTint,glass);
         float power=windowEmission(m,light,f.sun.w);

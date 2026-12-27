@@ -55,7 +55,7 @@ inline void paint(Dispatch &d,World w){
         if(b.overlay!=n){b.overlay=n;w.d.dirty.insert(b.tile());}
     }
 }
-inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f){
+inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f,V breeze={}){
     if(d.focus&&d.calls.count(d.focus)){
         auto p=d.calls.at(d.focus).pos;a.face(p,{1,0,0});
         for(int i=0;i<20;i++)a.part({8*cosf(i*pi/10),1,8*sinf(i*pi/10)},{1.4f,.55f,1.4f},{1,.64f,.08f});
@@ -94,8 +94,8 @@ inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f){
     }
     for(auto &entry:d.calls){
         auto &c=entry.second;
-        if(c.type==Beat||flat(c.pos-f.eye)>530)continue;
-        if(--left<0)break;
+        if(!c.live()||c.type==Beat||flat(c.pos-f.eye)>530)continue;
+        if(!c.vehicle&&c.fire<=0&&--left<0)continue;
         bool site=c.site&&w.d.lots.count(c.site);
         auto p=site?w.d.lots.at(c.site).center:c.pos;
         float h=site?w.d.lots.at(c.site).height():1;
@@ -105,24 +105,29 @@ inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f){
             for(int i=0;i<6;i++){
                 float r=scale*(1+fmodf(t*1.5f+i*.71f,5.f));
                 a.part({sinf(i*2.f)*2,h+r*.33f,cosf(i*2.f)*2},{1.6f,r,1.3f},{1,.1f+.06f*r,.02f},18,city::Crown);
-                a.part({r*.85f,h+3+r*2,0},{r,r*1.4f,r},{.25f,.245f,.24f},0,city::Crown);
+                float age=fmodf(t*.25f+i/6.f,1.f);
+                float radius=scale*(2+5*age)*min(1.f,(1-age)*5);
+                a.part({breeze.z*age*age,h+3+age*17,breeze.x*age*age},{radius,radius*1.4f,radius},{.23f+.21f*age,.225f+.21f*age,.22f+.21f*age},0,city::Crown);
             }
             for(auto &item:d.units){
                 auto &u=item.second;if(u.call!=c.id||u.task!=Fight||u.stage!=Working||w.now()<u.due)continue;
                 auto vehicle=w.agent(u.agent);if(!vehicle||(!u.water&&!d.pressure(w,c.site)))continue;
                 V from=vehicle->p,dir=unit(road::horizontal(p-from));a.face(from,dir);
-                a.part({0,.22f,1.45f},{.12f,.1f,3},{.95f,.76f,.19f});
-                a.part({0,.89f,2.7f},{.53f,1.36f,.42f},{.15f,.21f,.31f});
-                a.part({0,1.66f,2.7f},{.51f,.35f,.48f},{1,.82f,.16f},0,city::Crown);
+                float reach=min(1.f,.1f+(w.now()-u.due)*.5f);
+                a.part({0,.22f,1.35f*reach},{.12f,.1f,2.7f*reach},{.95f,.76f,.19f});
+                a.part({0,.89f,2.7f*reach},{.53f,1.36f,.42f},{.15f,.21f,.31f});
+                a.part({0,1.66f,2.7f*reach},{.51f,.35f,.48f},{1,.82f,.16f},0,city::Crown);
                 if(u.model==10||u.model==25){
                     float size=min(30.f,h)*min(1.f,(w.now()-u.due+1)/6.f);
                     for(float dx:{-.38f,.38f})a.part({dx,3+size*.43f,size*.25f},{.15f,.19f,size},{.87f,.88f,.92f},0,city::Block,0,-1.05f);
                 }
-                from=from+dir*2.7f;
+                if(c.waterUsed<=0)continue;
+                bool foam=u.model==26||u.model==27;
+                from=from+dir*(2.7f*reach);
                 for(int i=0;i<18;++i){
                     float s=fmodf(i/18.f+t,1.f);
                     a.face(from+(p-from)*s,dir);
-                    a.part({0,1.3f+h*s+9*s*(1-s),0},{.22f,.22f,.38f},{.43f,.78f,.98f});
+                    a.part({0,1.3f+h*s+9*s*(1-s),0},{.15f+.23f*s,.15f+.2f*s,.38f},foam?V{.94f,.98f,1}:V{.43f,.78f,.98f});
                 }
             }
         }else if(c.out>=0&&!c.road)continue;

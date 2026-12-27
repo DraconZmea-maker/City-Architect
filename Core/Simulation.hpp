@@ -227,7 +227,7 @@ struct Simulation {
     void rebuild(const Surface &s,const Graph &g,const zone::Grid &grid,const city::District &district){
         ++topology;
         auto old=std::move(agents);agents.clear();
-        recurring.clear();blockedCount=0;curves.clear();conflicts.clear();walkZones.clear();Network prior=std::move(net);net.build(s,g);net.sensitivity=prior.sensitivity;net.endpoints(g,grid,district);indexEntrances(district);
+        conditions.clear();recurring.clear();blockedCount=0;curves.clear();conflicts.clear();walkZones.clear();Network prior=std::move(net);net.build(s,g);net.sensitivity=prior.sensitivity;net.endpoints(g,grid,district);indexEntrances(district);
         nearLane.clear();nearLane.resize(net.lanes.size());
         for(auto &a:old){
             if(a.step==Done)continue;
@@ -503,6 +503,8 @@ struct Simulation {
                 }
                 a.route[a.hop+1]=best;
             }
+            bool rescue=a.urgent&&a.wait>=30;
+            if(rescue&&a.wait-dt<30){a.recheck=time;a.cooldown=0;}
             float gap=clearance(a,a.track(),a.distance);
             if(!a.foot&&a.next()>=0&&a.previous<0&&a.contraflow<0&&time>=a.recheck&&routeBudget>0&&
                (a.wait>(a.urgent?2:8)||net.load[a.next()]>(a.urgent?.42f:.72f)||net.lanes[a.next()].closed||net.lanes[a.next()].condition<1))detour(a);
@@ -516,11 +518,11 @@ struct Simulation {
                 auto &b=agents[other];if(!b.urgent||b.step!=Travel)continue;
                 if(a.distance>b.distance&&a.distance-b.distance<40){yielding=true;break;}
             }
-            if((gap<max(23.f,a.speed*3.5f)||yielding)&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0||a.urgent||yielding)){
-                for(int target:l.adjacent)if((yielding||clearance(a,target,net.lanes[target].project(a.p))>gap+7)&&change(k,target))return;
+            if((rescue||gap<max(23.f,a.speed*3.5f)||yielding)&&a.cooldown<=0&&!a.foot&&a.previous<0&&(!far||settings.mode>0||a.urgent||yielding)){
+                for(int target:l.adjacent)if((yielding||rescue||clearance(a,target,net.lanes[target].project(a.p))>gap+7)&&change(k,target))return;
             }
             float end=a.next()<0?a.goal.d:l.length(),remain=max(0.f,end-a.distance);
-            if(a.urgent&&a.contraflow<0&&gap<24&&a.previous<0)passQueue(a,l,end);
+            if(a.urgent&&a.contraflow<0&&(gap<24||rescue)&&a.previous<0)passQueue(a,l,end);
             float cap=a.foot?1.06f+.09f*(a.id%9):l.limit*l.hazard;
             if(a.urgent)cap=min(27.f,cap*(fastUnits?1.38f:1.25f));
             if(a.contraflow>=0){
@@ -715,7 +717,14 @@ struct Simulation {
             }else a.goal={a.track(),l.length()};a.step=Travel;a.indicator=0;
         }
     }
+    struct Congestion{
+        int vehicles=0,queued=0;
+        float speed=0,queueLength=0,delay=0;
+        bool obstruction=false,closed=false,signal=false;
+    };
+    vector<Congestion> conditions;
     void measure(){
+        conditions.assign(net.byEdge.size(),{});
         int dc=stats.drawCars,dp=stats.drawPeople,dk=stats.drawParked;
         stats={};stats.drawCars=dc;stats.drawPeople=dp;stats.drawParked=dk;
         for(size_t i=0;i<net.load.size();++i)net.load[i]=background[i];
@@ -725,11 +734,19 @@ struct Simulation {
             if(a.foot){stats.walking++;continue;}
             if(a.step==Parked){stats.parked++;continue;}
             stats.moving++;stats.kmh+=a.speed*3.6f;stats.queued+=a.wait>.5f;
-            auto &l=net.lanes[a.track()];net.load[a.track()]+=(a.length()+2.4f)/max(4.f,l.length());
+            auto &l=net.lanes[a.track()];
+            auto &c=conditions[l.edge];++c.vehicles;c.speed+=a.speed*3.6f;
+            c.obstruction|=a.disabled;c.signal|=a.delayCause==2&&a.wait>0;
+            if(a.wait>.5f||a.disabled){++c.queued;c.queueLength+=a.length()+1.5f;c.delay+=a.wait;}
+            float slow=1-clamp(a.speed/max(1.f,l.limit),0.f,1.f);
+            float jam=a.disabled?1.f:slow*min(.99f,.22f+min(30.f,a.wait)*.025f);
+            net.heat[l.edge]=max(net.heat[l.edge],jam);
+            net.load[a.track()]+=(a.length()+2.4f)/max(4.f,l.length());
         }
         if(stats.moving)stats.kmh/=stats.moving;
         for(size_t i=0;i<net.lanes.size();i++){
             auto j=net.lanes[i].edge;
+            if(net.lanes[i].closed){conditions[j].closed=true;net.heat[j]=1;}
             net.heat[j]=max(net.heat[j],min(1.f,net.load[i]));
         }
     }

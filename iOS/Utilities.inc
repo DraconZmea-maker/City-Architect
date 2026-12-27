@@ -76,6 +76,35 @@
 }
 -(void)utilityAction:(UIButton*)b{
     int tag=int(b.tag);auto &u=engine->networks;auto &g=engine->editor;
+    if(tag==650)engine->growth.autoFiber=!engine->growth.autoFiber;
+    if(tag==651)engine->growth.autoHeat=!engine->growth.autoHeat;
+    if(tag==652){
+        engine->growth.autoTowers=!engine->growth.autoTowers;
+        [NSUserDefaults.standardUserDefaults setBool:!engine->growth.autoTowers forKey:@"disableRadioLink"];
+    }
+    if(tag==653){
+        u.sync(g.graph,engine->district,engine->trafficSim.topology);
+        int breaks=0,overloaded=0,shortage=0;
+        for(auto &item:u.net.ports){
+            auto &m=engine->district.lots.at(item.first).meter;
+            if(m.need[0]<=0)continue;
+            if(u.net.nodes[item.second.point[0]].arcs.empty())++breaks;
+            else if(!u.awaitingFlow&&m.ratio(0)<.999f)++shortage;
+        }
+        for(auto &a:u.net.arcs)if((a.channel==0||a.channel==3)&&a.load()>.995f)++overloaded;
+        [self projectNotice:[NSString stringWithFormat:@"Без кабеля · %d\nЛиний на пределе · %d\nНедостаточная подача · %d\n%@",breaks,overloaded,shortage,u.awaitingFlow?@"Подача ожидает расчёта.":@"Откройте слой электроснабжения для поиска участка."]];return;
+    }
+    if(tag==654){
+        unsigned mask=g.services&7;
+        if(!mask){[self projectNotice:@"Включите хотя бы одну сеть из первых трёх."];return;}
+        long long price=u.retrofitCost(g.graph,engine->economy,mask);
+        [self confirmMoney:@"Достроить сети?" detail:[NSString stringWithFormat:@"Недостающие кабели и трубы на улицах 1–4 · %lld ₽",price] run:^{
+            auto &r=*self->engine;
+            if(!r.networks.retrofit(r.editor.graph,r.economy,mask,price)){[self projectNotice:@"Недостаточно средств или изменилась смета."];return;}
+            r.networks.sync(r.editor.graph,r.district,r.trafficSim.topology);
+            [self showFinance];
+        }];return;
+    }
     if(tag>=2000){
         if(tag-2000>=int(u.displayed.size()))return;
         utilityKey=u.displayed[tag-2000];

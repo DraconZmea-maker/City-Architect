@@ -48,6 +48,11 @@
         }else if(financeTab==22){
             note(@"При строительстве улиц 1–4 · оплата включена в смету. Замена сохраняет старые сети.");
             for(int i=0;i<3;i++)toggle(media[i],engine->editor.services&(1u<<i),610+i);
+            toggle(@"Оптика вдоль улиц",engine->growth.autoFiber,650);
+            toggle(@"Тепловые сети вдоль улиц",engine->growth.autoHeat,651);
+            toggle(@"Автоматическое подключение вышек",engine->growth.autoTowers,652);
+            button(@"Проверить электросеть",653);y+=47;
+            button(@"Достроить выбранные сети на существующих улицах",654);y+=47;
             note(@"Вручную · соедините точки двумя касаниями. Окончание ЛЭП у границы открывает обмен.");
             button([NSString stringWithFormat:@"Уровень %d · кабель %d м, вода %d м, стоки %d м",1+u.depth,1+4*u.depth,2+4*u.depth,3+4*u.depth],603);y+=47;
             toggle(@"Автоматический выбор глубины",u.automaticDepth,630);
