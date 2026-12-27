@@ -258,7 +258,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     art.layer.cornerRadius=12;art.clipsToBounds=YES;
     place(menu,art,18,16,54,54);
     place(menu,label(@"CITY  ARCHITECT",23,UIFontWeightHeavy,cloud()),85,14,268,32);
-    place(menu,label(@"0.19    /    ГОРОДСКОЙ СИМУЛЯТОР",12,UIFontWeightBold,mint()),86,45,315,21);
+    place(menu,label(@"0.21    /    ГОРОДСКОЙ СИМУЛЯТОР",12,UIFontWeightBold,mint()),86,45,315,21);
     NSArray *titles=@[@"Продолжить",@"Мои города",@"Новый город",@"Выбор карты",@"Генератор карт",@"Настройки"];
     NSArray *icons=@[@"play.fill",@"building.2",@"plus",@"map",@"mountain.2",@"gearshape"];
     SEL actions[]={@selector(continueProject),@selector(myCities),@selector(newProject),@selector(newProject),@selector(startGenerator),@selector(openSettings)};
@@ -267,7 +267,7 @@ static void place(UIView *parent,UIView *child,CGFloat x,CGFloat y,CGFloat w,CGF
     menu.alpha=0;[UIView animateWithDuration:.32 animations:^{self->menu.alpha=1;}];
 }
 -(void)aboutCity{
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"City Architect · 0.19" message:@"Автономный градостроительный симулятор. Начните с дороги и жилых зон. Проверьте доступность воды, электричества и рабочих мест в разделе информационных карт." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"City Architect · 0.21" message:@"Автономный градостроительный симулятор. Начните с дороги и жилых зон. Проверьте доступность воды, электричества и рабочих мест в разделе информационных карт." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }

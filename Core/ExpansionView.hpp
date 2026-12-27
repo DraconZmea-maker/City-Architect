@@ -37,6 +37,32 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
         V d=q-p;if(flat(d)<.1f)return;
         a.face((q+p)*.5f,unit(road::horizontal(d)));a.part({0,.17f,0},{width,.16f,road::len(d)},color,9,city::Block,0,atan2f(-d.y,flat(d)));
     };
+    if(x.layer>=42&&x.layer<=44){
+        for(Key k:x.byGroup[Radio]){
+            if(!w.d.lots.count(k)||!x.sites.count(k))continue;
+            auto &tower=w.d.lots.at(k);int type=tower.design.project;
+            if(generationOf(type)!=x.layer-39)continue;
+            int issue=x.sites.at(k).connectionIssue;
+            if(issue&&issue!=5)continue;
+            V p=tower.streetGate;float radiusM=radius(type);
+            if(flat(p-f.eye)>radiusM+1500)continue;
+            for(int ring=1;ring<=2;ring++){
+                float distance=radiusM*.5f*ring;
+                int steps=clamp(int(distance*190.f/max(160.f,flat(p-f.eye))),36,156);
+                auto point=[&](int j){
+                    float theta=2*pi*j/steps;
+                    V q=p+V{cosf(theta),0,sinf(theta)}*distance;
+                    q.y=max(.05f,s.ground(q.x,q.z))+.38f;return q;
+                };
+                V last=point(0);
+                for(int j=1;j<=steps;j++){
+                    V q=point(j);
+                    if(near(q,1650))segment(last,q,ring==1?.85f:1.5f,issue?V{1,.3f,.12f}:ring==1?V{.14f,.92f,.5f}:V{.1f,.63f,.97f});
+                    last=q;
+                }
+            }
+        }
+    }
     if(x.layer==49){
         auto &c=w.e.council;
         for(auto &area:c.areas)for(int cell:area.second.cells){
@@ -134,7 +160,10 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
         V c=t.kind==17?V{.91f,.35f,.3f}:V{.1f+t.kind%4*.066f,.32f+.039f*(t.kind%7),.12f+.024f*(t.kind%5)};
         if(h>4&&near(t.p,330))a.part({0,h*.25f,0},{.35f,h*.5f,.35f},{.34f,.21f,.11f},0,city::Tube);
         float width=h>4?h*.54f:2;
-        a.part({0,h*.65f,0},{width,h*.79f,width},c,10,t.kind<5?city::Hip:city::Crown);
+        float sway=.032f*sinf(t.yaw*8+w.sim.time*1.8f);
+        a.part({0,h*.65f,0},{width,h*.79f,width},c,10,t.kind<5?city::Hip:city::Crown,0,sway);
+        if(h>4&&near(t.p,185))for(float k:{-1.f,1.f})
+            a.part({k*.21f*width,h*(.57f+.07f*k),k*.19f*width},{.7f*width,.52f*h,.66f*width},c*(1+.14f*k),10,city::Crown,0,sway);
     }
     if(x.layer==7||x.layer==8)for(int i=0;i<1024;i++){
         V q=Resources::center(i);if(!near(q,1800))continue;
@@ -201,7 +230,22 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
             while(at<0&&legs&&segment>0){track=&(*legs)[--segment];at+=track->length();}
             if(at<0)break;
             V p=track->pos(at);if(mode==3&&x.layer==21)p.y=max(p.y,s.ground(p.x,p.z)+1);
-            a.face(p,track->axis(at));a.part({0,1,0},{wide,1.6f,len},tint);
+            V span=track->pos(at+len*.32f)-track->pos(at-len*.32f);
+            a.face(p,mode<=4&&flat(span)>.1f?unit(span):track->axis(at));
+            a.part({0,1,0},{wide,1.6f,len},tint,20);
+            if(mode<=4&&near(p,330)){
+                for(float sign:{-1.f,1.f}){
+                    for(float end:{-1.f,1.f}){
+                        V hub{sign*wide*.485f,.39f,end*len*.32f};
+                        a.part(hub,{.78f,.23f,.78f},{.09f,.11f,.13f},0,city::Tube,0,at/.39f,true);
+                        hub.x+=sign*.122f;
+                        a.part(hub,{.43f,.034f,.43f},{.58f,.63f,.68f},9,city::Tube,0,0,true);
+                    }
+                    a.part({sign*wide*.502f,1.51f,0},{.04f,.09f,len*.97f},{.94f,.91f,.79f});
+                }
+                if(mode!=2)a.part({0,2.76f,-len*.18f},{1.72f,.26f,len*.28f},{.69f,.73f,.76f},9);
+                if(i>0)a.part({0,1.2f,len*.5f+.29f},{wide*.76f,1.92f,.64f},{.18f,.18f,.2f},9);
+            }
             a.part({0,2,0},{wide*.95f,.91f,len*.88f},{.11f,.24f,.32f},6);
             a.part({0,2.57f,0},{wide,.23f,len*.9f},{.85f,.92f,.97f});
             if(mode<=2&&near(p,480)){
@@ -216,13 +260,25 @@ inline void draw(Expansion &x,World w,traffic::Actors &a,const CameraFrame &f,co
                     a.part({wide*.32f*k,1.3f,len*.505f},{.4f,.22f,.1f},{1,.95f,.71f},17);
                     if(mode!=2){
                         for(float side:{-1.f,1.f})
-                            a.part({wide*.5f,.54f,len*.29f*k+side*(dwell?.73f:.28f)},{.09f,1.8f,.53f},{.15f,.23f,.27f});
+                            a.part({wide*.5f,.54f,len*.29f*k+side*(.28f+.45f*min(1.f,min(4.f-dwell+float(w.p.carry),dwell-float(w.p.carry)))*(dwell>0))},{.09f,1.8f,.53f},{.15f,.23f,.27f});
                         for(int j=-3;j<=3;j++)a.part({wide*.479f*k,2,j*len*.115f},{.08f,.94f,.065f},tint);
                     }
                     a.part({wide*.32f*k,1.2f,-len*.505f},{.28f,.22f,.09f},{dwell?1.f:.55f,.03f,.025f},17);
                 }
             }
+            if(mode==5&&near(p,470)&&!dwell){
+                for(float k:{-1.f,1.f})for(int j=0;j<7;++j){
+                    float tail=fmodf(w.sim.time*3+j*2.f,14.f);
+                    a.part({k*(2.8f+.23f*tail),.11f,-len*.46f-tail},{.63f+tail*.06f,.09f,1.52f},{.74f,.89f,.91f},0,city::Block,-k*.21f);
+                }
+            }
             if(mode==6){
+                if(dwell>0&&near(p,360)){
+                    float load=min(1.f,min(24.f-dwell+float(w.p.carry),dwell-float(w.p.carry))*.2f);
+                    a.part({4.3f,1.1f,7.f},{4.8f,2.2f,2.4f},{.98f,.73f,.2f});
+                    a.part({4.3f,2.36f,7.f},{4.7f,.22f,2.f},{.14f,.19f,.21f});
+                    a.part({6.f-3.8f*load,2.99f,7.f},{1.3f,1.18f,1.6f},{.52f,.62f,.69f},9);
+                }
                 a.part({0,1.4f,0},{22,.37f,3},tint);
                 a.part({0,3,-10},{.5f,4,3},tint);
                 a.part({0,2.1f,-9.6f},{8,.24f,1.8f},tint);

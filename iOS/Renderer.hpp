@@ -284,7 +284,11 @@ public:
     int missingBatch()const{return blocks.missing;}
     int takeMissingBatch(){int value=blocks.missing;blocks.missing=-1;return value;}
     void buildingRange(float value){blocks.range=300+5700*value;}
+    void restoreBuildings(city::CityRenderer &cache){blocks.loaded=std::move(cache.loaded);}
     void resetDisplay(){
+        // A saved editing layer must not hide the restored scene.
+        networks.resetTool();networks.tool=-1;networks.layer=0;networks.painted=-1;
+        networks.changed=true;networks.sync(editor.graph,district,trafficSim.topology);
         blocks.missing=-1;
         earth.clear();roadGrade.clear();grading=false;land.upload(dev,surface.land);water.upload(dev,surface.water);backlog=0;
         gallery=zoning=trafficMap=false;placement={};draftLine={};survey.clear();
@@ -382,7 +386,7 @@ public:
         unordered_map<uint64_t,RoadBuffer> next;
         enumerateMeshes(editor.graph,[&](uint64_t key,uint64_t uid,bool hub,auto build){
             auto it=streets.find(key);
-            if(it!=streets.end()){next.emplace(key,std::move(it->second));return;}
+            if(it!=streets.end()&&!(lightsOnly&&hub)){next.emplace(key,std::move(it->second));return;}
             road::Geometry mesh(surface);build(mesh);next[key].ident=uid;next[key].junction=hub;next[key].upload(dev,mesh);
         });
         streets.swap(next);next.clear();illumination();
@@ -393,7 +397,7 @@ public:
                 auto &node=trafficSim.net.nodes[l.to];
                 node.signal=l.rule==road::Rule::Signal;
                 node.plan=g.programs.count(g.junctionKey(l.to))?g.programs.at(g.junctionKey(l.to)):road::Program{};
-                node.bias=0;node.lastCycle=-1;networks.last=-1;
+                node.bias=0;node.lastCycle=-1;
             }
             return;
         }
@@ -580,7 +584,7 @@ public:
         if(networks.layer||industry.layer||economy.layer){response.layer=0;response.painted=0;}
         else if(response.layer||response.painted>0)civic::paint(response,civicWorld());
         if(!gallery){
-            actors.collect(trafficSim,f);
+            actors.collect(trafficSim,f,&surface);
             if(trafficMap)for(auto [key,id]:trafficSim.net.junctionMap){
                 if(!trafficSim.net.nodes[id].signal)continue;
                 V pos=editor.graph.nodes[id].p;
@@ -589,6 +593,26 @@ public:
                 actors.face(pos,{1,0,0});
                 V color=editor.graph.signals.count(key)?V{.12f,.95f,.37f}:V{.08f,.45f,1};
                 actors.part({0,2,0},{size,1.6f,size},color,19,city::Tube);
+            }
+            for(auto &it:growth.land.areas){
+                auto found=district.lots.find(it.first);
+                if(found==district.lots.end())continue;
+                auto &b=found->second;int recipe=b.production.recipe;
+                if(recipe<7||recipe>10||b.phase!=city::Phase::Ready||road::flat(f.eye-b.center)>250)continue;
+                float scale=min(b.width,b.depth)/24.f;
+                float swing=industry.operating.count(it.first)?.32f*sinf(trafficSim.time*1.6f):0;
+                V steel{.27f,.31f,.34f},yellow{.95f,.56f,.08f};
+                V hinge=b.local(-2*b.width/24.f,1.55f*scale,3*b.depth/24.f);
+                V forward=b.facing(),axis=road::side(forward)*(-1);
+                actors.face(hinge,axis);
+                float pitch=.75f+swing;
+                V elbow=axis*(3.35f*scale*cosf(pitch))+V{0,3.35f*scale*sinf(pitch),0};
+                actors.part({0,elbow.y*.5f,dot(elbow,axis)*.5f},{.52f*scale,.56f*scale,3.35f*scale},yellow,0,city::Block,0,-pitch);
+                actors.face(hinge+elbow,axis);
+                float angle=1.15f-.5f*swing;
+                V tip{0,-2.23f*scale*sinf(angle),2.23f*scale*cosf(angle)};
+                actors.part(tip*.5f,{.4f*scale,.36f*scale,2.23f*scale},yellow,0,city::Block,0,angle);
+                actors.part(tip,{1.05f*scale,.61f*scale,.83f*scale},steel,9,city::Block,0,swing);
             }
             for(auto k:industry.operating){
                 auto it=district.lots.find(k);if(it==district.lots.end())continue;

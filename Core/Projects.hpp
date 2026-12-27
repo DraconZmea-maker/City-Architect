@@ -191,7 +191,13 @@ inline std::unique_ptr<State> decode(const void *p,size_t n){
         // only described changes since that scene's last frame.
         auto &d=s->district;
         d.tiles.clear();d.dirty.clear();
-        for(const auto &entry:d.lots){
+        for(auto &entry:d.lots){
+            entry.second.normalizeDemand();
+            auto it=s->growth.sites.find(entry.first);
+            if(it!=s->growth.sites.end()){
+                int &issue=it->second.problem;
+                if(issue>=0&&issue<=2&&entry.second.meter.ratio(issue)>=.999f)issue=-1;
+            }
             int tile=entry.second.tile();
             d.tiles[tile].insert(entry.first);
             d.dirty.insert(tile);

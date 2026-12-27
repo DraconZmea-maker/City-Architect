@@ -35,6 +35,22 @@ inline void expansionTests(const ca::Surface &s){
     };
     put(1,-1);put(2,m::Garage);put(3,m::Stop);put(10,m::Shelter);put(11,-1);put(5,m::Primary);put(6,m::Branch);
     put(7,m::Exchange);put(8,m::Data);put(9,m::Budget);put(12,m::Park);
+    for(int id=0;id<m::Count;id++){
+        city::Site site;site.design.project=id;
+        for(int j=0;j<3;j++)site.meter.need[j]=3;
+        site.meter.pending=1;site.meter.fault=2;
+        site.normalizeDemand();
+        auto req=site.demand();
+        if(m::generationOf(id)||id==m::Stop||id==m::Shelter||id==m::TramStop||id==m::Relay||id==m::Data)
+            assert(!req.water&&!req.sewer&&!site.meter.pending&&!site.meter.fault);
+        assert((site.meter.need[1]>0)==req.water&&(site.meter.need[2]>0)==req.sewer);
+    }
+    for(int id=0;id<utility::Count;id++){
+        city::Site site;site.design.plant=id;
+        assert(site.demand().water==(utility::catalog[id].water>0));
+    }
+    city::Site house;assert(house.demand().water&&house.demand().sewer);
+    house.design.parking=1;assert(!house.demand().water&&!house.demand().sewer);
     sim.rebuild(s,g,z,d);p.sync(sim,d);
     for(int k:{2,5,6,7,8,9,12}){
         life::Family h;h.id=p.families.size();h.home=k==12?11:1;
@@ -48,7 +64,10 @@ inline void expansionTests(const ca::Surface &s){
     for(int t:{m::ThreeG,m::FourG,m::FiveG}){
         d.lots.at(9).design.project=t;x.facilities(w);x.digital(w);
         assert(x.subscribers[m::generationOf(t)-3]>0);
-        x.autoFiber=false;x.digital(w);assert(x.subscribers[m::generationOf(t)-3]>0);
+        x.autoFiber=false;
+        auto workers=p.places.at(9).workers;p.places.at(9).workers.clear();
+        x.digital(w);assert(x.subscribers[m::generationOf(t)-3]>0);
+        p.places.at(9).workers=workers;
         x.autoTowers=false;x.digital(w);assert(!x.online);
         x.autoTowers=true;x.autoFiber=true;
         d.lots.at(9).meter.got[0]=0;x.digital(w);assert(!x.subscribers[m::generationOf(t)-3]);

@@ -84,6 +84,17 @@ int main(int argc,char **argv){
         }
         assert(saved&&saved->population.speed==speed&&saved->patch==snapshot->patch);
     }
+    for(auto &it:snapshot->district.lots){
+        auto &b=it.second;b.design.project=metro::FourG;
+        b.meter.need[1]=b.meter.need[2]=4;b.meter.fault=3;b.meter.pending=8;
+    }
+    auto archived=projects::encode(*snapshot);auto restored=projects::decode(archived.data(),archived.size());
+    assert(restored);
+    for(auto &it:restored->district.lots){
+        auto &b=it.second;auto &m=b.meter;
+        assert(!m.need[1]&&!m.need[2]&&!m.fault&&!m.pending);
+        for(int lod=0;lod<3;lod++){city::Kit kit;kit.build(b,lod);assert(kit.count());}
+    }
     projects::Archive out;out.out.resize(16);snapshot->visit(out,true);
     uint64_t n=out.out.size();auto ptr=out.out.data();memcpy(ptr,"CA16",4);memcpy(ptr+4,&n,8);
     auto crc=projects::checksum(ptr+16,n-16);memcpy(ptr+12,&crc,4);

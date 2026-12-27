@@ -36,8 +36,21 @@ int main(int argc,char **argv){
   state->trafficSim.rebuild(s,g,state->zones,state->district);
   auto bytes=projects::encode(*state);auto copy=projects::decode(bytes.data(),bytes.size());
   assert(copy&&copy->graph.signals.at(key)&&copy->graph.programs.at(key).green==22);
+  traffic::Junction j;j.plan=copy->graph.programs.at(key);
+  j.plan.setDuration(584,8);j.plan.setDuration(582,3);j.plan.setDuration(581,32);
+  assert(j.plan.red()==32&&j.period()==57);
+  int green=0,amber=0,red=0,walk=0;
+  for(int t=0;t<57;++t){
+   float p=j.phaseTime(t+.1f);int a=roadAspect(p,0),b=roadAspect(p,1);
+   assert(!(a&&b));assert(!walkAspect(p)||(!a&&!b));
+   green+=a==2;amber+=a==1;red+=!a;walk+=walkAspect(p);
+  }
+  assert(green==22&&amber==3&&red==32&&walk==8);
   road::Geometry mesh(s);mesh.junction(copy->graph,hub);
-  assert(any_of(mesh.vertices.begin(),mesh.vertices.end(),[](auto &v){return v.tag.z==road::Red0;}));
+  auto lamps=[](auto &m){return count_if(m.vertices.begin(),m.vertices.end(),[](auto &v){return v.tag.z==road::Red0;});};
+  assert(lamps(mesh)>=4*24&&!mesh.batches.empty());
+  copy->graph.signals[key]=false;road::Geometry off(s);off.junction(copy->graph,hub);assert(!lamps(off));
+  assert(copy->graph.crossing(q(-450))==hub&&copy->graph.signals.at(key));
  }
  {
   road::Editor editor;
@@ -63,6 +76,47 @@ int main(int argc,char **argv){
   }
   printf("Six parallel and opposing approaches: %d simultaneously\n",peak);assert(peak==6);
  }
+ {
+  road::Editor e;
+  auto line=[&](V a,V b){e.kind=2;e.tap(s,a,3);e.tap(s,b,3);assert(e.commit(s));};
+  line(q(-730),q(-130));
+  line(road::onGround(s,{-430,0,170}),road::onGround(s,{-430,0,430}));
+  auto &g=e.graph;traffic::Simulation sim;zone::Grid z;city::District d;
+  int h=-1;for(int i=0;i<int(g.nodes.size());++i)if(g.eligible(i))h=i;
+  assert(h>=0);auto key=g.junctionKey(h);g.programs[key].green=80;
+  sim.rebuild(s,g,z,d);auto &n=sim.net;
+  for(int i=0;i<int(n.lanes.size());++i){
+   auto &l=n.lanes[i];if(l.foot||l.to!=h||l.phase)continue;
+   for(int j:l.next)if(dot(l.axis(l.length()),n.lanes[j].axis(0))>.99f&&abs(n.lanes[j].offset-l.offset)<.1f){
+    for(int a=0;a<5;++a){
+     assert(sim.launch({i,l.length()-15-23*a},{j,105},traffic::Sedan));
+     sim.agents.back().speed=11;
+    }
+    break;
+   }
+  }
+  int count=int(sim.agents.size());assert(count==30);
+  {
+    auto obstruction=sim;auto &first=obstruction.agents.front();
+    int lane=first.next();auto lead=first;
+    lead.id=99999;lead.route={lane};lead.hop=0;lead.speed=0;lead.disabled=true;
+    lead.p=n.lanes[lane].pos(3);lead.distance=3;
+    obstruction.agents.push_back(lead);obstruction.index();
+    assert(!obstruction.exitSpace(obstruction.agents.front(),1.45f));
+    assert(obstruction.exitSpace(obstruction.agents.at(5),1.45f));
+  }
+  float slow=100;int peak=0;
+  for(int t=0;t<450&&n.nodes[h].passed<30;t++){
+   sim.step(s,.04f,{},false);int current=0;
+   for(auto &a:sim.agents){
+    if(a.step==traffic::Turning)++current;
+    if(a.step==traffic::Turning||a.next()>=0)slow=min(slow,a.speed);
+   }
+   peak=max(peak,current);
+  }
+  printf("Stream: %u/%d entered, %d inside, minimum %.2f m/s\n",n.nodes[h].passed,count,peak,slow);
+  assert(n.nodes[h].passed==30&&slow>8);
+ }
  for(int count:{1,3,10,20,40}){
   road::Graph g;g.add(2,road::route(s,{q(-850),q(-260)},road::Line));
   traffic::Simulation sim;zone::Grid z;city::District d;sim.rebuild(s,g,z,d);
@@ -85,6 +139,9 @@ int main(int argc,char **argv){
   auto dir=traffic::Actors::chassis(a,n);assert(abs(dir.y/dir.x-rise/100)<.001f);
   traffic::Actors actor;actor.face(n.lanes[0].pos(50),dir);
   assert(abs(dot(actor.front,actor.up))<.001f&&actor.up.y>.9f);
+  a.p=n.lanes[0].pos(50);a.heading=dir;
+  actor.automobile(a,0,3,&n,&s);
+  for(auto &batch:actor.shapes)for(auto &part:batch)assert(isfinite(part.origin.y)&&isfinite(part.z.x));
  }
  {
   road::Graph g;g.add(0,road::route(s,{q(-650),q(-450)},road::Line));money::Economy bank;bank.begin(money::Normal);

@@ -29,7 +29,9 @@
             auto &b=w.d.lots.at(k);auto &m=b.meter;
             if(!m.enabled||m.fault||m.wear<=0||m.ratio(0)<.5f||w.p.places.at(k).closed)return 0;
             int t=project(w,k),workers=int(w.p.places.at(k).workers.size());
-            return int(list[t].capacity*min(1.f,1.8f*workers/max(1,list[t].jobs))*m.ratio(0)*w.e.efficiency(19));
+            float staff=min(1.f,1.8f*workers/max(1,list[t].jobs));
+            if(generationOf(t)||t==Exchange||t==Relay||t==Hub||t==FiberNode)staff=max(.55f,staff);
+            return int(list[t].capacity*staff*m.ratio(0)*w.e.efficiency(19));
         };
         for(auto k:byGroup[Radio])if(project(w,k)==FiberNode&&supply(k)){
             int i=w.p.places.at(k).edge;if(i<0||i>=int(parent.size()))continue;
@@ -73,18 +75,19 @@
             for(auto &slot:free){
                 Key k=slot.first;
                 if(capacity[region(k)]||uplink.count(k))continue;
-                float best=1200;
+                float best=1e9f;
                 for(auto [hub,link]:hubs){
                     float distance=road::len(gate(w,k)-gate(w,hub));
                     if(distance<best){best=distance;uplink[k]=link;}
                 }
-                if(uplink.count(k))slot.second=min(slot.second,max(1,int(slot.second*(.75f-.4f*best/1200))));
+                if(uplink.count(k))slot.second=min(slot.second,max(1,int(slot.second*max(.2f,.75f-.4f*best/1200))));
             }
         }
         remaining=capacity;online=netUse=missingInternet=0;fill_n(subscribers,3,0);
         for(auto &it:sites){
             Key k=it.first;auto &m=it.second;int j=region(k);auto &a=w.p.places.at(k);
-            int users=max(1,a.occupied+int(a.workers.size())),unserved=users;
+            bool client=w.d.lots.at(k).demand().internet;
+            int users=max(1,a.occupied+int(a.workers.size())),unserved=client?users:0;
             V pos=gate(w,k);int cell=bin(pos);m.mobile=0;m.wired=0;m.speed=0;m.coverage.fill(0);
             int old=m.signal;float quality=0;
             auto &power=w.d.lots.at(k).meter;
@@ -124,6 +127,12 @@
                 tower&&free[k]==0?5:m.signal?0:!options.empty()||capacity[j]?5:j<0?4:free.empty()?6:7;
             if(m.connectionIssue==1||m.connectionIssue==2)m.signal=m.speed=m.mobile=m.wired=0;
             building.internet=m.signal;
+            if(tower&&powered&&free.count(k)&&(capacity[j]||uplink.count(k))){
+                m.signal=m.coverage[generationOf(type)-3];
+                m.connectionIssue=free[k]?0:5;
+                building.internet=m.signal;
+            }
+            if(!client)continue;
             if(!powered)unserved=users;
             online+=a.occupied*(users-unserved)/users;missingInternet+=unserved;netUse+=(users-unserved)*m.speed;
             if(!old&&m.signal&&a.occupied&&w.now()>60&&!a.families.empty()&&
@@ -141,6 +150,7 @@
                 w.e.transfer(h.cash,w.e.cash,charge,money::Sale,k);h.goods+=max(0LL,charge);
             }
         }
+        for(auto [k,slots]:free)if(!slots)sites[k].connectionIssue=5;
     }
     void heating(World w){
         heatOutput=heatUsed=heatLoss=heatDemand=0;heatCost=0;
@@ -195,7 +205,7 @@
         for(auto &it:sites){
             auto &m=it.second;auto &b=w.d.lots.at(it.first);auto &a=w.p.places.at(it.first);
             m.warmth=100;m.heat=0;int t=b.design.project;
-            if((t>=0&&list[t].group==Heat)||(!a.occupied&&!a.jobs)||temperature>=18)continue;
+            if(!b.demand().heat||(t>=0&&list[t].group==Heat)||(!a.occupied&&!a.jobs)||temperature>=18)continue;
             float demand=(18-temperature)*(.0045f*b.width*b.depth*b.floors()+.09f*a.occupied)*(1.1f-b.level*.06f);
             heatDemand+=demand;
             if(a.edge>=0&&a.edge<n){

@@ -56,6 +56,43 @@ struct Site {
     Phase phase=Phase::Waiting;
     Production production{};
     utility::Meter meter{};
+    struct Demand {bool power,water,sewer,internet,heat;};
+    Demand demand()const{
+        int t=design.project,p=design.plant;
+        if(p>=0&&p<utility::Count){
+            const auto &spec=utility::catalog[p];
+            return {spec.power>0,spec.water>0,spec.water>0,false,false};
+        }
+        if(design.parking)return {true,false,false,false,false};
+        if(t<0||t>=metro::Count)return {true,true,true,true,true};
+        if(metro::generationOf(t)||t==metro::Relay||t==metro::FiberNode||
+           t==metro::Hub||t==metro::Exchange)return {true,false,false,false,false};
+        switch(t){
+            case metro::Stop:case metro::TramStop:case metro::TaxiRank:
+            case metro::Platform:case metro::Bay:case metro::Mailbox:
+            case metro::Park:case metro::Square:case metro::Court:
+                return {false,false,false,false,false};
+            case metro::Shelter:case metro::Locker:case metro::Charger:
+            case metro::SurfaceStop:case metro::Apron:case metro::Jetway:
+            case metro::WeatherStation:case metro::WaterGauge:case metro::Seismograph:
+            case metro::Inlet:case metro::StormPump:case metro::Channel:
+                return {true,false,false,false,false};
+            case metro::Data:case metro::Cloud:case metro::Server:
+                return {true,false,false,true,false}; // air cooling
+            case metro::AI:case metro::Super:case metro::Lab:
+                return {true,true,true,true,false}; // water cooling
+            default:return {true,true,true,true,metro::list[t].group!=metro::Heat};
+        }
+    }
+    void normalizeDemand(){
+        auto d=demand();bool needs[]={d.power,d.water,d.sewer};
+        for(int i=0;i<3;i++)if(!needs[i]){
+            meter.need[i]=meter.got[i]=0;
+            if(design.plant<0&&meter.fault==i+1)meter.fault=0;
+        }
+        if(!d.water)meter.quality=1;
+        if(!d.sewer)meter.pending=0;
+    }
     bool blackout=false;
     bool municipal=false,paid=false;
     int overlay=-1,amenity=0,internet=0;float areaYield=0,rotor=0;V sourcePoint{};

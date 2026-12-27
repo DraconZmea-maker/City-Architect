@@ -136,9 +136,17 @@
         }else if(engine->district.lots.count(utilityKey)){
             auto &site=engine->district.lots.at(utilityKey);auto &m=site.meter;
             note(str(u.warning(site,p,e)));
-            row(@"Получено / требуется, кВт",flow(m.got[0],m.need[0]));
-            row(@"Вода, м³/ч",flow(m.got[1],m.need[1]));row(@"Стоки, м³/ч",flow(m.got[2],m.need[2]));
-            row(@"Качество, % / напор, м",flow(100*m.quality,m.pressure));
+            auto needs=site.demand();
+            if(needs.power)row(@"Получено / требуется, кВт",flow(m.got[0],m.need[0]));
+            if(needs.water){
+                row(@"Вода, м³/ч",flow(m.got[1],m.need[1]));
+                row(@"Качество, % / напор, м",flow(100*m.quality,m.pressure));
+            }
+            if(needs.sewer)row(@"Стоки, м³/ч",flow(m.got[2],m.need[2]));
+            if(!needs.water&&!needs.sewer)note(@"Вода и канализация не требуются.");
+            if(needs.power){button(@"Показать путь от источника электричества",640);y+=46;}
+            if(needs.water){button(@"Показать путь от водозабора",641);y+=46;}
+            if(needs.sewer){button(@"Показать путь до очистных или выпуска",642);y+=46;}
             rub(@"Оплачено за 15 мин.",m.bill[0]+m.bill[1]+m.bill[2]);
             auto &sites=engine->growth.sites;
             if(sites.count(utilityKey)){

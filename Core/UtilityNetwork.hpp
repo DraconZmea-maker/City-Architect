@@ -48,6 +48,8 @@ struct Connection {
     int street=-1;
 };
 struct Network {
+    // Transient topology index. Rebuilt with the graph, never serialized.
+    unordered_set<int> sourceComponents;
     vector<Node> nodes;
     vector<Arc> arcs;
     unordered_map<Key,Connection> ports;
@@ -125,6 +127,20 @@ struct Network {
             if(s.phase!=city::Phase::Ready&&s.level<2)continue;
             auto &p=ports[pair.first];
             if(index.count(s.roadUID))p.street=index.at(s.roadUID);
+            else if(s.roadUID){
+                // A retained gate can refer to the parent edge of a split street.
+                // Do not borrow supply across parallel roads or bridge decks.
+                float best=24;
+                for(int i=0;i<int(g.edges.size());i++){
+                    auto &e=g.edges[i];if(e.origin!=s.roadUID)continue;
+                    for(size_t j=1;j<e.path.size();j++){
+                        V a=e.path[j-1],b=e.path[j];
+                        V hit=a+(b-a)*road::fraction(s.streetGate,a,b);
+                        float delta=road::flat(hit-s.streetGate);
+                        if(delta<best&&fabsf(hit.y-s.streetGate.y)<4){best=delta;p.street=i;}
+                    }
+                }
+            }
             int type=s.design.plant;
             for(int c=0;c<3;c++){
                 int n=p.point[c]=node(s.streetGate,c);
@@ -207,11 +223,12 @@ struct Network {
         parent.resize(nodes.size());marked.resize(nodes.size());queue.reserve(nodes.size());
     }
     void reset(){
-        sources.clear();fill(supplyLeft.begin(),supplyLeft.end(),0.);intakeBudget.clear();wells.clear();
+        sourceComponents.clear();sources.clear();fill(supplyLeft.begin(),supplyLeft.end(),0.);intakeBudget.clear();wells.clear();
         for(auto &n:nodes){n.supply=-1;n.boost=n.filter=0;}
         for(auto &a:arcs)a.flow=a.use=0;
     }
     int feed(Feed f){
+        sourceComponents.insert(component[f.node]);
         int i=int(sources.size());sources.push_back(f);
         supplyLeft[component[f.node]]+=f.remaining;nodes[f.node].supply=i;return i;
     }

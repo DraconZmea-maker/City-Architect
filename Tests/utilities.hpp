@@ -14,6 +14,16 @@ inline void utilityTests(const ca::Surface &surface){
     ed.mode=road::Replace;ed.kind=1;ed.tap(surface,roadAt(-420),4);
     assert(bank.build(ed,surface)&&ed.graph.edges.front().services==5);
     assert(bank.undo(ed,surface));grid.rebuild(surface,ed.graph);
+    {
+        road::Graph streets;streets.add(0,road::route(surface,{roadAt(-690),roadAt(-210)},road::Line));
+        auto &edge=streets.edges.front();edge.services=7;
+        city::District houses;auto &b=houses.lots[1];b.key=1;b.phase=city::Phase::Ready;
+        b.roadUID=edge.uid;b.streetGate=roadAt(-330);
+        assert(streets.crossing(roadAt(-430))>=0);
+        u::Network network;network.build(streets,houses,{});
+        for(int n=0;n<3;n++)assert(!network.nodes[network.ports.at(1).point[n]].arcs.empty());
+        assert(!network.ports.empty());
+    }
     city::Placement aim;aim.choice.model=city::Bungalow*4;
     for(auto &plot:grid.plots)if(plot.depth==2){
         aim.aim(plot.center,surface,grid,district,ed.graph);assert(!aim.valid);break;

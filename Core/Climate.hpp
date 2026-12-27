@@ -212,7 +212,7 @@ struct Climate {
             if(damage>12){
                 auto id=d.report(w,civic::Industrial,k,level);
                 if(id)d.calls.at(id).need[civic::Law]=1;
-                if(!b.meter.fault){b.meter.fault=type==Flood?3:type==Slide?2:1;d.report(w,civic::UtilityFault,k,level);}
+                if(!b.meter.fault){b.meter.fault=type==Flood?3:type==Slide?2:1;b.normalizeDemand();if(b.meter.fault)d.report(w,civic::UtilityFault,k,level);}
             }
             d.report(w,civic::Rebuild,k,level);
         }

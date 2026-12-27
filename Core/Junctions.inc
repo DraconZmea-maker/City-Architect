@@ -135,10 +135,21 @@
             V pole=roadPoint(a.p,a.n*(-lane-(a.foot?.48f:.7f))+a.d*.48f,.15f);
             box(pole+up*1.65f,a.n,.125f,3.3f,.125f,Steel);
             if(rule==Rule::Signal){
-                box(pole+up*3.38f,a.n,.56f,1.48f,.38f,Steel);
                 int phase=g.phase(j,a.id);
-                for(int m=0;m<3;m++)
-                    box(pole+up*(3.85f-m*.47f)+a.d*.208f,a.n,.335f,.335f,.08f,Material(int(Red0)+phase*3+m));
+                auto head=[&](V center){
+                    box(center,a.n,.77f,1.96f,.44f,Steel);
+                    for(int m=0;m<3;m++){
+                        V lens=center+up*((1-m)*.59f)+a.d*.26f;
+                        box(lens,a.n,.48f,.48f,.12f,Material(int(Red0)+phase*3+m));
+                        box(lens+up*.274f+a.d*.08f,a.n,.62f,.05f,.36f,Steel);
+                    }
+                };
+                box(pole+up*.34f,a.n,.43f,.68f,.43f,Concrete);
+                box(pole+up*3.5f,a.n,.19f,7.f,.19f,Steel);
+                head(pole+up*3.55f);
+                float arm=min(lane*.64f+1.1f,6.4f);
+                box(pole+up*6.96f+a.n*(arm*.5f),a.n,arm+.22f,.19f,.2f,Steel);
+                head(pole+up*6.14f+a.n*arm);
             }else if(rule==Rule::Yield){
                 for(int m=0;m<8;m++){
                     float size=.16f+.126f*m;
@@ -154,7 +165,7 @@
             }
         };
         // Straight crossings and width transitions bypass the intersection fan.
-        if(arms.size()==2)for(const Arm &a:arms){
+        for(const Arm &a:arms){
             if(g.rule(j,a.id)!=Rule::Signal)continue;
             for(const auto &ln:g.edges[a.id].lanes)if(!ln.foot&&ln.to==j){
                 controlPost(a,Rule::Signal);break;
@@ -312,7 +323,7 @@
                     marking(start+q*width,start+(q+1)*width,.21f,.45f);
                 }
             }
-            controlPost(a,rule);
+            if(rule!=Rule::Signal)controlPost(a,rule);
         }
         finish(first);
     }

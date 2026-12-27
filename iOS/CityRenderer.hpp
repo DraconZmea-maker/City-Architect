@@ -1,5 +1,6 @@
 #pragma once
 #include "../Core/Architecture.hpp"
+#include <functional>
 namespace ca::city {
 struct Batch {
     id<MTLBuffer> buffer=nil;
@@ -27,7 +28,9 @@ struct CityRenderer {
         V d=b.center-f.eye;float z=dot(d,f.forward),r=b.radius;
         return z>=-r&&fabsf(dot(d,f.right))<=z*f.tx+r*(1+f.tx)&&fabsf(dot(d,f.up))<=z*f.ty+r*(1+f.ty);
     }
-    void sync(District &district,const CameraFrame &camera,id<MTLDevice> dev){
+    void sync(District &district,const CameraFrame &camera,id<MTLDevice> dev,
+              std::function<void(int,int)> progress={}){
+        const bool preload=bool(progress);
         bool firstFrame=loaded.empty();
         for(int key:district.dirty){
             auto &b=loaded[key];float lo=1e6f,hi=-1e6f;
@@ -44,19 +47,20 @@ struct CityRenderer {
         vector<pair<float,int>> rebuild;
         for(auto &item:loaded){
             Batch &b=item.second;float distance=road::len(camera.eye-b.center)/detail;
-            if(distance*detail>range+b.radius)continue;
+            if(!preload&&distance*detail>range+b.radius)continue;
             bool inView=visible(b,camera);
-            if(!inView&&distance>620)continue;
+            if(!preload&&!inView&&distance>620)continue;
             int lod=distance<(b.lod==0?270:230)?0:distance<(b.lod==1?660:580)?1:2;
             if(b.lod!=lod)rebuild.emplace_back(distance+(inView?0:10000)+(b.buffer?4000:0),item.first);
         }
         sort(rebuild.begin(),rebuild.end());
-        int budget=firstFrame?24:8;
+        int budget=preload?int(rebuild.size()):(firstFrame?24:8);
         for(auto pair:rebuild){
             if(!budget--)break;
             auto &b=loaded.at(pair.second);float d=road::len(camera.eye-b.center)/detail;
             int target=d<(b.lod==0?270:230)?0:d<(b.lod==1?660:580)?1:2;
-            if(firstFrame&&rebuild.size()>24&&d>250)target=2;
+            if(preload){if(d>480||(!visible(b,camera)&&d>230))target=2;}
+            else if(firstFrame&&rebuild.size()>24&&d>250)target=2;
             Kit kit;
             for(auto key:district.tiles.at(pair.second)){
                 auto &site=district.lots.at(key);
@@ -80,6 +84,7 @@ struct CityRenderer {
                 destination=std::copy(v.begin(),v.end(),destination);
             }
             b.buffer=buf;b.lod=target;
+            if(preload&&(budget%8==0))progress(int(rebuild.size())-budget,int(rebuild.size()));
         }
     }
     void draw(id<MTLRenderCommandEncoder> encoder,const CameraFrame &f,bool depthOnly,float extent,V focus){

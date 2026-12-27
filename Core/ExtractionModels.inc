@@ -46,9 +46,7 @@
                     put(-3,.22f,3,2.9f,.62f,2,coal);
                     put(-3,.84f,3,2.3f,1.1f,1.72f,amber);
                     put(-3.45f,1.94f,3,1.2f,1,1.3f,glass,Window);
-                    for(int j=0;j<5;j++)put(-2+j*.59f,1.55f+j*.52f,3,.8f,.81f,.47f,amber);
-                    put(.62f,2.5f,3,.34f,1.63f,.44f,iron);
-                    put(.55f,2,3,.92f,.63f,1.11f,coal);
+                    for(float k:{-1.f,1.f})put(-3,.28f,3+k*.87f,3,.6f,.42f,iron,Sheet);
                 }
             }else if(resource==6||resource==5){
                 bool oil=resource==5;

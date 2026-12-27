@@ -260,7 +260,7 @@ struct Expansion {
             m.land=max(1,100+2*b.amenity+w.d.pressure[city::market(b.use)]/4-a.utilityStress-a.sanitation);
             int issue=incidents.count(k)?incidents[k]:meter.fault?meter.fault-1:a.edge<0?19:meter.ratio(0)<.7f?0:meter.ratio(1)<.7f?1:meter.ratio(2)<.7f?2:
                 meter.quality<.8f?3:d.land[k].waste>24?4:d.land[k].damage>20?20:m.air>55?17:m.noise>60?16:
-                a.jobs&&a.workers.empty()?11:a.occupied&&!m.signal?8:a.occupied&&!(m.cover&(1<<Post))?9:-1;
+                a.jobs&&a.workers.empty()&&!generationOf(b.design.project)?11:a.occupied&&!m.signal?8:a.occupied&&!(m.cover&(1<<Post))?9:-1;
             if(issue<0&&w.e.firms.count(k)){
                 auto &f=w.e.firms.at(k);
                 if(f.cash<0)issue=18;

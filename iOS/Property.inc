@@ -123,8 +123,18 @@
         auto &m=a.meter;
         state=[NSString stringWithFormat:@"%@ · ⚡ %.0f%% · 💧 %.0f%% · ◉ %.0f%%",CAString(engine->networks.warning(a,engine->population,engine->economy)),100*m.ratio(0),100*m.ratio(1),100*m.ratio(2)];
         propertyFacts.text=[NSString stringWithFormat:@"%@ · ур. %d · %d этаж. · %d м²\n%@\n%@\n⚡ %.1f / %.1f кВт · %lld ₽\n💧 %.2f / %.2f м³/ч · %lld ₽\n◉ %.2f / %.2f м³/ч · %lld ₽\nСостояние %d%% · качество воды %.0f%%",str(ca::city::types[a.kind].title),a.level,a.floors(),a.area(),capacity,state,m.got[0],m.need[0],m.bill[0],m.got[1],m.need[1],m.bill[1],m.got[2],m.need[2],m.bill[2],a.condition,m.got[1]>0?100*m.quality:0];
-        if(a.home()&&engine->growth.sites.count(a.key)){
+        auto demand=a.demand();
+        if(!demand.water&&!demand.sewer){
+            NSString *power=demand.power?[NSString stringWithFormat:@"Электричество · %.1f / %.1f кВт",m.got[0],m.need[0]]:@"Электричество не требуется";
+            propertyFacts.text=[NSString stringWithFormat:@"%@\n%@\nВода и канализация не требуются\nСостояние %d%%",capacity,power,a.condition];
+        }
+        if((a.home()||ca::metro::generationOf(a.design.project))&&engine->growth.sites.count(a.key)){
             auto &link=engine->growth.sites.at(a.key);
+            if(ca::metro::generationOf(a.design.project)){
+                propertyFacts.text=[propertyFacts.text stringByAppendingFormat:@"\n%@ · радиус %d м · %d абон.",str(ca::metro::linkIssues[link.connectionIssue]),ca::metro::radius(a.design.project),link.load];
+                return;
+            }
+            propertyFacts.text=[propertyFacts.text stringByAppendingFormat:@"\n%@ · %d%%",link.signal>=75?@"Отличный сигнал":link.signal>=40?@"Хороший сигнал":link.signal?@"Слабый сигнал":@"Нет сигнала",link.signal];
             propertyFacts.text=[propertyFacts.text stringByAppendingFormat:@"\nИнтернет · %@ · %d Мбит/с",str(ca::metro::linkIssues[link.connectionIssue]),link.speed];
         }
         if(engine->economy.firms.count(a.key)&&a.industrial()){

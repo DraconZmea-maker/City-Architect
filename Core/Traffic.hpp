@@ -44,7 +44,10 @@ struct Trace {
         size_t i=upper_bound(ds.begin(),ds.end(),d)-ds.begin();
         return p[i-1]+(p[i]-p[i-1])*((d-ds[i-1])/(ds[i]-ds[i-1]));
     }
-    V axis(float d)const{return unit(horizontal(pos(d+.4f)-pos(d-.4f)));}
+    V axis(float d)const{
+        d=clamp(d,0.f,length());
+        return unit(horizontal(pos(d+.4f)-pos(d-.4f)));
+    }
     float project(V q)const{
         float best=1.e9f,station=0;
         for(size_t i=1;i<p.size();i++){

@@ -46,7 +46,7 @@
         engine->snapshot=^(NSData *jpg){[jpg writeToURL:image atomically:YES];};
     }
     auto date=ca::life::calendar(city->population.day());
-    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.19",[self regionNames][city->region.kind],
+    NSString *summary=[NSString stringWithFormat:@"%@ · %d жителей · Ур. %d · %lld ₽\n%@ · %02d.%02d.%d · %d ч %02d мин · 0.21",[self regionNames][city->region.kind],
         int(city->population.activeCount),city->economy.level,city->economy.cash,
         [difficulty titleForSegmentAtIndex:city->economy.mode],date.day,date.month,date.year,int(projectSeconds/3600),int(projectSeconds/60)%60];
     NSDictionary *info=@{@"title":title,@"summary":summary};
@@ -86,6 +86,10 @@
         }
     });
 }
+-(void)loadingStep:(NSString*)title{
+    UILabel *status=(UILabel*)[projectShelf viewWithTag:7301];
+    if(writingCity&&[status isKindOfClass:UILabel.class])status.text=title;
+}
 -(void)closeProjects{[projectShelf removeFromSuperview];projectShelf=nil;}
 -(void)toggleBackups{
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
@@ -96,7 +100,7 @@
     for(int i=0;i<6;i++)if(times[i]==saveMinutes){saveMinutes=times[(i+1)%6];break;}
     [NSUserDefaults.standardUserDefaults setInteger:saveMinutes forKey:@"saveMinutes"];[self myCities];
 }
--(void)installCity:(ca::projects::State*)state key:(NSString*)key name:(NSString*)name{
+-(void)installCity:(ca::projects::State*)state key:(NSString*)key name:(NSString*)name prepared:(ca::city::CityRenderer*)cache{
     [self closeProjects];[self closeFinance];
     [self endFollow];followUnit=followTruck=0;following=editingRoads=zoningUI=NO;cityTool=0;
     state->apply(*engine);engine->response.follow=0;engine->growth.autoTowers=![NSUserDefaults.standardUserDefaults boolForKey:@"disableRadioLink"];engine->resetDisplay();engine->zones.fullUpload=true;
@@ -112,6 +116,7 @@
     cfg.title=[NSString stringWithFormat:@"×%d",engine->population.speed];speedButton.configuration=cfg;
     UIButtonConfiguration *pc=pauseButton.configuration;
     pc.image=[UIImage systemImageNamed:engine->clock.running?@"pause.fill":@"play.fill"];pauseButton.configuration=pc;
+    if(cache)engine->restoreBuildings(*cache);
     [self start];[self updateCash];
 }
 -(void)beforeSwitch:(void (^)(void))action{
@@ -133,6 +138,9 @@
     [self beforeSwitch:^{
         double started=CACurrentMediaTime();self->writingCity=YES;[self myCities];
         NSURL *backup=[self slot:key suffix:@"bak"],*older=[self slot:key suffix:@"bak2"];
+        [self loadingStep:@"Проверяем сохранение…"];
+        id<MTLDevice> device=self->canvas.device;
+        float aspect=self->canvas.bounds.size.width/MAX(1,self->canvas.bounds.size.height);
         dispatch_async(self->fileQueue,^{
             auto read=[](NSURL *path){
                 NSData *raw=[NSData dataWithContentsOfURL:path options:NSDataReadingMappedIfSafe error:nullptr];
@@ -142,11 +150,27 @@
             BOOL restored=!state&&!importing;
             if(restored)state=read(backup);
             if(restored&&!state)state=read(older);
-            if(state)try{state->prepareTerrain();}catch(...){state.reset();}
+            auto cache=std::make_shared<ca::city::CityRenderer>();
+            if(state)try{
+                dispatch_async(dispatch_get_main_queue(),^{[self loadingStep:@"Восстанавливаем рельеф…"];});
+                state->prepareTerrain();
+                auto frame=state->target.frame(*state->prepared,aspect);
+                auto controller=self;
+                cache->sync(state->district,frame,device,[controller](int done,int total){
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        [controller loadingStep:[NSString stringWithFormat:@"Здания · кварталы %d из %d",done,total]];
+                    });
+                });
+                dispatch_async(dispatch_get_main_queue(),^{[self loadingStep:@"Восстанавливаем дороги и сети…"];});
+            }catch(...){state.reset();}
             dispatch_async(dispatch_get_main_queue(),^{
                 self->writingCity=NO;
                 if(!state||!state->economy.begun){[self recordEvent:@"Невозможно прочитать город"];[self myCities];[self projectNotice:@"Город повреждён или формат несовместим. Текущий проект сохранён в памяти."];return;}
-                [self installCity:state.get() key:key name:name];
+                if(cache->missing>=0){
+                    [self recordEvent:[NSString stringWithFormat:@"Нет модели или буфера в квартале %d",cache->missing]];
+                    [self myCities];[self projectNotice:@"Не удалось подготовить здания. Освободите память и повторите загрузку. Исходный город сохранён."];return;
+                }
+                [self installCity:state.get() key:key name:name prepared:cache.get()];
                 [self recordEvent:[NSString stringWithFormat:@"Открытие %@ · %.0f мс до подготовки сцены",restored?@"из копии":@"города",(CACurrentMediaTime()-started)*1000]];
                 if(importing)[self saveCity];
                 if(restored)[self projectNotice:@"Открыта последняя исправная резервная копия."];
@@ -210,7 +234,9 @@
 -(void)myCities{
     [self closeProjects];projectShelf=plate();projectShelf.frame=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
     [self.view addSubview:projectShelf];CGFloat w=projectShelf.bounds.size.width;
-    place(projectShelf,label(writingCity?@"Мои города · запись или загрузка…":@"Мои города",21,UIFontWeightBold,mint()),14,6,w-78,42);
+    UILabel *status=label(writingCity?@"Мои города · запись или загрузка…":@"Мои города",21,UIFontWeightBold,mint());
+    status.tag=7301;place(projectShelf,status,14,6,w-78,42);
+    if(writingCity)return;
     place(projectShelf,[self button:nil symbol:@"xmark" action:@selector(closeProjects) primary:NO],w-56,6,46,42);
     if(writingCity)return;
     UIScrollView *scroll=[UIScrollView new];place(projectShelf,scroll,0,52,w,projectShelf.bounds.size.height-52);

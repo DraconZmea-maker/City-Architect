@@ -48,8 +48,7 @@
     if(code==597)engine->climate.severity=n;
     if(code>=580&&code<=585){
         auto &g=engine->editor.graph;auto &q=g.programs[signalKey];
-        if(code==580)q.green=n;if(code==581)q.cross=n;if(code==582)q.yellow=n;
-        if(code==583)q.guard=n;if(code==584)q.walkTime=n;if(code==585)q.offset=n;
+        q.setDuration(code,n);
         auto &net=engine->trafficSim.net;
         if(net.junctionMap.count(signalKey)){auto &node=net.nodes.at(net.junctionMap.at(signalKey));node.plan=q;node.bias=0;node.lastCycle=-1;}
     }
@@ -238,6 +237,7 @@
             [NSUserDefaults.standardUserDefaults setObject:sectionRecent forKey:@"sectionRecent"];
         }
         if(k==1051){[self closeFinance];[self myCities];return;}
+        if(k==1041)showPlayTime=false;
         [self utilityPage:k-1000];return;
     }else if(k>=400&&k<500){
         NSNumber *page=@(k-400);if([sectionStars containsObject:page])[sectionStars removeObject:page];else [sectionStars addObject:page];

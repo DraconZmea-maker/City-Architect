@@ -660,7 +660,8 @@ struct Dispatch {
             if(people&&chance(l.risk,110000))report(w,s.units(true)?HouseFire:FactoryFire,k,1+pick(3));
             if(!s.meter.fault&&faultRate&&chance(faultRate*(s.meter.wear<55?50:1),4000000)){
                 s.meter.fault=s.design.plant>=0?1+utility::group(s.design.plant):1+pick(3);
-                report(w,UtilityFault,k,2);
+                s.normalizeDemand();
+                if(s.meter.fault)report(w,UtilityFault,k,2);
             }
             if(a.families.empty())continue;
             auto &h=w.p.families[a.families[pick(int(a.families.size()))]];

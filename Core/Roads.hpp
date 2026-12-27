@@ -95,6 +95,16 @@ struct Hit {int index=-1;float t=0,distance=1e9f;V p{};};
 struct Program {
     int mode=0,kind=0,offset=0;
     float green=7.5f,cross=7.5f,yellow=1.5f,guard=1,walkTime=6;
+    float minRed()const{return 3+yellow+3*guard+walkTime;}
+    float red()const{return cross+yellow+3*guard+walkTime;}
+    void setDuration(int tag,float seconds){
+        float former=red();
+        mode=1;
+        if(tag==580)green=clamp(seconds,4.f,90.f);
+        if(tag==582)yellow=clamp(seconds,1.f,7.f);
+        if(tag==584)walkTime=clamp(seconds,4.f,35.f);
+        cross=clamp((tag==581?seconds:former)-yellow-3*guard-walkTime,3.f,120.f);
+    }
 };
 struct Graph {
     unordered_map<uint64_t,Program> programs;
@@ -217,8 +227,11 @@ struct Graph {
         auto h=closest(point,12,true);if(h.index<0)return -1;
         auto old=edges.at(h.index);
         if(old.ring||old.type>3)return -1;
-        for(int j:{old.from,old.to})if(flat(nodes[j].p-h.p)<18)
-            return nodes[j].edges.size()==2||eligible(j)?j:-1;
+        for(int j:{old.from,old.to})if(flat(nodes[j].p-h.p)<18){
+            if(nodes[j].edges.size()!=2&&!eligible(j))return -1;
+            signals[junctionKey(j)]=true;
+            return j;
+        }
         Path left,right;
         for(size_t i=0;i<old.path.size();i++){
             if(float(i)<h.t&&flat(old.path[i]-h.p)>.2f)left.push_back(old.path[i]);

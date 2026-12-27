@@ -68,11 +68,17 @@
                 }
                 return;
             }
-            if(!spec.jobs||t==metro::TramStop){
+            if(!metro::generationOf(t)&&(!spec.jobs||t==metro::TramStop)){
                 add(0,0,0,.19f,3,.19f,iron);add(0,2.2f,0,1.4f,1,.28f,band,Sign);
                 if(t==metro::Shelter||t==metro::TramStop||t==metro::Locker){
                     add(0,0,1.6f,5,2.6f,.15f,glass,Window);add(0,2.6f,.7f,5.4f,.25f,2.4f,band);
                     add(0,.48f,1,4,.21f,.54f,wood);
+                    if(!lod)for(float k:{-1.f,1.f}){
+                        add(2.4f*k,.04f,.7f,.09f,2.56f,1.78f,glass,Window);
+                        add(2.43f*k,0,-.2f,.12f,2.7f,.12f,iron);
+                        add(1.45f*k,0,1,.13f,.5f,.45f,iron);
+                    }
+                    add(0,2.47f,-.19f,4.67f,.09f,.12f,white,Sign);
                 }
                 return;
             }
@@ -94,10 +100,27 @@
                     add(0,y+height-j*1.8f,0,3+j*.4f,.37f,3+j*.4f,white,Solid,Tube);
                     for(float sign:{-1.f,1.f})add(1.48f*sign,y+height-j*1.8f-.42f,0,.4f,1.46f,.58f,band,Sheet);
                 }
+                if(radio&&lod<2){
+                    V mark=radio==3?V{.97f,.53f,.12f}:radio==4?V{.06f,.64f,.92f}:V{.22f,.78f,.52f};
+                    for(float k:{-1.f,1.f}){
+                        add(k*.62f,y+.25f,0,.13f,height,.13f,white);
+                        add(0,y+height-1,k*1.26f,.66f,1.85f,.34f,mark,Panel);
+                        if(!lod)add(k*wide*.29f,y+.38f,1,wide*.17f,1.45f,1.6f,white,Sheet);
+                    }
+                    if(!lod)for(float h=1;h<height;h+=2.3f)add(0,y+h,0,1.43f,.15f,.22f,mark);
+                }
                 if(t==metro::Relay)add(0,y+height-2,-.54f,3.3f,3.3f,.6f,white,Solid,Crown);
                 add(0,y+height+.6f,0,.37f,.87f,.37f,{1,.16f,.12f},Sign);
             }else if(g==metro::Compute){
-                for(int j=-2;j<3;j++)add(j*wide*.16f,y+.4f,0,wide*.14f,2,wide*.14f,iron,Sheet,Tube);
+                for(int j=-2;j<3;j++){
+                    float x=j*wide*.16f;
+                    add(x,y+.4f,0,wide*.14f,2,wide*.14f,iron,Sheet,Tube);
+                    if(!lod){
+                        add(x,y+2.42f,0,wide*.123f,.1f,wide*.123f,coal,Solid,Tube);
+                        add(x,y+2.53f,0,wide*.045f,.06f,wide*.045f,gray,Solid,Tube);
+                        add(x,.4f,depth*.4f,wide*.133f,y-.9f,.62f,iron,Fence);
+                    }
+                }
             }else if(g==metro::Sea){
                 add(4,y,-1,.8f,10,.8f,amber);add(4,y+10,-5,.9f,.8f,14,amber);add(4,y+5,-11,.14f,5,.14f,iron);
             }else if(g==metro::Air||g==metro::Rail||g==metro::Metro){

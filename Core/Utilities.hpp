@@ -378,6 +378,7 @@ struct System {
                         env.soil=min(1.f,env.soil+.0006f*recipe.pollution*(e.council.on(14,k)?.7f:1.f));
                     }
                 }
+                s.normalizeDemand();
                 m.need[0]*=cooling;m.need[1]*=thirst;
                 if(e.council.on(17,k))m.need[1]*=.85f;
                 if(e.council.on(18,k))m.need[0]*=.88f;
@@ -619,6 +620,7 @@ struct System {
         }
         for(Key k:clients){
             auto &s=d.lots.at(k);auto &m=s.meter;
+            if(!s.demand().sewer){m.need[2]=m.got[2]=m.pending=0;continue;}
             float waste=m.got[1]*(s.industrial()?.72f:.88f);
             stats.demand[2]+=waste;
             m.need[2]=waste*(1+stormFlow)+m.pending/hours;
@@ -716,7 +718,17 @@ struct System {
     const char *warning(const Site &s,const Population &p,const Economy &e)const{
         auto &m=s.meter;int t=s.design.plant;
         if(!s.roadUID)return "Нет дорожного доступа";
-        if(awaitingFlow)return "Сеть изменена · включите время до следующего расчёта";
+        if(awaitingFlow&&net.ports.count(s.key)){
+            auto demand=s.demand();
+            bool check[]={demand.power,demand.water,demand.sewer};
+            for(int i=0;i<3;++i)if(check[i]){
+                int n=net.ports.at(s.key).point[i];
+                if(net.nodes[n].arcs.empty())return i==0?"Нет кабеля до здания":i==1?"Нет ввода воды":"Нет выпуска канализации";
+                if(!net.sourceComponents.count(net.component[n]))
+                    return i==0?"Нет пути до источника питания":i==1?"Нет пути до источника воды":"Подключите очистные или выпуск";
+            }
+            return "Сети подключены · ожидается расчёт подачи";
+        }
         if(!m.enabled)return "Отключено вручную";
         if(m.wear<60)return "Износ оборудования";
         if(t>=0&&(!m.funding||e.fund[group(t)+2]<50))return "Недостаточное финансирование";

@@ -74,7 +74,7 @@
 -(void)trafficSettings{flowSettings.hidden=NO;[self syncPanels];[self.view bringSubviewToFront:flowSettings];}
 -(void)openFlow{
     engine->stopMap=false;engine->trafficMap=true;[self syncPanels];[self.view bringSubviewToFront:flowPanel];
-    flowHint.text=@"Коснитесь перекрёстка для переключения светофоров";
+    flowHint.text=@"Коснитесь перекрёстка или дороги для настройки светофора";
     [self updateFlow];
 }
 -(void)updateFlow{

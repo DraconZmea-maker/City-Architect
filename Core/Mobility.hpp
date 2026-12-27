@@ -29,9 +29,26 @@ struct Actors {
         V pos=pivot+right*c.x+up*c.y+front*c.z-y*(size.y*.5f);
         shapes[shape].push_back({vec(pos,1),vec(x*size.x,0),vec(y*size.y,0),vec(z*size.z,0),vec(color,float(material))});
     }
-    void automobile(const Agent &a,int lod,float time,const Network *net=nullptr){
+    void automobile(const Agent &a,int lod,float time,const Network *net=nullptr,const Surface *surface=nullptr){
         V bodyAxis=net?chassis(a,*net):a.heading;
         face(a.p,bodyAxis);
+        // Match the camber only on terrain-following pavement. Elevated
+        // decks and tunnel tubes have a horizontal cross section.
+        if(surface&&lod<2&&a.step==Travel&&fabsf(a.p.y-surface->ground(a.p.x,a.p.z)-.16f)<.18f){
+            V l=a.p-right*.81f,r=a.p+right*.81f;
+            float bank=clamp((surface->ground(r.x,r.z)-surface->ground(l.x,l.z))/1.62f,-.24f,.24f);
+            right=unit(right+up*bank);up=unit(cross(right,front));
+        }
+        V wheelPivot=pivot;
+        if(net&&a.step==Travel&&!a.route.empty()&&lod<2){
+            auto &road=net->lanes[a.track()];
+            float run=.317f*a.length();
+            if(a.distance>run&&road.length()-a.distance>run){
+                float axleY=.5f*(road.pos(a.distance+run).y+road.pos(a.distance-run).y);
+                float lift=clamp(axleY-a.p.y,-.08f,.25f);
+                wheelPivot.y+=lift;pivot.y+=max(0.f,lift*.7f);
+            }
+        }
         V colors[]={{.77f,.145f,.09f},{.07f,.27f,.46f},{.78f,.8f,.83f},{.185f,.22f,.24f},
             {.24f,.49f,.42f},{.55f,.565f,.52f},{.96f,.92f,.8f},{.4f,.16f,.22f}};
         V paint=a.kind==Taxi?V{.98f,.62f,.04f}:colors[scramble(a.id+73)%8];
@@ -81,6 +98,12 @@ struct Actors {
             if(a.kind==Taxi)part({0,1.67f,0},{.67f,.19f,.31f},{1,.82f,.22f},7);
             if(a.kind==Pickup)part({0,1.01f,-len*.259f},{w*.82f,.12f,len*.38f},rubber);
             if(lod==0){
+                for(float side:{-1.f,1.f}){
+                    part({side*w*.498f,height*.77f+.22f,z},{.038f,.046f,len*cabin*.94f},chrome,9);
+                    part({side*w*.54f,height+.35f,z+len*cabin*.36f},{.22f,.13f,.21f},paint,20);
+                    part({side*w*.44f,height+.23f+h*.5f,z-len*cabin*.32f},{.04f,h,.09f},rubber);
+                    part({side*w*.503f,height*.8f+.28f,z-.15f},{.04f,.064f,.24f},chrome,9);
+                }
                 part({0,.25f+height+h*.5f,z},{w*.883f,h,.123f},paint);
                 part({0,.48f,len*.482f},{w*.67f,.21f,.055f},rubber);
                 part({0,.46f,-len*.483f},{.44f,.16f,.05f},chrome);
@@ -127,6 +150,7 @@ struct Actors {
                 part({0,2.64f,-1},{1.6f,.63f,2.29f},glass);
             }
         }
+        if(!semi)pivot=wheelPivot;
         bool parked=a.step==Parked;
         for(float sign:{-1.f,1.f}){
             float x=w*.342f;
@@ -173,22 +197,33 @@ struct Actors {
         V skin=V{.95f,.72f,.54f}*(.46f+.17f*(a.id%4));
         bool still=a.speed<.12f;
         float phase=animate&&!still?sinf(a.travelled*4.55f):0;
-        float sway=animate&&still?.018f*sinf(time*2+a.id):0;
+        float sway=still?(animate?.018f*sinf(time*2+a.id):0):.05f*fabsf(phase);
+
         auto piece=[&](V c,V size,V tint,float angle=0,city::Shape shape=city::Block){
             part(c*scale,size*scale,tint,0,shape,0,angle);
         };
+        if(!lod){
+            piece({0,1.37f+sway,.014f},{.43f,.066f,.266f},pants);
+            if(a.id%5==0)piece({0,1.77f+sway,.1f},{.29f,.05f,.28f},top);
+        }
         piece({0,1.13f+sway,0},{.41f,.61f,.257f},top);
         piece({0,1.6f+sway,.012f},{.254f,.306f,.266f},skin,0,city::Tube);
         if(lod<2)piece({0,1.742f+sway,0},{.272f,.117f,.286f},pants,0,city::Tube);
         for(float sign:{-1.f,1.f}){
             float swing=sign*phase*.48f;
-            piece({sign*.105f,.46f,-.4f*sinf(swing)},{.164f,.812f,.17f},pants,swing);
-            if(lod==0)piece({sign*.104f,.089f+.09f*fabsf(phase),.055f-.78f*sinf(swing)},{.17f,.12f,.267f},{.1f,.1f,.09f});
+            if(lod==0){
+                float knee=max(0.f,sign*phase)*.47f;
+                V hip{sign*.105f,.88f+sway,0},thigh{0,-.4f*cosf(swing),-.4f*sinf(swing)};
+                V shin{0,-.4f*cosf(swing+knee),-.4f*sinf(swing+knee)};
+                piece(hip+thigh*.5f,{.164f,.43f,.17f},pants,swing);
+                piece(hip+thigh+shin*.5f,{.144f,.42f,.15f},pants,swing+knee);
+                piece(hip+thigh+shin+V{0,0,.06f},{.17f,.12f,.267f},{.1f,.1f,.09f});
+            }else piece({sign*.105f,.46f,-.4f*sinf(swing)},{.164f,.812f,.17f},pants,swing);
             if(lod<2)piece({sign*.252f,1.076f+sway,.31f*sinf(swing)},{.127f,.626f,.14f},top,-swing);
         }
         if(lod==0&&a.id%3==0)piece({0,1.16f,-.175f},{.33f,.38f,.154f},pants);
     }
-    void collect(Simulation &sim,const CameraFrame &f){
+    void collect(Simulation &sim,const CameraFrame &f,const Surface *surface=nullptr){
         for(auto &v:shapes)v.clear();
         auto &stat=sim.stats;stat.drawCars=stat.drawPeople=stat.drawParked=0;
         auto visible=[&](V p){
@@ -221,7 +256,7 @@ struct Actors {
             int level=a.foot?sim.settings.humans:sim.settings.vehicles;
             int lod=max(2-level,dist>310?2:dist>132?1:0);
             if(a.foot){stat.drawPeople++;person(a,lod,sim.settings.animate,sim.time);}
-            else{if(parked)stat.drawParked++;else stat.drawCars++;automobile(a,lod,a.unit&&!sim.unitAnimations?0:sim.time,&sim.net);}
+            else{if(parked)stat.drawParked++;else stat.drawCars++;automobile(a,lod,a.unit&&!sim.unitAnimations?0:sim.time,&sim.net,surface);}
         }
     }
 };

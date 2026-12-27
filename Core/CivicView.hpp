@@ -76,6 +76,38 @@ inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f,V b
         }
     }
     float t=d.animations?w.sim.time:0;
+    // Animate crews only after physical arrival. Departure removes the crew.
+    if(d.animations)for(auto &entry:d.units){
+        auto &u=entry.second;
+        if(u.stage!=Working||!d.calls.count(u.call)||u.task==Fight)continue;
+        auto &call=d.calls.at(u.call);
+        if(!call.live()||flat(call.pos-f.eye)>235)continue;
+        auto vehicle=w.agent(u.agent);if(!vehicle)continue;
+        V dir=unit(road::horizontal(call.pos-vehicle->p));
+        if(flat(dir)<.5f)dir=vehicle->heading;
+        float remaining=max(0.f,u.due-w.now()-float(w.p.carry));
+        float progress=1-smooth(0,2,remaining);
+        V tint=u.task==Law?V{.08f,.18f,.35f}:u.task==Aid?V{.9f,.93f,.99f}:V{1,.43f,.08f};
+        V position=vehicle->p+(call.pos-vehicle->p)*(.25f+.42f*progress);
+        position=position+road::side(dir)*(u.task==Law?-1.5f:1.5f);
+        a.face(position,dir);
+        float work=sinf(t*3+u.id);
+        a.part({0,.41f,0},{.39f,.82f,.29f},{.1f,.16f,.24f});
+        a.part({0,1.16f,0},{.52f,.68f,.32f},tint);
+        a.part({0,1.59f,0},{.34f,.31f,.34f},{.76f,.52f,.39f},0,city::Tube);
+        a.part({0,1.78f,0},{.39f,.14f,.41f},tint,0,city::Tube);
+        for(float side:{-1.f,1.f})
+            a.part({side*.31f,1.15f+.08f*work,.21f},{.14f,.18f,.59f},tint,0,city::Block,0,.4f+.32f*work);
+        if(u.task==Aid){
+            a.part({0,.46f,1.04f},{.72f,.15f,1.92f},{.97f,.92f,.76f});
+            a.part({.56f,.22f,.61f},{.41f,.42f,.5f},{.85f,.06f,.06f});
+        }else if(u.task==Law)a.part({.32f,1.31f+.12f*work,.53f},{.11f,.48f,.11f},{1,.21f,.07f},18);
+        else if(u.task==Tow&&u.model!=31){
+            a.face(vehicle->p,vehicle->heading);
+            float drop=1-progress;
+            a.part({0,1.12f-.4f*drop,-3.6f},{1.99f,.13f,3.1f},{.38f,.44f,.49f},9,city::Block,0,-.37f*drop);
+        }
+    }
     int left=64;
     if(d.effects)for(auto &c:d.journal){
         if(w.now()-c.end>20)break;
@@ -110,18 +142,26 @@ inline void draw(Dispatch &d,World w,traffic::Actors &a,const CameraFrame &f,V b
                 a.part({breeze.z*age*age,h+3+age*17,breeze.x*age*age},{radius,radius*1.4f,radius},{.23f+.21f*age,.225f+.21f*age,.22f+.21f*age},0,city::Crown);
             }
             for(auto &item:d.units){
-                auto &u=item.second;if(u.call!=c.id||u.task!=Fight||u.stage!=Working||w.now()<u.due)continue;
+                auto &u=item.second;if(u.call!=c.id||u.task!=Fight||u.stage!=Working)continue;
                 auto vehicle=w.agent(u.agent);if(!vehicle||(!u.water&&!d.pressure(w,c.site)))continue;
                 V from=vehicle->p,dir=unit(road::horizontal(p-from));a.face(from,dir);
-                float reach=min(1.f,.1f+(w.now()-u.due)*.5f);
+                float reach=smooth(-2.f,0.f,w.now()+float(w.p.carry)-u.due);
                 a.part({0,.22f,1.35f*reach},{.12f,.1f,2.7f*reach},{.95f,.76f,.19f});
                 a.part({0,.89f,2.7f*reach},{.53f,1.36f,.42f},{.15f,.21f,.31f});
                 a.part({0,1.66f,2.7f*reach},{.51f,.35f,.48f},{1,.82f,.16f},0,city::Crown);
                 if(u.model==10||u.model==25){
-                    float size=min(30.f,h)*min(1.f,(w.now()-u.due+1)/6.f);
+                    float size=min(30.f,h)*clamp((w.now()+float(w.p.carry)-u.due+1)/6.f,.01f,1.f);
                     for(float dx:{-.38f,.38f})a.part({dx,3+size*.43f,size*.25f},{.15f,.19f,size},{.87f,.88f,.92f},0,city::Block,0,-1.05f);
                 }
-                if(c.waterUsed<=0)continue;
+                if(site&&d.pressure(w,c.site)){
+                    V tap=w.d.lots.at(c.site).streetGate+w.d.lots.at(c.site).across*2;
+                    V hose=tap-from;
+                    if(flat(hose)>.2f&&flat(hose)<60&&reach>.05f){
+                        a.face(from+hose*(.5f*reach),unit(hose));
+                        a.part({0,.15f,0},{.105f,.105f,road::len(hose)*reach},{.98f,.61f,.11f});
+                    }
+                }
+                if(w.now()<u.due||c.waterUsed<=0)continue;
                 bool foam=u.model==26||u.model==27;
                 from=from+dir*(2.7f*reach);
                 for(int i=0;i<18;++i){

@@ -91,6 +91,6 @@
     [self projectName:[self regionNames][chosenRegion.kind] completion:^(NSString *name){
         auto state=std::make_unique<ca::projects::State>();
         state->region=self->chosenRegion;state->networks.autoMask=int([NSUserDefaults.standardUserDefaults integerForKey:@"autoNetworks"])&7;
-        [self closeRegions];[self installCity:state.get() key:NSUUID.UUID.UUIDString name:name];[self saveCity];
+        [self closeRegions];[self installCity:state.get() key:NSUUID.UUID.UUIDString name:name prepared:nullptr];[self saveCity];
     }];
 }

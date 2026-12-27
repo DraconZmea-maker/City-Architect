@@ -145,7 +145,7 @@ struct Simulation {
     }
     bool compatible(int i,int j,const Agent &b,const Surface &s,float length){
         if(i==b.track()&&j==b.next())return b.distance>(length+b.length())*.5f+2.5f;
-        if(i==b.track()||j==b.next())return false;
+        if(j==b.next())return false; // Merging paths share their exit until the leader clears it.
         float last=conflictEnd(i,j,b,s);
         return last<0||b.distance>last+.5f*b.length()+1;
     }
@@ -165,6 +165,12 @@ struct Simulation {
             if(b.step==Turning&&b.track()==a.track()&&b.next()==lane)continue;
             float d=b.step==Turning?(b.track()==lane?net.lanes[lane].length()+b.distance:0):
                 (b.step==Entering||b.step==Leaving?b.goal.d:b.distance);
+            // A rolling exit is not a queue. Count only the space a moving
+            // leader will clear even under hard braking, bounded by its goal.
+            if(b.step==Travel&&!b.disabled&&b.track()==lane&&b.speed>0){
+                float end=b.next()<0?b.goal.d:net.lanes[lane].length();
+                d+=min(max(0.f,end-d),b.speed*b.speed/14.f);
+            }
             if(d<required+b.length()*.5f)return false;
         }
         return true;
@@ -374,6 +380,11 @@ struct Simulation {
         }
         reroute.erase(remove_if(reroute.begin(),reroute.end(),[&](auto &r){return r.person==person;}),reroute.end());
     }
+    // Build once when the first vehicle manoeuvres in a parking area.
+    // Coordinates are local to the 4096 m map. Indices expire each tick.
+    unordered_map<int,vector<int>> parkingGrid;
+    bool parkingIndexed=false;
+    static int parkingCell(V p){return int(floorf(p.x/24))+1024*int(floorf(p.z/24));}
     void index(){
         for(auto &v:nearLane)v.clear();
         walkersAt.clear();approaching.clear();
@@ -579,7 +590,10 @@ struct Simulation {
             float old=a.speed;
             a.speed=clamp(want,max(0.f,a.speed-brake*dt),a.speed+(a.foot?2.f:2.75f)*dt);
             float advance=min({remain,a.speed*dt,max(0.f,allowed)});
-            a.speed=min(a.speed,advance/dt);a.braking=a.speed<old-.01f||a.speed<.1f;
+            // A segment boundary clips the step, not the velocity. Keep braking
+            // only for a real obstacle or a final destination.
+            if(a.next()<0||!permit||allowed<remain)a.speed=min(a.speed,advance/dt);
+            a.braking=a.speed<old-.01f||a.speed<.1f;
             if(a.speed<.1f){if(a.wait==0)stops++;a.wait+=dt;}else a.wait=0;
             a.distance+=advance;a.travelled+=advance;
             V origin=a.p;
@@ -626,7 +640,7 @@ struct Simulation {
             float look=clamp(a.length()*.5f,1.5f,5.f);
             V nose=a.connector.axis(a.distance),ahead=a.connector.axis(a.distance+look);
             float curvature=flat(ahead-nose)/look;
-            pace=min(pace,sqrtf(2.4f/max(curvature,.01f)));
+            if(curvature>.0001f)pace=min(pace,sqrtf(2.4f/curvature));
         }
         float stopAt=a.reversing?a.reverseEnd:a.connector.length();
         if(a.step!=Turning){
@@ -671,17 +685,31 @@ struct Simulation {
                 a.onRoad=false;node.walkers--;a.crossing++;
             }
         }
+        if(a.step==Turning&&delta<a.speed*dt){
+            a.speed=delta/dt;a.braking=true;
+        }
         float nextD=min(stopAt,a.distance+delta);
         V nextP=a.connector.pos(nextD),dir=a.connector.axis(nextD);
         if(a.step!=Turning){
             V diff=horizontal(nextP-a.p);
             if(flat(diff)>.00001f)dir=unit(diff)*(a.reversing?-1.f:1.f);
             else dir=a.heading;
-            for(auto &other:agents){
+            if(!parkingIndexed){
+                parkingGrid.clear();
+                for(int i=0;i<int(agents.size());++i)if(!agents[i].foot&&agents[i].step!=Done)
+                    parkingGrid[parkingCell(agents[i].p)].push_back(i);
+                parkingIndexed=true;
+            }
+            int cell=parkingCell(nextP);
+            for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
+                auto bin=parkingGrid.find(cell+dx+1024*dz);if(bin==parkingGrid.end())continue;
+                for(int index:bin->second){
+                auto &other=agents[index];
                 if(other.id==a.id||other.foot||other.step==Done||fabsf(other.p.y-nextP.y)>2.6f||flat(other.p-nextP)>13)continue;
                 auto box=[](const Agent &v,V p,V h){return zone::Box{p,h,v.length()*.48f,v.kind==Bike?.28f:v.kind==Lorry?1.16f:.92f};};
                 if(zone::overlap(box(a,nextP,dir),box(other,other.p,other.heading))&&flat(other.p-nextP)<flat(other.p-a.p)){
                     a.speed=0;a.braking=true;return;
+                }
                 }
             }
         }
@@ -784,6 +812,7 @@ struct Simulation {
         for(auto &node:net.nodes)if(node.signal)node.adapt(time,night,adaptive,priorityLights);
         if(processQueue&&!reroute.empty())rerouteOne();
         size_t n=agents.size();
+        parkingIndexed=false;
         ++tickNumber;
         for(size_t k=0;k<n;k++){
             auto &a=agents[k];
